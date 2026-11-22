@@ -239,9 +239,12 @@ async def delete_account():
         matched_users = list(users_collection.find({"$or": query_conditions}))
 
         uids_to_delete = {uid}
+        cache_tokens = {str(manifest_token)} if manifest_token else set()
 
         tracker_query_or = []
         for u in matched_users:
+            if u.get("manifest_token"):
+                cache_tokens.add(str(u["manifest_token"]))
             if u.get("uid"):
                 uids_to_delete.add(str(u["uid"]))
             if u.get("mal_id"):
@@ -260,6 +263,8 @@ async def delete_account():
         if tracker_query_or:
             duplicate_docs = list(users_collection.find({"$or": tracker_query_or}))
             for d in duplicate_docs:
+                if d.get("manifest_token"):
+                    cache_tokens.add(str(d["manifest_token"]))
                 if d.get("uid"):
                     uids_to_delete.add(str(d["uid"]))
                 if d.get("mal_id"):
@@ -280,9 +285,11 @@ async def delete_account():
         users_collection.delete_many({"$or": delete_filters})
 
         for del_uid in uids_to_delete:
-            db.get_collection("user_watchlist_cache").delete_many({"uid": str(del_uid)})
             db.get_collection("recommendations_cache").delete_many({"$or": [{"uid": str(del_uid)}, {"user_id": str(del_uid)}]})
             db.get_collection("sessions").delete_many({"data.user.uid": str(del_uid)})
+        for collection in ("user_watchlist_cache", "user_anime_status_cache"):
+            db.get_collection(collection).delete_many({"uid": {"$in": sorted(uids_to_delete | cache_tokens)}})
+        db.get_collection("scrobble_debounce").delete_many({"canonical_uid": {"$in": sorted(uids_to_delete)}})
 
         session.clear()
         session["account_deleted"] = True

@@ -172,3 +172,50 @@ def setup_logging() -> None:
     access.handlers.clear()
     access.propagate = False
     access.disabled = True
+
+
+_USER_DATA = (
+    "Tracker account names, identifiers and tokens",
+    "Preferences, catalog settings and an addon installation token",
+    "Cached watchlists, anime status and recommendations",
+    "The latest sync attempt and success for each tracker",
+    "API keys you enter for RPDB, TOP Posters, Fanart, Gemini or DeepSeek",
+    "Browser sessions and short-lived records that prevent duplicate subtitle syncs",
+)
+_DELETE_DATA = (
+    "“Delete my data” on the configure page removes your user record, associated sessions, "
+    "watchlist, anime status and recommendation caches, and subtitle sync debounce records."
+)
+_POLICY_NOTE = "This page shows how this instance is configured. Self-hosted instances can change the code."
+
+
+def describe_logging_policy() -> dict:
+    formatter = _make_formatter()
+    correlation = correlation_id_var.set("3fa9c1")
+    user = user_id_var.set("7d2eExample")
+    try:
+        examples = {}
+        for area, message in (
+            ("sync", 'Synced "Example Anime" ep 5 → AniList, MAL (Simkl skipped: not connected)'),
+            ("http", "GET /7d2eExample/catalog/anime/anisync_rec.json → 200 in 184ms"),
+        ):
+            record = logging.LogRecord(f"anisync.{area}", logging.INFO, "", 0, message, (), None)
+            record.created = datetime(2026, 1, 1, 12, 4, 31, tzinfo=UTC).timestamp()
+            examples["request" if area == "http" else area] = formatter.format(record)
+    finally:
+        user_id_var.reset(user)
+        correlation_id_var.reset(correlation)
+    return {
+        "log_level": logging.getLevelName(logging.getLevelNamesMapping()[Config.LOG_LEVEL]),
+        "log_format": _effective_format(),
+        "log_access": Config.LOG_ACCESS,
+        "log_http_calls": Config.LOG_HTTP_CALLS,
+        "log_slow_ms": Config.LOG_SLOW_MS,
+        "redaction": [name for name, _, _ in _REDACTION_RULES],
+        "examples": examples,
+        "retention_days": Config.LOG_RETENTION_DAYS,
+        "retention_note": "Not stated by this host" if Config.LOG_RETENTION_DAYS is None else "Stated by the host",
+        "user_data": _USER_DATA,
+        "deletion": _DELETE_DATA,
+        "note": _POLICY_NOTE,
+    }
