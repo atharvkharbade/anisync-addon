@@ -3,7 +3,7 @@ import logging
 from app.api import anilist as anilist_api
 from app.api import mal as mal_api
 from app.api import simkl as simkl_api
-from app.services.db import db, handle_invalid_anilist_token, store_user
+from app.services.db import db, handle_invalid_anilist_token, update_user_fields
 from app.services.recommendations.utils import normalize_title, normalize_user_status
 
 logger = logging.getLogger(__name__)
@@ -66,7 +66,7 @@ async def fetch_user_watchlist_history(user: dict, user_id: str) -> tuple[dict, 
                 viewer = await anilist_api.get_viewer(user["anilist_token"])
                 anilist_uid = int(viewer["id"])
                 user["anilist_id"] = str(anilist_uid)
-                store_user(user)
+                update_user_fields(str(user.get("uid") or user_id), {"anilist_id": user["anilist_id"]})
             collection = await anilist_api.get_user_anime_list(user["anilist_token"], user_id=anilist_uid)
             for user_list in collection.get("lists", []):
                 anilist_items.extend(user_list.get("entries", []))

@@ -1,5 +1,7 @@
 import logging
 
+import httpx
+
 from app.services.http import get_client
 from config import Config
 
@@ -7,9 +9,6 @@ BASE_URL = Config.SIMKL_API_URL
 TIMEOUT = 10
 
 logger = logging.getLogger("anisync")
-
-
-import httpx
 
 
 class SimklTokenInvalidError(Exception):
@@ -121,13 +120,15 @@ async def get_user_anime_list(token: str, status: str | None = None) -> list:
 
 async def sync_history(
     token: str,
-    kitsu_id: str,
+    kitsu_id: str | None,
     mal_id: str | None,
     anilist_id: str | None,
     episode: int,
     content_type: str,
     simkl_id: str | None = None,
     season: int = 1,
+    *,
+    raise_on_failure: bool = False,
 ) -> bool:
     """Post watch history update to Simkl."""
     client = get_client()
@@ -178,6 +179,8 @@ async def sync_history(
     except SimklTokenInvalidError:
         raise
     except Exception as e:
+        if raise_on_failure:
+            raise
         logger.error("Failed to sync watch history to Simkl: %s", e)
         return False
 

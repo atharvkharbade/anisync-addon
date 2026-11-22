@@ -433,7 +433,7 @@ def update_user_watchlist_cache_progress(
             if status == "watching":
                 if updated:
                     cache_col.update_one({"_id": doc["_id"]}, {"$set": {"data": data}})
-                    logging.info(
+                    logging.debug(
                         "Updated watching watchlist cache in-place for user %s, tracker %s, show %s to ep %s",
                         user_id,
                         tracker,
@@ -445,7 +445,7 @@ def update_user_watchlist_cache_progress(
                 # it has transitioned to watching. Invalidate this cache document so it refetches clean.
                 if item_found:
                     cache_col.delete_one({"_id": doc["_id"]})
-                    logging.info(
+                    logging.debug(
                         "Show %s transitioned to watching; invalidated stale %s cache for user %s, tracker %s.",
                         mal_str or anilist_str or simkl_str,
                         status,

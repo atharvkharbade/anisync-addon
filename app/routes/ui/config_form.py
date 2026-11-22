@@ -1,13 +1,16 @@
 import asyncio
 import json
 import logging
+import sys
 from datetime import UTC, datetime
 
-import sys
 from quart import flash, has_request_context, request
 
+from app.routes.catalog.sorting import get_allowed_sorts_for_catalog
 from app.services.db import invalidate_user_watchlist_cache
 from app.services.db import store_user as _db_store_user
+
+from .validation import check_gemini_api_key_valid
 
 
 def store_user(user):
@@ -31,10 +34,15 @@ _TRACKER_AUTH_FIELDS = tuple(
     f"{p}_{f}"
     for p in ("mal", "anilist", "simkl")
     for f in ("token_expired", "expired_at", "consecutive_auth_errors", "last_auth_error_at")
-) + ("mal_refresh_lock_until",) + (
+) + (
     # Written by the background profile sync that the same configure request starts
     "name", "picture", "mal_picture", "anilist_username", "anilist_picture",
     "simkl_username", "simkl_avatar", "last_profile_sync",
+)
+_SERVER_OWNED_FIELDS = ("last_sync",) + tuple(
+    f"{tracker}_refresh_lock_{field}"
+    for tracker in ("mal", "anilist", "simkl")
+    for field in ("until", "owner")
 )
 
 
@@ -42,20 +50,18 @@ def _keep_latest_tracker_auth_state(user: dict) -> None:
     try:
         from app.services.db import users_collection
 
-        latest = users_collection.find_one({"uid": str(user.get("uid"))}, {f: 1 for f in _TRACKER_AUTH_FIELDS})
+        fields = _TRACKER_AUTH_FIELDS + _SERVER_OWNED_FIELDS
+        latest = users_collection.find_one({"uid": str(user.get("uid"))}, dict.fromkeys(fields, 1))
     except Exception as e:
         logging.warning("Could not re-read tracker auth state before saving settings: %s", e)
         return
     if not latest:
         return
-    for field in _TRACKER_AUTH_FIELDS:
+    for field in fields:
         if field in latest:
             user[field] = latest[field]
         else:
             user.pop(field, None)
-
-from .validation import check_gemini_api_key_valid
-from app.routes.catalog.sorting import get_allowed_sorts_for_catalog
 
 POSSIBLE_CATS = [
     "anisync_search",
@@ -401,6 +407,7 @@ async def handle_configure_form(user: dict, form) -> dict | None:
         migrated = True
 
     _keep_latest_tracker_auth_state(user)
+    # TODO(phase-6): Use field updates. A concurrent write after this re-read can still be lost in replace_one.
     store_user(user)
     invalidate_user_watchlist_cache(uid)
 

@@ -2,6 +2,7 @@ import logging
 from enum import Enum
 
 from app.api import simkl as simkl_api
+from app.services.sync_result import TrackerResult
 
 logger = logging.getLogger("anisync")
 
@@ -15,7 +16,7 @@ class UpdateStatus(Enum):
 
 async def sync_simkl(
     user: dict,
-    kitsu_id: str,
+    kitsu_id: str | None,
     mal_id: str | None,
     anilist_id: str | None,
     episode: int,
@@ -25,19 +26,38 @@ async def sync_simkl(
     season: int = 1,
     total_episodes: int | None = None,
 ) -> UpdateStatus:
+    result = await sync_simkl_result(
+        user, kitsu_id, mal_id, anilist_id, episode, content_type, sync_unlisted,
+        simkl_id=simkl_id, season=season, total_episodes=total_episodes,
+    )
+    return result.raw_status
+
+
+async def sync_simkl_result(
+    user: dict,
+    kitsu_id: str | None,
+    mal_id: str | None,
+    anilist_id: str | None,
+    episode: int,
+    content_type: str,
+    sync_unlisted: bool,
+    simkl_id: str | None = None,
+    season: int = 1,
+    total_episodes: int | None = None,
+) -> TrackerResult:
     """Sync watch progress for a movie or show episode to Simkl."""
     user_id = user.get("uid")
     if user.get("simkl_token_expired"):
-        logger.info("Skipping Simkl sync for user %s: token is expired", user_id)
-        return UpdateStatus.FAIL
+        logger.debug("Skipping Simkl sync for user %s: token is expired", user_id)
+        return TrackerResult.from_status(UpdateStatus.FAIL, reason="token expired", skipped=True)
 
-    from app.services.db import handle_invalid_simkl_token, reset_simkl_error_counter
     from app.api.simkl import SimklTokenInvalidError
+    from app.services.db import handle_invalid_simkl_token, reset_simkl_error_counter
 
     token = user.get("simkl_access_token", "")
     if not token:
         logger.warning("Simkl token not found for user %s", user_id)
-        return UpdateStatus.FAIL
+        return TrackerResult.from_status(UpdateStatus.FAIL, reason="not connected", skipped=True)
 
     # If sync_unlisted is False, we check if the show exists in the user's Simkl watchlist.
     if not sync_unlisted:
@@ -69,20 +89,21 @@ async def sync_simkl(
                     break
 
             if not found:
-                logger.info(
+                logger.debug(
                     "Simkl sync skipped: item kitsu:%s / mal:%s / al:%s / simkl:%s not in user watchlist.",
                     kitsu_id,
                     mal_id,
                     anilist_id,
                     simkl_id,
                 )
-                return UpdateStatus.NOT_LIST
+                return TrackerResult.from_status(UpdateStatus.NOT_LIST)
         except Exception as e:
             if isinstance(e, SimklTokenInvalidError):
                 logger.warning("Simkl token invalid during watchlist check for user %s: %s", user_id, e)
                 handle_invalid_simkl_token(user_id)
+                return TrackerResult.from_status(UpdateStatus.FAIL, reason="token rejected")
             logger.error("Failed to check Simkl watchlist: %s", e)
-            return UpdateStatus.FAIL
+            return TrackerResult.from_status(UpdateStatus.FAIL, reason=f"error {type(e).__name__}")
 
     try:
         # Perform the history update to Simkl
@@ -95,10 +116,11 @@ async def sync_simkl(
             episode=episode,
             content_type=content_type,
             season=season,
+            raise_on_failure=True,
         )
         if success:
             reset_simkl_error_counter(user_id)
-            logger.info(
+            logger.debug(
                 "Simkl updated: kitsu=%s mal=%s al=%s simkl=%s ep=%d type=%s", kitsu_id, mal_id, anilist_id, simkl_id, episode, content_type
             )
 
@@ -142,19 +164,20 @@ async def sync_simkl(
                         content_type=content_type,
                     )
                     if added:
-                        logger.info("Simkl marked as completed: %s", ids)
+                        logger.debug("Simkl marked as completed: %s", ids)
                 except SimklTokenInvalidError:
                     raise
                 except Exception as list_err:
                     logger.warning("Simkl add_to_list failed (best-effort): %s", list_err)
 
-            return UpdateStatus.OK
+            return TrackerResult.from_status(UpdateStatus.OK)
         else:
-            return UpdateStatus.FAIL
+            return TrackerResult.from_status(UpdateStatus.FAIL, reason="history update failed")
     except Exception as e:
         if isinstance(e, SimklTokenInvalidError):
             logger.warning("Simkl token invalid during sync_history for user %s: %s", user_id, e)
             handle_invalid_simkl_token(user_id)
+            return TrackerResult.from_status(UpdateStatus.FAIL, reason="token rejected")
         logger.error("Failed to sync Simkl: %s", e)
-        return UpdateStatus.FAIL
+        return TrackerResult.from_status(UpdateStatus.FAIL, reason=f"error {type(e).__name__}")
 
