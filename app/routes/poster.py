@@ -7,11 +7,11 @@ import urllib.parse
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 from quart import Blueprint, Response, abort, redirect, request
 
-# Guard against decompression bomb DoS attacks (cap max image dimension at 25MP)
-Image.MAX_IMAGE_PIXELS = 25_000_000
-
 from app.routes.utils import is_valid_user_id, rate_limit
 from app.services.http import get_client
+
+# Guard against decompression bomb DoS attacks (cap max image dimension at 25MP)
+Image.MAX_IMAGE_PIXELS = 25_000_000
 
 poster_bp = Blueprint("poster", __name__)
 
@@ -386,16 +386,16 @@ async def serve_modified_poster(user_id: str, media_id: str):
         client = get_client()
         resp = await client.get(original_url, timeout=8, follow_redirects=True)
         if resp.status_code != 200:
-            logging.warning("Failed to fetch original poster from CDN: %s (status %s)", original_url, resp.status_code)
+            logging.warning("Failed to fetch original poster from CDN (status %s)", resp.status_code)
             return redirect(original_url)
 
         # Validate final URL destination after redirects to prevent SSRF
         if not is_trusted_url(str(resp.url)):
-            logging.warning("Poster redirected to untrusted destination: %s", resp.url)
+            logging.warning("Poster redirected to untrusted destination")
             return redirect(original_url)
 
         if len(resp.content) > 10 * 1024 * 1024:
-            logging.warning("Poster image from CDN exceeds 10MB limit: %s (%d bytes)", original_url, len(resp.content))
+            logging.warning("Poster image from CDN exceeds 10MB limit (%d bytes)", len(resp.content))
             return redirect(original_url)
 
         tracker = request.args.get("tracker", "").lower()
@@ -412,7 +412,7 @@ async def serve_modified_poster(user_id: str, media_id: str):
         return response
 
     except Exception as e:
-        logging.error("Pillow poster overlay failed for media_id %s: %s", media_id, e)
+        logging.error("Poster fetch or overlay failed: %s", type(e).__name__)
         return redirect(original_url)
 
 
@@ -439,11 +439,11 @@ async def serve_framed_background(user_id: str, media_id: str):
 
         # Validate final URL destination after redirects to prevent SSRF
         if not is_trusted_url(str(resp.url)):
-            logging.warning("Background redirected to untrusted destination: %s", resp.url)
+            logging.warning("Background redirected to untrusted destination")
             return redirect(original_url)
 
         if len(resp.content) > 10 * 1024 * 1024:
-            logging.warning("Background image from CDN exceeds 10MB limit: %s (%d bytes)", original_url, len(resp.content))
+            logging.warning("Background image from CDN exceeds 10MB limit (%d bytes)", len(resp.content))
             return redirect(original_url)
 
         # Offload CPU-bound Pillow transformation to worker thread
@@ -458,6 +458,6 @@ async def serve_framed_background(user_id: str, media_id: str):
         return response
 
     except Exception as e:
-        logging.error("Framed background processing failed for %s: %s", media_id, e)
+        logging.error("Background fetch or framing failed: %s", type(e).__name__)
         return redirect(original_url)
 

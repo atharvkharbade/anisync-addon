@@ -6,11 +6,33 @@ from dotenv import load_dotenv
 load_dotenv()
 
 
+def _env_choice(name: str, default: str, choices: tuple[str, ...]) -> str:
+    value = os.getenv(name, default).strip().lower()
+    return value if value in choices else default
+
+
+def _env_nonnegative_int(name: str, default: int | None = None) -> int | None:
+    try:
+        value = int(os.getenv(name, ""))
+    except ValueError:
+        return default
+    return value if value >= 0 else default
+
+
 class Config:
     JSON_SORT_KEYS = False
     FLASK_HOST = os.getenv("FLASK_RUN_HOST", "localhost")
     FLASK_PORT = os.getenv("FLASK_RUN_PORT", "5000")
     DEBUG = os.getenv("FLASK_DEBUG", "False").lower() in ["1", "true"]
+
+    LOG_LEVEL = _env_choice(
+        "LOG_LEVEL", "info", ("debug", "info", "warning", "warn", "error", "critical", "fatal", "notset")
+    ).upper()
+    LOG_FORMAT = _env_choice("LOG_FORMAT", "text", ("text", "json"))
+    LOG_HTTP_CALLS = _env_choice("LOG_HTTP_CALLS", "slow", ("off", "slow", "all"))
+    LOG_SLOW_MS = _env_nonnegative_int("LOG_SLOW_MS", 1500)
+    LOG_ACCESS = _env_choice("LOG_ACCESS", "on", ("off", "on"))
+    LOG_RETENTION_DAYS = _env_nonnegative_int("LOG_RETENTION_DAYS")
 
     SECRET_KEY = os.getenv("SECRET_KEY")
     if not SECRET_KEY:

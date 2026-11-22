@@ -1,13 +1,13 @@
 import asyncio
-from datetime import UTC, datetime, timedelta
 import logging
 import time
+from datetime import UTC, datetime, timedelta
 
 import httpx
 from pymongo.errors import DuplicateKeyError
 
-from config import Config, kitsu_login_enabled
 from app.services.http import get_client
+from config import Config, kitsu_login_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -202,13 +202,7 @@ async def get_kitsu_token(force_refresh: bool = False) -> str | None:
                 if resp.status_code == 200:
                     token_data = resp.json()
                 else:
-                    err_msg = ""
-                    try:
-                        err_payload = resp.json()
-                        err_msg = err_payload.get("error_description") or err_payload.get("error") or str(resp.status_code)
-                    except Exception:
-                        err_msg = f"HTTP {resp.status_code}"
-                    logger.warning("Kitsu login failed: %s", err_msg)
+                    logger.warning("Kitsu login failed (HTTP %d)", resp.status_code)
             except Exception as e:
                 logger.warning("Kitsu login failed: %s", type(e).__name__)
 

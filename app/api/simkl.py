@@ -49,7 +49,16 @@ async def get_access_token(code: str) -> str:
         timeout=TIMEOUT,
     )
     if resp.status_code != 200:
-        logger.error("SIMKL_TOKEN_ERROR status=%d body=%s", resp.status_code, resp.text)
+        try:
+            data = resp.json()
+        except ValueError:
+            data = None
+        error = data.get("error") if isinstance(data, dict) else None
+        allowed_errors = (
+            "invalid_grant", "invalid_client", "invalid_request", "unauthorized_client",
+            "unsupported_grant_type", "invalid_scope", "access_denied",
+        )
+        logger.error("SIMKL_TOKEN_ERROR status=%d error=%s", resp.status_code, error if error in allowed_errors else "other")
     _raise_for_status(resp)
     data = resp.json()
     return data.get("access_token") or ""

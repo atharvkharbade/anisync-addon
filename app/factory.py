@@ -1,8 +1,14 @@
 import logging
 import os
-import uuid
+import re
+from secrets import token_hex
+from time import monotonic
+
+from quart import g, request
+from werkzeug.exceptions import HTTPException
 
 from app.app import App
+from app.lib.log import correlation_id_var, get_logger, redact, setup_logging, user_id_from_path, user_id_var
 from app.lib.mongo_session import MongoSessionInterface
 from app.routes.auth import auth_bp
 from app.routes.catalog import catalog_bp
@@ -11,7 +17,13 @@ from app.routes.meta import meta_bp
 from app.routes.poster import poster_bp
 from app.routes.subtitles import subtitles_bp
 from app.routes.ui import ui_bp
-from app.services.http import close_client, correlation_id_var, init_client
+from app.routes.utils import is_valid_user_id
+from app.services.http import close_client, init_client
+from config import Config
+
+_http_logger = get_logger("http")
+_REQUEST_ID = re.compile(r"[A-Za-z0-9-]{1,32}")
+_INTEGER_SKIP = re.compile(r"[+-]?[0-9]{1,16}")
 
 
 def create_app() -> App:
@@ -23,6 +35,10 @@ def create_app() -> App:
 
     @app_.before_serving
     async def startup():
+        # The CLI configures worker logging before importing run:app. Reapply at
+        # startup for launchers which configure uvicorn after importing the app.
+        setup_logging()
+
         # Pre-generate logo if missing
         base_dir = os.path.dirname(os.path.abspath(__file__))
         logo_path = os.path.join(base_dir, "assets", "logo.png")
@@ -73,30 +89,70 @@ def create_app() -> App:
     async def shutdown():
         await close_client()
 
-    # Request and response correlation ID hooks
-    from quart import request
-
     @app_.before_request
     async def before_request_hook():
-        req_id = request.headers.get("X-Correlation-Id") or request.headers.get("X-Request-Id") or str(uuid.uuid4())
-        correlation_id_var.set(req_id)
+        g.request_started_at = monotonic()
+        g.request_failed = False
+        for name in ("X-Correlation-Id", "X-Request-Id"):
+            request_id = request.headers.get(name, "").strip()[:32]
+            if _REQUEST_ID.fullmatch(request_id):
+                break
+        else:
+            request_id = token_hex(3)
+        view_user_id = (request.view_args or {}).get("user_id")
+        correlation_id_var.set(request_id)
+        user_id_var.set(view_user_id if is_valid_user_id(view_user_id) else user_id_from_path(request.path))
+
+    @app_.teardown_request
+    async def clear_request_log_context(_error):
+        correlation_id_var.set(None)
+        user_id_var.set(None)
 
     @app_.after_request
     async def after_request_hook(response):
         corr_id = correlation_id_var.get()
-        if corr_id:
+        # These responses are publicly cached and must not echo another visitor's request ID.
+        if corr_id and request.endpoint not in ("ui.privacy_page", "ui.privacy_json"):
             response.headers["X-Correlation-Id"] = corr_id
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+
+        started = getattr(g, "request_started_at", None)
+        if started is not None:
+            elapsed_ms = (monotonic() - started) * 1000
+            internal_error = getattr(g, "request_failed", False)
+            warning = response.status_code >= 400 or internal_error or elapsed_ms > Config.LOG_SLOW_MS
+            path = request.path
+            quiet_path = (
+                path in ("/health", "/favicon.ico", "/static")
+                or path.startswith(("/static/", "/logo."))
+                or request.endpoint == "static"
+            )
+            if warning or (Config.LOG_ACCESS == "on" and not quiet_path):
+                hints = []
+                if request.url_rule and "/catalog/" in request.url_rule.rule:
+                    if "search" in request.args:
+                        hints.append("search=…")
+                    skip = request.args.get("skip", "")
+                    if _INTEGER_SKIP.fullmatch(skip):
+                        hints.append(f"skip={int(skip)}")
+                if hints:
+                    path += " (" + " ".join(hints) + ")"
+                safe_path = "".join(char if char.isprintable() else "?" for char in redact(path))
+                _http_logger.log(
+                    logging.WARNING if warning else logging.INFO,
+                    "%s %s → %d in %.0fms%s",
+                    request.method, safe_path, response.status_code, elapsed_ms,
+                    " (error)" if internal_error else "",
+                )
         return response
 
     @app_.errorhandler(Exception)
     async def handle_unexpected_error(error):
-        from werkzeug.exceptions import HTTPException
         if isinstance(error, HTTPException):
             return error.description, error.code
-        corr_id = correlation_id_var.get() or "unknown"
-        logging.exception("Unhandled application error [corr_id=%s]: %s", corr_id, error)
+        g.request_failed = True
+        logging.exception("Unhandled application error")
         path = request.path or ""
         if path.endswith(".json") or "/catalog/" in path or "/meta/" in path or "/subtitles/" in path:
             from app.routes.utils import respond_with

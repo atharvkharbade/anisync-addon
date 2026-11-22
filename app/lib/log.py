@@ -1,0 +1,174 @@
+import json
+import logging
+import re
+from contextvars import ContextVar
+from datetime import UTC, datetime
+
+from config import Config
+
+correlation_id_var: ContextVar[str | None] = ContextVar("correlation_id", default=None)
+user_id_var: ContextVar[str | None] = ContextVar("user_id", default=None)
+
+# Match both plain text and the escaped form of quoted values in JSON logs.
+_SECRET_FIELD = (
+    r"(?:\b|(?<=%22)|(?<=%27)|(?<=%3f)|(?<=%26))"
+    r"(?:access_token|refresh_token|client_secret|api[-_]key|password|manifest_token)"
+    r'(?:\\?"|\x27|%22|%27)?\s*(?:=|:|%3d|%3a)\s*'
+)
+_SECRET_VALUE = (
+    r'(?:\\"(?:\\\\(?:\\"|\\\\|[^"\\])|\\[^"\\]|[^"\\])*\\"'
+    r'|"(?:\\[\s\S]|[^"\\])*"'
+    r"|'(?:\\\\'|\\[\s\S]|[^'\\])*'"
+    r'|[^\s&<>"\x27,;\]}\\]+)'
+)
+_USER_ROUTE = re.compile(
+    r"(?P<slash>/|%2f)(?P<id>[a-zA-Z0-9_-]{3,64})"
+    r"(?=(?:/|%2f)(?:catalog|meta|subtitles|configure|poster|background|manifest\.json)"
+    r"(?:/|%2f|[?\s\"'&#\\]|$))",
+    re.IGNORECASE,
+)
+_LABELED_USER_ID = re.compile(r"(?i)(?:\d{3,}|(?:al_|simkl_|guest_)[a-z0-9_-]+|[a-z0-9_-]{16,64})")
+
+
+def _user_prefix(match: re.Match) -> str:
+    value = match["id"]
+    return value[:4] + "…" if len(value) > 4 else "…"
+
+
+def _redact_labeled_user(match: re.Match) -> str:
+    marker = match[1]
+    user_id = match["id"]
+    if marker.endswith("=") or user_id == user_id_var.get() or _LABELED_USER_ID.fullmatch(user_id):
+        return marker + _user_prefix(match)
+    return match[0]
+
+
+_REDACTION_RULES = (
+    (
+        "Bearer tokens",
+        re.compile(r"(?i)(\bBearer(?:[ \t]+|%20|\+))[^\s&<>\"',;\]}\\]+"),
+        r"\1[redacted]",
+    ),
+    (
+        "Token, secret, API key, password and manifest token fields",
+        re.compile(rf"(?i)({_SECRET_FIELD}){_SECRET_VALUE}"),
+        r"\1[redacted]",
+    ),
+    (
+        "OAuth authorization codes in query strings and JSON",
+        re.compile(rf'(?i)((?:[?&]|%3f|%26)code(?:=|%3d)|\\?"code\\?"\s*:\s*|%22code%22\s*%3a\s*){_SECRET_VALUE}'),
+        r"\1[redacted]",
+    ),
+    (
+        "Poster provider keys in URL paths",
+        re.compile(
+            r"(?i)((?:\b|(?<=%2f))(?:api\.ratingposterdb\.com|api\.rpdb\.co|top-posters\.com|topposters\.com)"
+            r"(?:/|%2f))(?:(?!%2f)[^/\s?\"'\\])+(?=/|%2f)"
+        ),
+        r"\1[redacted]",
+    ),
+    (
+        "Credentials in proxy URLs",
+        re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://)[^\s/:@\"'\\]+:[^\s/@\"'\\]*@"),
+        r"\1[redacted]@",
+    ),
+    (
+        "URL-encoded credentials in proxy URLs",
+        re.compile(
+            r"(?i)(\b[a-z][a-z0-9+.-]*%3a%2f%2f)(?:(?!%3a|%2f|%40)[^\s&/?\"'\\])+%3a"
+            r"(?:(?!%2f|%40)[^\s&/?\"'\\])*(%40)"
+        ),
+        r"\1[redacted]\2",
+    ),
+    (
+        "User identifiers in addon paths",
+        _USER_ROUTE,
+        lambda match: match["slash"] + _user_prefix(match),
+    ),
+    (
+        "User identifiers in labeled log messages",
+        re.compile(
+            r"(?i)(\b(?:user_id=|uid=|for user |unknown user |canonical ))(?P<id>[a-z0-9_-]{3,64})"
+            r"(?=[\s:.,)\"'\\]|$)"
+        ),
+        _redact_labeled_user,
+    ),
+)
+
+
+def redact(value: str) -> str:
+    for _, pattern, replacement in _REDACTION_RULES:
+        value = pattern.sub(replacement, value)
+    return value
+
+
+def user_id_from_path(path: str) -> str | None:
+    match = _USER_ROUTE.match(path)
+    return match["id"] if match else None
+
+
+def get_logger(area: str) -> logging.Logger:
+    return logging.getLogger(f"anisync.{area}")
+
+
+class TextFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        if record.name in ("root", "anisync"):
+            area = "APP"
+        elif record.name.startswith("anisync."):
+            area = record.name.split(".", 1)[1].upper()
+        else:
+            area = record.name.split(".", 1)[0].upper()
+
+        prefix = f"{self.formatTime(record, '%H:%M:%S')} {record.levelname} {area}"
+        correlation_id = correlation_id_var.get()
+        user_id = user_id_var.get()
+        if correlation_id:
+            prefix += f"  r:{correlation_id[:6]}"
+        if user_id:
+            prefix += f" u:{user_id[:4]}" if len(user_id) > 4 else " u:…"
+        return redact(f"{prefix}  {super().format(record)}")
+
+
+class JsonFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        log_record = {
+            "timestamp": datetime.fromtimestamp(record.created, UTC).replace(tzinfo=None).isoformat() + "Z",
+            "level": record.levelname,
+            "message": record.getMessage(),
+            "logger": record.name,
+            "module": record.module,
+            "function": record.funcName,
+            "line": record.lineno,
+        }
+        correlation_id = correlation_id_var.get()
+        if correlation_id:
+            log_record["correlation_id"] = correlation_id[:6]
+        if record.exc_info:
+            log_record["exception"] = self.formatException(record.exc_info)
+        return redact(json.dumps(log_record))
+
+
+def _effective_format() -> str:
+    return "text" if Config.DEBUG else Config.LOG_FORMAT
+
+
+def _make_formatter() -> logging.Formatter:
+    return JsonFormatter() if _effective_format() == "json" else TextFormatter()
+
+
+def setup_logging() -> None:
+    root = logging.getLogger()
+    root.setLevel(Config.LOG_LEVEL)
+    handler = logging.StreamHandler()
+    handler.setFormatter(_make_formatter())
+    root.handlers[:] = [handler]
+    for name in ("uvicorn", "uvicorn.error"):
+        logger = logging.getLogger(name)
+        logger.handlers[:] = [handler]
+        logger.setLevel(Config.LOG_LEVEL)
+        logger.propagate = False
+    access = logging.getLogger("uvicorn.access")
+    access.handlers.clear()
+    access.propagate = False
+    access.disabled = True
