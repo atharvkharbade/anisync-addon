@@ -1,25 +1,11 @@
 import logging
 from datetime import UTC, datetime, timedelta
 
-from pymongo import MongoClient
 from pymongo.errors import OperationFailure
 from pymongo.synchronous.collection import Collection
-from pymongo.synchronous.database import Database
 
-from config import Config
-
-client: MongoClient = MongoClient(
-    Config.MONGO_URI,
-    maxPoolSize=25,
-    minPoolSize=5,
-    serverSelectionTimeoutMS=5000,
-    connectTimeoutMS=5000,
-    socketTimeoutMS=5000,
-    retryWrites=True,
-    retryReads=True,
-)
-db: Database = client.get_database(Config.MONGO_DB)
-
+from app.services.mongo import client as client
+from app.services.mongo import db as db
 
 PURGE_RETENTION_DAYS = 30
 META_TTL_MIGRATION_COLLECTIONS = (

@@ -20,6 +20,7 @@ def _env_nonnegative_int(name: str, default: int | None = None) -> int | None:
 
 
 class Config:
+    APP_VERSION = os.getenv("APP_VERSION", "1.5.3")
     JSON_SORT_KEYS = False
     FLASK_HOST = os.getenv("FLASK_RUN_HOST", "localhost")
     FLASK_PORT = os.getenv("FLASK_RUN_PORT", "5000")
@@ -81,6 +82,12 @@ class Config:
     # Simkl OAuth
     SIMKL_CLIENT_ID = os.getenv("SIMKL_CLIENT_ID", "")
     SIMKL_CLIENT_SECRET = os.getenv("SIMKL_CLIENT_SECRET", "")
+    SIMKL_V2_CLIENT_ID = os.getenv("SIMKL_V2_CLIENT_ID", "").strip()
+    SIMKL_V2_CLIENT_SECRET = os.getenv("SIMKL_V2_CLIENT_SECRET", "").strip()
+    SIMKL_AUTH_V2_ENABLED = (
+        os.getenv("SIMKL_AUTH_V2_ENABLED", "").strip().lower() in ("1", "true")
+        and bool(SIMKL_V2_CLIENT_ID and SIMKL_V2_CLIENT_SECRET)
+    )
 
     # Kitsu Authentication
     KITSU_USERNAME = os.getenv("KITSU_USERNAME", "")

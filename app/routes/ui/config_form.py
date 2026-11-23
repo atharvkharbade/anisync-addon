@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 
 from quart import flash, has_request_context, request
 
+from app.lib.simkl_credentials import SIMKL_V2_GRANT_FIELDS
 from app.routes.catalog.sorting import get_allowed_sorts_for_catalog
 from app.services.db import invalidate_user_watchlist_cache
 from app.services.db import store_user as _db_store_user
@@ -39,7 +40,7 @@ _TRACKER_AUTH_FIELDS = tuple(
     "name", "picture", "mal_picture", "anilist_username", "anilist_picture",
     "simkl_username", "simkl_avatar", "last_profile_sync",
 )
-_SERVER_OWNED_FIELDS = ("last_sync",) + tuple(
+_SERVER_OWNED_FIELDS = ("last_sync",) + SIMKL_V2_GRANT_FIELDS + tuple(
     f"{tracker}_refresh_lock_{field}"
     for tracker in ("mal", "anilist", "simkl")
     for field in ("until", "owner")

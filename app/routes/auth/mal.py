@@ -4,10 +4,19 @@ from datetime import datetime, timedelta
 from quart import flash, make_response, redirect, render_template, request, session, url_for
 
 from app.api import mal as mal_api
+from app.lib.log import get_logger
 from app.routes.auth.blueprint import auth_bp
 from app.routes.auth.helpers import resolve_or_create_user
-from app.routes.utils import log_error, rate_limit
-from app.services.db import find_user_by_mal_id, get_or_refresh_mal_token, get_user, invalidate_user_watchlist_cache, store_user
+from app.routes.utils import rate_limit
+from app.services.db import (
+    find_user_by_mal_id,
+    get_or_refresh_mal_token,
+    get_user,
+    invalidate_user_watchlist_cache,
+    store_user,
+)
+
+logger = get_logger("auth")
 
 
 @auth_bp.route("/authorization")
@@ -80,13 +89,14 @@ async def mal_callback():
         )
         existing.pop("mal_token_expired", None)
         existing.pop("mal_expired_at", None)
+        # TODO(phase-6): Replace the full-document save with field updates.
         store_user(existing)
 
         await flash("Connected to MyAnimeList!", "success")
         return redirect(url_for("ui.configure"))
 
     except Exception as e:
-        log_error("MAL_CALLBACK", str(e))
+        logger.error("MAL callback failed: %s", type(e).__name__)
         await flash("Failed to connect to MyAnimeList.", "danger")
         return redirect(url_for("ui.index"))
 
@@ -137,12 +147,14 @@ async def disconnect_mal():
         if not user.get("anilist_token") and not user.get("simkl_access_token"):
             user.pop("picture", None)
             session.pop("user", None)
+            # TODO(phase-6): Replace the full-document save with field updates.
             store_user(user)
             invalidate_user_watchlist_cache(user_session["uid"])
             await flash("Disconnected from MyAnimeList and logged out.", "info")
             return redirect(url_for("ui.index"))
         else:
             user["picture"] = user.get("anilist_picture") or user.get("simkl_avatar") or ""
+            # TODO(phase-6): Replace the full-document save with field updates.
             store_user(user)
             invalidate_user_watchlist_cache(user_session["uid"])
             await flash("Disconnected from MyAnimeList.", "info")

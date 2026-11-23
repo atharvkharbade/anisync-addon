@@ -30,6 +30,7 @@ from .media import (
 )
 from .tokens import (
     get_or_refresh_mal_token,
+    get_or_refresh_simkl_token,
     handle_invalid_anilist_token,
     handle_invalid_mal_token,
     handle_invalid_simkl_token,
@@ -60,6 +61,7 @@ __all__ = [
     "db",
     "users_collection",
     "id_cache_collection",
+    "fanart_meta_cache_collection",
     "jikan_cache_collection",
     "init_indexes",
     "get_user",
@@ -73,6 +75,7 @@ __all__ = [
     "reset_anilist_error_counter",
     "handle_invalid_anilist_token",
     "get_or_refresh_mal_token",
+    "get_or_refresh_simkl_token",
     "reset_mal_error_counter",
     "handle_invalid_mal_token",
     "reset_simkl_error_counter",

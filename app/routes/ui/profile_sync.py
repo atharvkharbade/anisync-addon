@@ -1,7 +1,8 @@
 import logging
 from datetime import UTC, datetime
 
-from app.services.db import get_user, store_user
+from app.services.db import get_user
+from app.services.simkl_auth import call_with_simkl_token
 
 
 async def sync_user_profiles_task(user_id: str):
@@ -51,7 +52,9 @@ async def sync_user_profiles_task(user_id: str):
         from app.api import simkl as simkl_api
 
         try:
-            user_info = await simkl_api.get_user_details(user["simkl_access_token"])
+            user_info = await call_with_simkl_token(
+                user_id, simkl_api.get_user_details, count_strikes=False, token_hint=user["simkl_access_token"]
+            )
             simkl_username = user_info.get("user", {}).get("name")
             simkl_avatar = user_info.get("user", {}).get("avatar")
             if simkl_username:

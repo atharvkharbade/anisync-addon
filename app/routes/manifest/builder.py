@@ -1,9 +1,10 @@
 from config import Config
+
 from .catalogs import CATALOGS, filter_user_catalogs
 
 MANIFEST = {
     "id": "com.anisync.stremio",
-    "version": "1.5.3",
+    "version": Config.APP_VERSION,
     "name": "AniSync",
     "logo": f"{Config.PROTOCOL}://{Config.REDIRECT_URL}/logo.png",
     "icon": f"{Config.PROTOCOL}://{Config.REDIRECT_URL}/logo.png",

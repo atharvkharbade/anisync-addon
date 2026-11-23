@@ -246,7 +246,9 @@ def get_user_anime_meta_status(
                         match = True
 
                     if match:
-                        status = (item.get("status") or "").lower()
+                        status = (item.get("status") or item.get("list") or "").lower()
+                        if status == "notinteresting":
+                            status = "dropped"
                         progress = item.get("watched_episodes_count") or item.get("episodes_watched") or item.get("progress") or 0
                         total_eps = (
                             item.get("total_episodes_count")

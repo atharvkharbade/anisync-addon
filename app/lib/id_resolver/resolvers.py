@@ -17,7 +17,6 @@ from app.services.db import (
 from app.services.http import get_client
 from config import kitsu_login_enabled
 
-
 from .constants import ANIZP_API, ARM_API, KITSU_MAPPINGS_API, MALSYNC_API, TIMEOUT
 from .fribb import ensure_fribb_mappings
 from .remote import (
@@ -668,16 +667,11 @@ async def resolve_simkl_to_kitsu(simkl_id: str) -> str | None:
     # branch below, i.e. after Simkl returned no usable IDs, so it is safe to skip the API call here.
     if is_fallback_miss("simkl", simkl_id):
         return None
-    client = get_client()
     try:
-        from config import Config
+        from app.api.simkl import get_anime
 
-        url = f"{Config.SIMKL_API_URL}/anime/{simkl_id}"
-        params = {"client_id": Config.SIMKL_CLIENT_ID}
-        headers = {"User-Agent": "AniSync/1.0"}
-        resp = await client.get(url, params=params, headers=headers, timeout=8)
-        if resp.status_code == 200:
-            data = resp.json()
+        data = await get_anime(simkl_id)
+        if data is not None:
             ids = data.get("ids") or {}
 
             simkl_id_val = str(ids.get("simkl") or simkl_id)

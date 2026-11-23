@@ -6,6 +6,7 @@ from app.api import anilist as anilist_api
 from app.api import mal as mal_api
 from app.api import simkl as simkl_api
 from app.lib.id_resolver import kitsu_id_from_kitsu_mappings
+from app.services.simkl_auth import call_with_simkl_token
 
 
 async def get_cached_mal_user_anime_list(user_id: str, token: str, status: str) -> list:
@@ -107,21 +108,21 @@ async def get_cached_anilist_user_anime_list(user_id: str, token: str, anilist_u
 async def get_cached_simkl_user_anime_list(user_id: str, token: str, status: str) -> list:
     from app.services.db import db
 
+    status = simkl_api.normalize_simkl_status(status) if status else status
     now = datetime.datetime.utcnow()
     cache_col = db.get_collection("user_watchlist_cache")
     try:
         cached = cache_col.find_one({"uid": user_id, "tracker": "simkl", "status": status})
         if cached and cached.get("fetched_at") and (now - cached.get("fetched_at")) < datetime.timedelta(minutes=15):
-            return cached["data"]
+            return simkl_api.normalize_anime_list(cached["data"])
     except Exception as e:
         logging.error("Failed to query user_watchlist_cache (Simkl): %s", e)
         cached = None
 
     try:
-        collection = await simkl_api.get_user_anime_list(token, status=status)
-        from app.services.db import reset_simkl_error_counter
-
-        reset_simkl_error_counter(user_id)
+        collection = await call_with_simkl_token(
+            user_id, lambda access_token: simkl_api.get_user_anime_list(access_token, status=status), token_hint=token
+        )
         try:
             cache_col.update_one(
                 {"uid": user_id, "tracker": "simkl", "status": status},
@@ -145,12 +146,9 @@ async def get_cached_simkl_user_anime_list(user_id: str, token: str, status: str
 
         if isinstance(e, SimklTokenInvalidError):
             logging.warning("Simkl token invalid during get_cached_simkl_user_anime_list for user %s: %s", user_id, e)
-            from app.services.db import handle_invalid_simkl_token
-
-            handle_invalid_simkl_token(user_id)
         if cached:
             logging.warning("Simkl API failed, returning expired cache for user %s: %s", user_id, e)
-            return cached["data"]
+            return simkl_api.normalize_anime_list(cached["data"])
         raise e
 
 

@@ -5,6 +5,7 @@ import urllib.parse
 
 from quart import request
 
+from app.api.simkl import normalize_simkl_status
 from app.routes.catalog.formatting import (
     format_catalog_metas_async,
     get_simkl_display_title,
@@ -32,7 +33,7 @@ async def handle_simkl_catalog(user, user_id, catalog_type, catalog_id, filters,
     if not user.get("simkl_access_token") or not user.get("simkl_enabled", True) or user.get("simkl_token_expired"):
         return await respond_with({"metas": []})
 
-    simkl_status = catalog_id.split("simkl_")[1]
+    simkl_status = normalize_simkl_status(catalog_id.split("simkl_")[1])
     metas = []
     title_lang = user.get("title_language", "english")
 
@@ -145,7 +146,7 @@ async def handle_simkl_catalog(user, user_id, catalog_type, catalog_id, filters,
                     d = end_date.get("day") or 1
                     if y:
                         try:
-                            dt = datetime.datetime(y, m, d, tzinfo=datetime.timezone.utc)
+                            dt = datetime.datetime(y, m, d, tzinfo=datetime.UTC)
                             end_ts = int(dt.timestamp())
                             if (current_time - end_ts) <= (604800 + 86400) and progress < total_eps:
                                 recently_finished = True
@@ -168,7 +169,7 @@ async def handle_simkl_catalog(user, user_id, catalog_type, catalog_id, filters,
                     d = start_date.get("day") or 1
                     if y:
                         try:
-                            dt = datetime.datetime(y, m, d, tzinfo=datetime.timezone.utc)
+                            dt = datetime.datetime(y, m, d, tzinfo=datetime.UTC)
                             rel_ts = int(dt.timestamp())
                             if 0 <= (current_time - rel_ts) <= (604800 + 86400):
                                 recently_finished = True
@@ -187,7 +188,7 @@ async def handle_simkl_catalog(user, user_id, catalog_type, catalog_id, filters,
                                 y = parts[0]
                                 m = parts[1] if len(parts) > 1 else 1
                                 d = parts[2] if len(parts) > 2 else 1
-                                dt = datetime.datetime(y, m, d, tzinfo=datetime.timezone.utc)
+                                dt = datetime.datetime(y, m, d, tzinfo=datetime.UTC)
                                 rel_ts = int(dt.timestamp())
                                 if 0 <= (current_time - rel_ts) <= (604800 + 86400):
                                     recently_finished = True
@@ -260,7 +261,7 @@ async def handle_simkl_catalog(user, user_id, catalog_type, catalog_id, filters,
                         d = end_date.get("day") or 1
                         if y:
                             try:
-                                dt = datetime.datetime(y, m, d, tzinfo=datetime.timezone.utc)
+                                dt = datetime.datetime(y, m, d, tzinfo=datetime.UTC)
                                 end_ts = int(dt.timestamp())
                                 if (current_time - end_ts) <= (604800 + 86400) and progress < total_eps:
                                     recently_finished = True

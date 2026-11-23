@@ -5,6 +5,7 @@ from app.api import mal as mal_api
 from app.api import simkl as simkl_api
 from app.services.db import db, handle_invalid_anilist_token, update_user_fields
 from app.services.recommendations.utils import normalize_title, normalize_user_status
+from app.services.simkl_auth import call_with_simkl_token
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +80,9 @@ async def fetch_user_watchlist_history(user: dict, user_id: str) -> tuple[dict, 
     simkl_items = []
     if user.get("simkl_access_token") and user.get("simkl_enabled", True):
         try:
-            simkl_items = await simkl_api.get_user_anime_list(user["simkl_access_token"])
+            simkl_items = await call_with_simkl_token(
+                user_id, simkl_api.get_user_anime_list, count_strikes=False, token_hint=user["simkl_access_token"]
+            )
         except Exception as e:
             logger.warning("Failed to fetch Simkl user list for recommendations: %s", e)
 

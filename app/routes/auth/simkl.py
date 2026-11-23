@@ -1,48 +1,83 @@
+import base64
+import hashlib
 import secrets
-from datetime import datetime
+from datetime import UTC, datetime
+from urllib.parse import urlencode
 
 from quart import flash, redirect, request, session, url_for
 
 from app.api import simkl as simkl_api
+from app.lib.log import get_logger
+from app.lib.simkl_credentials import SIMKL_V2_GRANT_FIELDS, simkl_credentials
 from app.routes.auth.blueprint import auth_bp
 from app.routes.auth.helpers import resolve_or_create_user
-from app.routes.utils import log_error, rate_limit
+from app.routes.utils import rate_limit
 from app.services.db import find_user_by_simkl_id, get_user, invalidate_user_watchlist_cache, store_user
+from app.services.simkl_auth import schedule_simkl_revocation
+from app.services.simkl_membership import clear_simkl_membership
 from config import Config
+
+logger = get_logger("auth")
 
 
 @auth_bp.route("/authorize-simkl")
 @rate_limit(limit=10, period_seconds=60)
 async def authorize_simkl():
     state = secrets.token_urlsafe(32)
-    session["simkl_oauth_state"] = state
-    redirect_uri = f"{Config.PROTOCOL}://{Config.REDIRECT_URL}/simkl-callback"
-    simkl_url = (
-        f"https://simkl.com/oauth/authorize"
-        f"?client_id={Config.SIMKL_CLIENT_ID}"
-        f"&redirect_uri={redirect_uri}"
-        f"&response_type=code"
-        f"&state={state}"
-    )
-    return redirect(simkl_url)
+    uri = simkl_api.redirect_uri()
+    version = "v2" if Config.SIMKL_AUTH_V2_ENABLED else "v1"
+    creds = simkl_credentials(version)
+    params = {"client_id": creds.client_id, "redirect_uri": uri, "response_type": "code", "state": state}
+    if version == "v2":
+        verifier = secrets.token_urlsafe(32)
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest()).rstrip(b"=").decode("ascii")
+        session.pop("simkl_oauth_state", None)
+        session["simkl_oauth"] = {"state": state, "verifier": verifier, "version": version, "redirect_uri": uri}
+        params.update(scope="media:read media:write", code_challenge=challenge, code_challenge_method="S256")
+    else:
+        session.pop("simkl_oauth", None)
+        session["simkl_oauth_state"] = state
+    return redirect(f"{creds.authorize_url}?{urlencode(params)}")
 
 
 @auth_bp.route("/simkl-callback")
 @rate_limit(limit=10, period_seconds=60)
 async def simkl_callback():
-    # Verify state to prevent CSRF
+    attempt = session.pop("simkl_oauth", None)
+    legacy_state = session.pop("simkl_oauth_state", None)
+    version = attempt["version"] if attempt else "v1"
     req_state = request.args.get("state")
-    saved_state = session.pop("simkl_oauth_state", None)
+    saved_state = attempt["state"] if attempt else legacy_state
     if not saved_state or req_state != saved_state:
         await flash("Authorization failed: Invalid OAuth state (CSRF check failed).", "danger")
         return redirect(url_for("ui.index"))
+
+    if version == "v2":
+        if request.args.get("iss") != "https://simkl.com":
+            await flash("Authorization failed: Invalid Simkl issuer.", "danger")
+            return redirect(url_for("ui.index"))
+        if "error" in request.args:
+            await flash("Simkl sign-in cancelled.", "info")
+            return redirect(url_for("ui.index"))
 
     if not (code := request.args.get("code")):
         await flash("Invalid callback. Please try again.", "warning")
         return redirect(url_for("ui.index"))
 
     try:
-        token = await simkl_api.get_access_token(code)
+        grant_fields = {}
+        read_only = False
+        if version == "v2":
+            data = await simkl_api.exchange_v2_code(code, attempt["verifier"], attempt["redirect_uri"])
+            grant_fields = simkl_api.v2_token_fields(data)
+            scope = grant_fields.get("simkl_scope") or ""
+            grant_fields["simkl_scope"] = scope
+            read_only = "media:write" not in scope.split()
+            if read_only:
+                grant_fields.update(simkl_needs_reconnect=True, simkl_reconnect_reason="read_only_scope")
+            token = grant_fields["simkl_access_token"]
+        else:
+            token = await simkl_api.get_access_token(code)
         if not token:
             await flash("Failed to retrieve access token from Simkl.", "danger")
             return redirect(url_for("ui.index"))
@@ -82,23 +117,43 @@ async def simkl_callback():
                 or user.get("anilist_picture")
                 or user.get("picture")
                 or "",
-                "last_profile_sync": datetime.utcnow(),
+                "last_profile_sync": datetime.now(UTC).replace(tzinfo=None),
             }
         )
-        user.pop("simkl_token_expired", None)
-        user.pop("simkl_expired_at", None)
-        store_user(user)
+        previous_refresh_token = _clear_simkl_grant(user)
+        if previous_refresh_token or grant_fields:
+            user.pop("simkl_last_auth_error_at", None)
+            user.pop("simkl_consecutive_auth_errors", None)
+        user.update(grant_fields)
+        # TODO(phase-6): Replace the full-document save with field updates.
+        if not store_user(user):
+            raise RuntimeError("Simkl account save failed")
+        if previous_refresh_token != grant_fields.get("simkl_refresh_token"):
+            schedule_simkl_revocation(previous_refresh_token)
 
-        # Invalidate watchlist cache so it re-fetches with Simkl items included
+        clear_simkl_membership(uid)
         invalidate_user_watchlist_cache(uid)
 
-        await flash("Connected to Simkl!", "success")
+        if read_only:
+            await flash("Simkl connected with read-only access. Reconnect to enable progress sync.", "warning")
+        else:
+            await flash("Connected to Simkl!", "success")
         return redirect(url_for("ui.configure"))
 
     except Exception as e:
-        log_error("SIMKL_CALLBACK", str(e))
+        logger.error("Simkl callback failed: %s", type(e).__name__)
         await flash("Failed to connect to Simkl.", "danger")
         return redirect(url_for("ui.index"))
+
+
+def _clear_simkl_grant(user: dict) -> str | None:
+    refresh_token = user.get("simkl_refresh_token")
+    for field in (
+        *SIMKL_V2_GRANT_FIELDS, "simkl_token_expired", "simkl_expired_at",
+        "simkl_refresh_lock_until", "simkl_refresh_lock_owner",
+    ):
+        user.pop(field, None)
+    return refresh_token
 
 
 @auth_bp.route("/disconnect-simkl", methods=["GET", "POST"])
@@ -118,21 +173,29 @@ async def disconnect_simkl():
         user.pop("simkl_username", None)
         user.pop("simkl_avatar", None)
         user.pop("simkl_id", None)
-        user.pop("simkl_token_expired", None)
-        user.pop("simkl_expired_at", None)
-
-        if not user.get("mal_access_token") and not user.get("anilist_token"):
-            user.pop("picture", None)
-            session.pop("user", None)
-            store_user(user)
-            invalidate_user_watchlist_cache(user_session["uid"])
-            await flash("Disconnected from Simkl and logged out.", "info")
-            return redirect(url_for("ui.index"))
-        else:
+        refresh_token = _clear_simkl_grant(user)
+        if refresh_token:
+            user.pop("simkl_last_auth_error_at", None)
+            user.pop("simkl_consecutive_auth_errors", None)
+        still_connected = user.get("mal_access_token") or user.get("anilist_token")
+        if still_connected:
             user["picture"] = user.get("mal_picture") or user.get("anilist_picture") or ""
-            store_user(user)
-            invalidate_user_watchlist_cache(user_session["uid"])
+        else:
+            user.pop("picture", None)
+
+        # TODO(phase-6): Replace the full-document save with field updates.
+        if not store_user(user):
+            await flash("Failed to disconnect from Simkl.", "danger")
+            return redirect(url_for("ui.configure"))
+
+        schedule_simkl_revocation(refresh_token)
+        clear_simkl_membership(str(user.get("uid") or user_session["uid"]))
+        invalidate_user_watchlist_cache(user_session["uid"])
+        if still_connected:
             await flash("Disconnected from Simkl.", "info")
             return redirect(url_for("ui.configure"))
+        session.pop("user", None)
+        await flash("Disconnected from Simkl and logged out.", "info")
+        return redirect(url_for("ui.index"))
 
     return redirect(url_for("ui.index"))

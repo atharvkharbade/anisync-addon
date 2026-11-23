@@ -1,4 +1,3 @@
-import asyncio
 import secrets
 from datetime import datetime
 
@@ -6,11 +5,14 @@ import httpx
 from quart import flash, redirect, render_template, request, session, url_for
 
 from app.api import anilist as al_api
+from app.lib.log import get_logger
 from app.routes.auth.blueprint import auth_bp
 from app.routes.auth.helpers import resolve_or_create_user
-from app.routes.utils import log_error, rate_limit
+from app.routes.utils import rate_limit
 from app.services.db import find_user_by_anilist_id, get_user, invalidate_user_watchlist_cache, store_user
 from config import Config
+
+logger = get_logger("auth")
 
 
 @auth_bp.route("/authorize-anilist")
@@ -80,30 +82,28 @@ async def anilist_save():
         user.pop("anilist_last_auth_error_at", None)
         user.pop("anilist_token_expired", None)
         user.pop("anilist_expired_at", None)
+        # TODO(phase-6): Replace the full-document save with field updates.
         store_user(user)
         return {"ok": True, "username": anilist_username}
 
     # Order matters: AnilistTokenInvalidError is a custom Exception, caught first before httpx errors
-    except al_api.AnilistTokenInvalidError as e:
-        log_error("ANILIST_SAVE", f"AnilistTokenInvalidError: {str(e) or 'Invalid token'}")
+    except al_api.AnilistTokenInvalidError:
+        logger.error("AniList rejected the token")
         return {"ok": False, "error": "Your AniList session token is invalid or expired. Please authorize again."}, 401
 
     # TimeoutException is a subclass of RequestError; must be caught before generic RequestError
-    except (httpx.TimeoutException, asyncio.TimeoutError) as e:
-        err_msg = f"{type(e).__name__}: {str(e) or 'Request timed out'}"
-        log_error("ANILIST_SAVE", err_msg)
+    except (TimeoutError, httpx.TimeoutException) as e:
+        logger.error("AniList authorization failed: %s", type(e).__name__)
         return {"ok": False, "error": "Connection to AniList timed out. Please try again."}, 504
 
     # ConnectError is a subclass of RequestError; must be caught before generic RequestError
     except httpx.ConnectError as e:
-        err_msg = f"ConnectError: {str(e) or 'Connection or DNS lookup failed'}"
-        log_error("ANILIST_SAVE", err_msg)
+        logger.error("AniList authorization failed: %s", type(e).__name__)
         return {"ok": False, "error": "Unable to connect to AniList. Connection or DNS lookup failed."}, 502
 
     except httpx.HTTPStatusError as e:
         status = e.response.status_code
-        err_msg = f"HTTPStatusError: {status} - {str(e) or 'HTTP error'}"
-        log_error("ANILIST_SAVE", err_msg)
+        logger.error("AniList authorization failed: HTTP %d", status)
         if status == 429:
             return {"ok": False, "error": "AniList rate limit reached. Please wait a moment and try again."}, 429
         if status in (401, 403):
@@ -114,14 +114,12 @@ async def anilist_save():
 
     # Catches all remaining transport / protocol RequestErrors
     except httpx.RequestError as e:
-        err_msg = f"{type(e).__name__}: {str(e) or 'Request error'}"
-        log_error("ANILIST_SAVE", err_msg)
+        logger.error("AniList authorization failed: %s", type(e).__name__)
         return {"ok": False, "error": "Unable to communicate with AniList. Network or proxy connection error."}, 502
 
     # Fallback for unexpected internal errors
     except Exception as e:
-        err_msg = f"{type(e).__name__}: {str(e) or 'Unknown error'}"
-        log_error("ANILIST_SAVE", err_msg)
+        logger.error("AniList authorization failed: %s", type(e).__name__)
         return {"ok": False, "error": "Failed to complete AniList authorization. Please try again."}, 500
 
 
@@ -147,12 +145,14 @@ async def disconnect_anilist():
         if not user.get("mal_access_token") and not user.get("simkl_access_token"):
             user.pop("picture", None)
             session.pop("user", None)
+            # TODO(phase-6): Replace the full-document save with field updates.
             store_user(user)
             invalidate_user_watchlist_cache(user_session["uid"])
             await flash("Disconnected from AniList and logged out.", "info")
             return redirect(url_for("ui.index"))
         else:
             user["picture"] = user.get("mal_picture") or user.get("simkl_avatar") or ""
+            # TODO(phase-6): Replace the full-document save with field updates.
             store_user(user)
             invalidate_user_watchlist_cache(user_session["uid"])
             await flash("Disconnected from AniList.", "info")

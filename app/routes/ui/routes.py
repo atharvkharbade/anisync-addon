@@ -6,10 +6,13 @@ from datetime import UTC, datetime, timedelta
 
 from quart import flash, make_response, redirect, request, session, url_for
 
+from app.lib.simkl_credentials import simkl_version_for_token
 from app.routes.utils import rate_limit
 from app.services.db import get_user as _db_get_user
 from app.services.db import get_user_by_manifest_token as _db_get_user_by_manifest_token
 from app.services.db import store_user as _db_store_user
+from app.services.simkl_auth import schedule_simkl_revocation
+from app.services.simkl_membership import SIMKL_MEMBERSHIP_COLLECTION
 from config import Config
 
 from .blueprint import ANIME_GENRES, _render, ui_bp
@@ -199,10 +202,24 @@ async def configure(user_id: str = ""):
     from app.lib.languages import SUPPORTED_METADATA_LANGUAGES, normalize_metadata_language
     from app.services.dub_service import SUPPORTED_DUB_LANGUAGES
 
+    simkl_token = user.get("simkl_access_token")
+    simkl_reconnect_reason = None
+    if user.get("simkl_needs_reconnect"):
+        simkl_reconnect_reason = user.get("simkl_reconnect_reason")
+    elif (
+        Config.SIMKL_AUTH_V2_ENABLED
+        and simkl_token
+        and user.get("simkl_token_version", "v1") == "v1"
+        and simkl_version_for_token(simkl_token) == "v1"
+    ):
+        simkl_reconnect_reason = "legacy_login"
+
     resp = await make_response(
         await _render(
             "configure.html",
             user=user,
+            simkl_reconnect_needed=bool(user.get("simkl_needs_reconnect") or simkl_reconnect_reason),
+            simkl_reconnect_reason=simkl_reconnect_reason,
             manifest_url=manifest_url,
             manifest_magnet=manifest_magnet,
             anime_genres=ANIME_GENRES,
@@ -282,12 +299,23 @@ async def delete_account():
         if manifest_token:
             delete_filters.append({"manifest_token": str(manifest_token)})
 
-        users_collection.delete_many({"$or": delete_filters})
+        delete_query = {"$or": delete_filters}
+        refresh_tokens = set()
+        try:
+            grants = users_collection.find(
+                {**delete_query, "simkl_refresh_token": {"$regex": "^simkl_rt_"}},
+                {"simkl_refresh_token": 1},
+            )
+            refresh_tokens = {grant.get("simkl_refresh_token") for grant in grants}
+        except Exception as error:
+            logging.warning("Could not read Simkl grants for revocation: %s", type(error).__name__)
+        users_collection.delete_many(delete_query)
+        schedule_simkl_revocation(*refresh_tokens)
 
         for del_uid in uids_to_delete:
             db.get_collection("recommendations_cache").delete_many({"$or": [{"uid": str(del_uid)}, {"user_id": str(del_uid)}]})
             db.get_collection("sessions").delete_many({"data.user.uid": str(del_uid)})
-        for collection in ("user_watchlist_cache", "user_anime_status_cache"):
+        for collection in ("user_watchlist_cache", "user_anime_status_cache", SIMKL_MEMBERSHIP_COLLECTION):
             db.get_collection(collection).delete_many({"uid": {"$in": sorted(uids_to_delete | cache_tokens)}})
         db.get_collection("scrobble_debounce").delete_many({"canonical_uid": {"$in": sorted(uids_to_delete)}})
 
