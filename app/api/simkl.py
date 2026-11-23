@@ -254,6 +254,30 @@ def _parse_anime_list(response: httpx.Response, token: str) -> list:
     return normalize_anime_list(data) if isinstance(data, list) else []
 
 
+class SimklScrobbleLimitedError(Exception):
+    def __init__(self, *, collision: bool):
+        self.collision = collision
+        super().__init__("Simkl scrobble is rate limited")
+
+
+async def scrobble(token: str, action: str, payload: dict, *, min_progress: int) -> str:
+    if action not in ("start", "pause", "stop"):
+        raise ValueError("Invalid Simkl scrobble action")
+    params = {"min_progress": min_progress} if action in ("start", "stop") else None
+    resp = await _request("POST", f"/scrobble/{action}", token=token, params=params, json=payload)
+    if action == "stop" and resp.status_code == 409:
+        return "scrobble"
+    collision = resp.status_code == 400 and _error_code(resp) == "RATE_LIMIT"
+    if collision or resp.status_code == 429:
+        raise SimklScrobbleLimitedError(collision=collision)
+    _raise_for_status(resp, token)
+    body = resp.json()
+    result = body.get("action") if isinstance(body, dict) else None
+    if result not in {"start": ("start",), "pause": ("pause",), "stop": ("pause", "scrobble")}[action]:
+        raise ValueError("Unexpected Simkl scrobble outcome")
+    return result
+
+
 async def sync_history(
     token: str,
     kitsu_id: str | None,
@@ -265,6 +289,7 @@ async def sync_history(
     season: int = 1,
     *,
     raise_on_failure: bool = False,
+    episodes: list[tuple[int, int]] | None = None,
 ) -> bool:
     """Post watch history update to Simkl."""
 
@@ -285,20 +310,25 @@ async def sync_history(
     if content_type == "movie":
         payload = {"movies": [{"ids": ids}]}
     else:
-        ep_num = int(episode)
-        season_num = int(season or 1)
+        by_season = {}
+        for season_number, number in episodes or [(season or 1, episode)]:
+            by_season.setdefault(int(season_number), []).append({"number": int(number)})
         payload = {
             "shows": [
-                {
-                    "ids": ids,
-                    "seasons": [{"number": season_num, "episodes": [{"number": ep_num}]}],
-                }
+                {"ids": ids, "seasons": [{"number": number, "episodes": items} for number, items in by_season.items()]}
             ]
         }
 
     try:
         resp = await _request("POST", "/sync/history", token=token, json=payload)
         _raise_for_status(resp, token)
+        if episodes is not None:
+            body = resp.json()
+            if not isinstance(body, dict):
+                return False
+            missing = body.get("not_found") or {}
+            if any(missing.values()):
+                return False
         return True
     except (SimklTokenInvalidError, SimklScopeError):
         raise

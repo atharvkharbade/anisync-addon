@@ -1,10 +1,14 @@
+import asyncio
 import logging
+from dataclasses import asdict
 
 from quart import Blueprint
 
 from app.routes.utils import is_valid_user_id, rate_limit, respond_with
 from app.services.db import get_user
+from app.services.db.events import enqueue_fallback, utc_now
 from app.services.db.scrobble_debounce import claim_scrobble, release_scrobble
+from app.services.playback_events import video_key
 from app.services.progress_sync import (
     TRACKER_TOKENS,
     clean_content_id,
@@ -31,6 +35,19 @@ async def handle_subtitles(user_id: str, content_type: str, content_id: str):
     user = get_user(user_id, for_manifest=True)
     if not user:
         logging.warning("Unknown user_id=%s", user_id)
+        return await respond_with(empty)
+
+    if user.get("tracking_events_enabled") is True:
+        if content_type in ("anime", "series", "movie") and any(
+            progress_sync_enabled(user, tracker) for tracker in TRACKER_TOKENS
+        ):
+            try:
+                await asyncio.to_thread(
+                    enqueue_fallback, str(user["uid"]), video_key(parsed), user.get("tracking_events_revision"),
+                    asdict(parsed), content_type, utc_now(),
+                )
+            except Exception as error:
+                logging.warning("Could not queue subtitle fallback: %s", type(error).__name__)
         return await respond_with(empty)
 
     key = (str(user["uid"]), clean_content_id(content_id), parsed.episode)

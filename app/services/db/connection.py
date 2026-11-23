@@ -134,6 +134,18 @@ def init_indexes():
         db.get_collection("recommendations_cache").create_index("expires_at", expireAfterSeconds=0)
 
         db.get_collection("banner_ratios").create_index("url", unique=True)
+        for name in ("player_sessions", "event_jobs", "episode_syncs"):
+            collection = db.get_collection(name)
+            collection.create_index("uid")
+            collection.create_index("purge_at", expireAfterSeconds=0)
+        db.get_collection("player_sessions").create_index([("state", 1), ("recoverable_at", 1)])
+        db.get_collection("event_jobs").create_index(
+            "fallback_key", unique=True, partialFilterExpression={"fallback_key": {"$exists": True}}
+        )
+        db.get_collection("event_jobs").create_index([("state", 1), ("due_at", 1)])
+        db.get_collection("event_jobs").create_index([("state", 1), ("claim_until", 1), ("due_at", 1)])
+        db.get_collection("tracker_write_leases").create_index("expires_at", expireAfterSeconds=0)
+
     except Exception as e:
         logging.error("Failed to initialize database indexes: %s", e)
 

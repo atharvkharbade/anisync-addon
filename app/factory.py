@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 import re
@@ -8,10 +9,19 @@ from quart import g, request
 from werkzeug.exceptions import HTTPException
 
 from app.app import App
-from app.lib.log import correlation_id_var, get_logger, redact, setup_logging, user_id_from_path, user_id_var
+from app.lib.log import (
+    correlation_id_var,
+    get_logger,
+    playback_event_resource,
+    redact,
+    setup_logging,
+    user_id_from_path,
+    user_id_var,
+)
 from app.lib.mongo_session import MongoSessionInterface
 from app.routes.auth import auth_bp
 from app.routes.catalog import catalog_bp
+from app.routes.events import acknowledge_event, events_bp
 from app.routes.manifest import manifest_bp
 from app.routes.meta import meta_bp
 from app.routes.poster import poster_bp
@@ -19,6 +29,7 @@ from app.routes.subtitles import subtitles_bp
 from app.routes.ui import ui_bp
 from app.routes.utils import is_valid_user_id
 from app.services.http import close_client, init_client
+from app.services.playback_events import sweep_event_jobs
 from config import Config
 
 _http_logger = get_logger("http")
@@ -32,9 +43,11 @@ def create_app() -> App:
 
     # Set up custom MongoDB-backed session interface
     app_.session_interface = MongoSessionInterface()
+    event_sweep = None
 
     @app_.before_serving
     async def startup():
+        nonlocal event_sweep
         # The CLI configures worker logging before importing run:app. Reapply at
         # startup for launchers which configure uvicorn after importing the app.
         setup_logging()
@@ -53,6 +66,7 @@ def create_app() -> App:
                 logging.error("Failed to pre-generate logo on startup: %s", e)
 
         init_client()
+        event_sweep = asyncio.create_task(sweep_event_jobs())
 
         # One-time database migration: convert legacy settings to catalog_configs
         try:
@@ -63,8 +77,6 @@ def create_app() -> App:
             logging.error("Failed to run legacy settings migration: %s", e)
 
         # Ensure Fribb mappings are populated and schema is up-to-date in the background
-        import asyncio
-
         from app.lib.id_resolver import ensure_fribb_mappings
         from app.services.http import get_client
 
@@ -87,6 +99,9 @@ def create_app() -> App:
 
     @app_.after_serving
     async def shutdown():
+        if event_sweep:
+            event_sweep.cancel()
+            await asyncio.gather(event_sweep, return_exceptions=True)
         await close_client()
 
     @app_.before_request
@@ -101,7 +116,14 @@ def create_app() -> App:
             request_id = token_hex(3)
         view_user_id = (request.view_args or {}).get("user_id")
         correlation_id_var.set(request_id)
-        user_id_var.set(view_user_id if is_valid_user_id(view_user_id) else user_id_from_path(request.path))
+        raw_path = request.scope.get("raw_path")
+        g.event_resource = playback_event_resource(request.path)
+        if not g.event_resource and raw_path:
+            g.event_resource = playback_event_resource(raw_path.decode("ascii", errors="replace"))
+        if g.event_resource:
+            user_id_var.set(None)
+        else:
+            user_id_var.set(view_user_id if is_valid_user_id(view_user_id) else user_id_from_path(request.path))
 
     @app_.teardown_request
     async def clear_request_log_context(_error):
@@ -138,7 +160,12 @@ def create_app() -> App:
                         hints.append(f"skip={int(skip)}")
                 if hints:
                     path += " (" + " ".join(hints) + ")"
-                safe_path = "".join(char if char.isprintable() else "?" for char in redact(path))
+                event_resource = getattr(g, "event_resource", None)
+                if event_resource:
+                    action = getattr(g, "event_action", None)
+                    safe_path = f"/{event_resource}" + (f" {action}" if action else "")
+                else:
+                    safe_path = "".join(char if char.isprintable() else "?" for char in redact(path))
                 _http_logger.log(
                     logging.WARNING if warning else logging.INFO,
                     "%s %s → %d in %.0fms%s",
@@ -149,6 +176,12 @@ def create_app() -> App:
 
     @app_.errorhandler(Exception)
     async def handle_unexpected_error(error):
+        if getattr(g, "event_resource", None):
+            if isinstance(error, HTTPException):
+                return await acknowledge_event(200 if error.code == 404 else error.code)
+            g.request_failed = True
+            _http_logger.warning("Playback event request failed: %s", type(error).__name__)
+            return await acknowledge_event(503)
         if isinstance(error, HTTPException):
             return error.description, error.code
         g.request_failed = True
@@ -163,6 +196,7 @@ def create_app() -> App:
     app_.register_blueprint(auth_bp)
     app_.register_blueprint(manifest_bp)
     app_.register_blueprint(subtitles_bp)
+    app_.register_blueprint(events_bp)
     app_.register_blueprint(ui_bp)
     app_.register_blueprint(catalog_bp)
     app_.register_blueprint(meta_bp)

@@ -331,6 +331,9 @@ async def delete_account():
                 cache.delete_many({"uid": {"$in": sorted(legacy_aliases)}, "tracker": {"$ne": "kitsu"}})
         db.get_collection("scrobble_debounce").delete_many({"canonical_uid": {"$in": sorted(uids_to_delete)}})
 
+        for collection in ("player_sessions", "event_jobs", "episode_syncs"):
+            db.get_collection(collection).delete_many({"uid": {"$in": sorted(canonical_uids)}})
+
         session.clear()
         session["account_deleted"] = True
         await flash("User records deleted successfully.", "success")

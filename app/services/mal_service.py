@@ -19,13 +19,15 @@ def _resolve_new_status(
     watched_episodes: int,
     total_episodes: int,
     is_rewatching: bool = False,
+    *,
+    allow_rewatch: bool = True,
 ) -> str | None:
     # Allow any listed status including "completed" re-watch edge cases
     if not current_status:
         return None
 
     # Start/restart rewatch (ignore movies/single-episodes to prevent infinite loops)
-    if total_episodes != 1 and (current_status == "completed" or (is_rewatching and watched_episodes == total_episodes)) and current_episode == 1:
+    if allow_rewatch and total_episodes != 1 and (current_status == "completed" or (is_rewatching and watched_episodes == total_episodes)) and current_episode == 1:
         return "watching"
 
     # Already at this episode or further — no regression
@@ -65,7 +67,9 @@ async def sync_mal(user: dict, mal_id: str, episode: int, sync_unlisted: bool) -
     return result.raw_status
 
 
-async def sync_mal_result(user: dict, mal_id: str, episode: int, sync_unlisted: bool) -> TrackerResult:
+async def sync_mal_result(
+    user: dict, mal_id: str, episode: int, sync_unlisted: bool, *, allow_rewatch=True, before_write=None
+) -> TrackerResult:
     user_id = user.get("uid")
     if user.get("mal_token_expired"):
         logging.debug("Skipping MAL sync for user %s: token is expired", user_id)
@@ -115,7 +119,10 @@ async def sync_mal_result(user: dict, mal_id: str, episode: int, sync_unlisted: 
     if not current_status and sync_unlisted:
         current_status = "watching"
 
-    new_status = _resolve_new_status(current_status, episode, watched_episodes, total_episodes, is_rewatching=is_rewatching)
+    new_status = _resolve_new_status(
+        current_status, episode, watched_episodes, total_episodes,
+        is_rewatching=is_rewatching, allow_rewatch=allow_rewatch,
+    )
     if not new_status:
         logging.debug("MAL no update needed: ep=%d already watched=%d", episode, watched_episodes)
         return TrackerResult.from_status(UpdateStatus.NULL, title=title)
@@ -125,7 +132,7 @@ async def sync_mal_result(user: dict, mal_id: str, episode: int, sync_unlisted: 
     # Rewatching logic
     send_is_rewatching = None
     send_num_times_rewatched = None
-    if (current_status == "completed" and episode == 1) or is_rewatching:
+    if (allow_rewatch and current_status == "completed" and episode == 1) or is_rewatching:
         if new_status == "completed":
             send_is_rewatching = False
             send_num_times_rewatched = num_times_rewatched + 1
@@ -133,6 +140,8 @@ async def sync_mal_result(user: dict, mal_id: str, episode: int, sync_unlisted: 
             send_is_rewatching = True
 
     try:
+        if before_write:
+            before_write(token)
         await mal_api.update_watch_status(
             token,
             mal_id,

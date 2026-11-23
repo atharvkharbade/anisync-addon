@@ -3,6 +3,7 @@ import json
 import logging
 import sys
 from datetime import UTC, datetime
+from secrets import token_hex
 
 from quart import flash, has_request_context, request
 
@@ -10,7 +11,9 @@ from app.lib.simkl_credentials import SIMKL_V2_GRANT_FIELDS
 from app.routes.catalog.sorting import get_allowed_sorts_for_catalog
 from app.services.db import invalidate_user_watchlist_cache
 from app.services.db import store_user as _db_store_user
+from app.services.db.events import clear_user_events
 from app.services.db.kitsu_grants import KITSU_CATALOGS, KITSU_PROFILE_FIELDS, get_kitsu_grant
+from app.services.progress_sync import tracking_threshold
 
 from .validation import check_gemini_api_key_valid
 
@@ -128,6 +131,17 @@ async def handle_configure_form(user: dict, form) -> dict | None:
         user["simkl_sync_progress"] = form.get("simkl_sync_progress") == "true"
     if "combine_watchlists" in form:
         user["combine_watchlists"] = form.get("combine_watchlists") == "true"
+    disable_tracking = False
+    previous_consent = user.get("tracking_events_revision")
+    if "tracking_events_enabled" in form:
+        enabled = form.get("tracking_events_enabled") == "true"
+        was_enabled = user.get("tracking_events_enabled") is True
+        if enabled != was_enabled:
+            user["tracking_events_enabled"] = enabled
+            user["tracking_events_revision"] = token_hex(12)
+            disable_tracking = not enabled
+    if "tracking_events_threshold" in form:
+        user["tracking_events_threshold"] = tracking_threshold(form.get("tracking_events_threshold"))
     if "sync_unlisted" in form:
         user["sync_unlisted"] = form.get("sync_unlisted") == "true"
     if "enable_new_episodes_badge" in form:
@@ -430,7 +444,9 @@ async def handle_configure_form(user: dict, form) -> dict | None:
 
     _keep_latest_tracker_auth_state(user)
     # TODO(phase-6): Use field updates. A concurrent write after this re-read can still be lost in replace_one.
-    store_user(user)
+    saved = store_user(user)
+    if disable_tracking and saved:
+        await asyncio.to_thread(clear_user_events, str(uid), previous_consent)
     invalidate_user_watchlist_cache(uid)
 
     from config import Config

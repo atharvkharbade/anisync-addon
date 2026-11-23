@@ -1887,6 +1887,8 @@
                 <input type="hidden" id="kitsu_enabled_val" name="kitsu_enabled" value="{{ 'true' if user.get('kitsu_enabled', True) else 'false' }}">
                 <input type="hidden" id="kitsu_sync_progress_val" name="kitsu_sync_progress" value="{{ 'true' if user.get('kitsu_sync_progress', True) else 'false' }}">
                 {% endif %}
+                <input type="hidden" id="tracking_events_enabled_val" name="tracking_events_enabled"
+                    value="{{ 'true' if user.get('tracking_events_enabled', False) else 'false' }}">
                 <input type="hidden" id="sync_unlisted_val" name="sync_unlisted"
                     value="{{ 'true' if user.get('sync_unlisted', True) else 'false' }}">
                 <input type="hidden" id="enable_new_episodes_badge_val" name="enable_new_episodes_badge"
@@ -2198,6 +2200,17 @@
                 </div>
             </div>
             {% endif %}
+
+            <div>
+                <label><input type="checkbox" role="switch" id="tracking_events_enabled"
+                    {% if user.get('tracking_events_enabled', False) %}checked{% endif %}> Track playback events</label>
+                <label for="tracking_events_threshold">Watched threshold (%)</label>
+                <input type="number" id="tracking_events_threshold" name="tracking_events_threshold"
+                    min="50" max="95" step="1" value="{{ user.get('tracking_events_threshold', 80) }}">
+                <p>Uses playback events from Stremio 5 and Nuvio betas. Apps that send no events sync about
+                    two minutes after requesting subtitles. You may need to reinstall the addon in Stremio
+                    for it to ask permission.</p>
+            </div>
 
             <!-- Step Navigation (Next: Artwork & Appearance) -->
             <div class="step-nav-bar mt-4 pt-3 step-nav-1col-end">
@@ -6600,6 +6613,10 @@
     });
 
     function updateFormValues() {
+        const trackingEvents = document.getElementById('tracking_events_enabled');
+        const trackingEventsVal = document.getElementById('tracking_events_enabled_val');
+        if (trackingEvents && trackingEventsVal) trackingEventsVal.value = trackingEvents.checked ? 'true' : 'false';
+
         const syncUnlisted = document.getElementById('sync_unlisted');
         const syncUnlistedVal = document.getElementById('sync_unlisted_val');
         if (syncUnlisted && syncUnlistedVal) syncUnlistedVal.value = syncUnlisted.checked ? 'true' : 'false';

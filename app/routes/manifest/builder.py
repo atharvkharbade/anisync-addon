@@ -47,12 +47,18 @@ def build_user_manifest(user_id: str, user: dict | None) -> dict:
     enable_discovery_catalogs = user.get("enable_discovery_catalogs", True if user.get("is_guest") else False)
 
     user_manifest_data = MANIFEST.copy()
+    resources = ["subtitles"]
+    if user.get("tracking_events_enabled") is True:
+        resources.extend(
+            {"name": name, "types": MANIFEST["types"].copy(), "idPrefixes": ["kitsu:", "mal:", "anilist:", "simkl:"]}
+            for name in ("player", "library")
+        )
     if not enable_catalogs and not enable_search and not enable_recommendations and not enable_discovery_catalogs:
         user_manifest_data["catalogs"] = []
-        user_manifest_data["resources"] = ["subtitles"]
+        user_manifest_data["resources"] = resources
         return user_manifest_data
 
-    user_manifest_data["resources"] = ["subtitles", "catalog", "meta"]
+    user_manifest_data["resources"] = ["subtitles", "catalog", "meta", *resources[1:]]
 
     # Trigger background recommendations update if enabled
     if enable_recommendations:

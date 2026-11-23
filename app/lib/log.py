@@ -23,10 +23,22 @@ _SECRET_VALUE = (
 )
 _USER_ROUTE = re.compile(
     r"(?P<slash>/|%2f)(?P<id>[a-zA-Z0-9_-]{3,64})"
-    r"(?=(?:/|%2f)(?:catalog|meta|subtitles|configure|poster|background|manifest\.json)"
+    r"(?=(?:/|%2f)(?:catalog|meta|subtitles|configure|poster|background|player|library|manifest\.json)"
     r"(?:/|%2f|[?\s\"'&#\\]|$))",
     re.IGNORECASE,
 )
+_EVENT_RESOURCE = re.compile(r"^/[^/]+/(player|library)(?:/|$)", re.IGNORECASE)
+_EVENT_PATH = re.compile(
+    r"""(?:/|%2f)[a-zA-Z0-9_-]{3,64}(?:/|%2f)(player|library)(?=/|%2f|[?\s"'\\]|$)[^\s"'<>\\]*""",
+    re.IGNORECASE,
+)
+
+
+def playback_event_resource(path: str) -> str | None:
+    match = _EVENT_RESOURCE.match(path)
+    return match[1].lower() if match else None
+
+
 _LABELED_USER_ID = re.compile(r"(?i)(?:\d{3,}|(?:al_|simkl_|guest_)[a-z0-9_-]+|[a-z0-9_-]{16,64})")
 
 
@@ -44,6 +56,7 @@ def _redact_labeled_user(match: re.Match) -> str:
 
 
 _REDACTION_RULES = (
+    ("Playback event paths", _EVENT_PATH, lambda match: "/" + match[1].lower()),
     (
         "Bearer tokens",
         re.compile(r"(?i)(\bBearer(?:[ \t]+|%20|\+))[^\s&<>\"',;\]}\\]+"),
@@ -183,10 +196,14 @@ _USER_DATA = (
     "The latest sync attempt and success for each tracker",
     "API keys you enter for RPDB, TOP Posters, Fanart, Gemini or DeepSeek",
     "Browser sessions and short-lived records that prevent duplicate subtitle syncs",
+    "For users who opt in, per-video playback positions and durations kept for about 24 hours after the "
+    "latest update. Pending playback and subtitle jobs expire after up to two days, or one day after processing. "
+    "Episode records that prevent duplicate watched updates are kept about 12 hours. When Simkl is connected "
+    "and progress sync is enabled, AniSync sends title, episode and playback progress to Simkl.",
 )
 _DELETE_DATA = (
     "“Delete my data” on the configure page removes your user record, associated sessions, "
-    "watchlist, anime status and recommendation caches, and subtitle sync debounce records."
+    "watchlist, anime status and recommendation caches, subtitle sync debounce records, and playback event records."
 )
 _POLICY_NOTE = "This page shows how this instance is configured. Self-hosted instances can change the code."
 

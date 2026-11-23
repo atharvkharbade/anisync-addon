@@ -17,7 +17,9 @@ async def sync_anilist(user: dict, anilist_id: str, episode: int, sync_unlisted:
     return result.raw_status
 
 
-async def sync_anilist_result(user: dict, anilist_id: str, episode: int, sync_unlisted: bool) -> TrackerResult:
+async def sync_anilist_result(
+    user: dict, anilist_id: str, episode: int, sync_unlisted: bool, *, allow_rewatch=True, before_write=None
+) -> TrackerResult:
     if user.get("anilist_token_expired"):
         logging.debug("Skipping AniList sync for user %s: token is expired", user.get("uid"))
         return TrackerResult.from_status(UpdateStatus.FAIL, reason="token expired", skipped=True)
@@ -68,10 +70,10 @@ async def sync_anilist_result(user: dict, anilist_id: str, episode: int, sync_un
         return TrackerResult.from_status(UpdateStatus.NOT_LIST, title=title)
 
     # Determine if we are starting a new rewatch or in the middle of one (ignore movies)
-    is_rewatching = (current_al_status == "REPEATING") or (current_al_status == "COMPLETED" and episode == 1 and total_episodes != 1)
+    is_rewatching = (current_al_status == "REPEATING") or (allow_rewatch and current_al_status == "COMPLETED" and episode == 1 and total_episodes != 1)
 
     # Bypass the regression check if we are explicitly resetting/starting a rewatch
-    is_starting_rewatch = (total_episodes != 1) and (
+    is_starting_rewatch = allow_rewatch and (total_episodes != 1) and (
         (current_al_status == "COMPLETED" and episode == 1) or
         (current_al_status == "REPEATING" and episode == 1 and progress == total_episodes)
     )
@@ -101,6 +103,8 @@ async def sync_anilist_result(user: dict, anilist_id: str, episode: int, sync_un
             new_status = "CURRENT"
 
     try:
+        if before_write:
+            before_write(token)
         await al_api.save_entry(token, int(anilist_id), episode, new_status, repeat=send_repeat)
         logging.debug("AniList updated: id=%s ep=%d status=%s repeat=%s", anilist_id, episode, new_status, send_repeat)
         if user.get("anilist_consecutive_auth_errors", 0) > 0:

@@ -1,6 +1,7 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
 from functools import cache
+from hashlib import sha256
 from secrets import token_hex
 
 import httpx
@@ -57,9 +58,12 @@ def _compact(items: list) -> list:
     return compact
 
 
-def _fresh(entry: dict, now: datetime) -> bool:
+def _fresh(entry: dict, now: datetime, fingerprint: str) -> bool:
     checked_at = entry.get("checked_at")
-    return "items" in entry and checked_at is not None and checked_at > now - _FRESH_FOR
+    return (
+        entry.get("token_fingerprint") == fingerprint
+        and "items" in entry and checked_at is not None and checked_at > now - _FRESH_FOR
+    )
 
 
 async def _load_membership(token: str, entry: dict) -> tuple[str | None, list]:
@@ -91,16 +95,20 @@ async def get_simkl_membership(uid: str, token_hint: str) -> list:
     now = datetime.now(UTC).replace(tzinfo=None)
     key = {"_id": uid}
     owner = token_hex(16)
+    fingerprint = sha256(token_hint.encode()).hexdigest()
     try:
         _ensure_indexes()
         entry = _collection.find_one(key) or {}
-        if _fresh(entry, now):
+        if _fresh(entry, now, fingerprint):
             return entry["items"]
         _collection.update_one(
             {
                 **key,
                 "$and": [
-                    {"$or": [{"checked_at": {"$exists": False}}, {"checked_at": {"$lte": now - _FRESH_FOR}}]},
+                    {"$or": [
+                        {"checked_at": {"$exists": False}}, {"checked_at": {"$lte": now - _FRESH_FOR}},
+                        {"token_fingerprint": {"$ne": fingerprint}},
+                    ]},
                     {"$or": [{"claim_until": {"$exists": False}}, {"claim_until": {"$lte": now}}]},
                 ],
             },
@@ -110,7 +118,7 @@ async def get_simkl_membership(uid: str, token_hint: str) -> list:
     except DuplicateKeyError:
         for _ in range(10):
             entry = _collection.find_one(key) or {}
-            if _fresh(entry, now):
+            if _fresh(entry, now, fingerprint):
                 return entry["items"]
             if not entry.get("claim_owner"):
                 break
@@ -124,9 +132,13 @@ async def get_simkl_membership(uid: str, token_hint: str) -> list:
     try:
         # Read again in case a predecessor finished between the stale read and the claim.
         entry = _collection.find_one(claim) or {}
-        timestamp, items = await call_with_simkl_token(
-            uid, lambda token: _load_membership(token, entry), token_hint=token_hint
-        )
+        async def load(token: str):
+            actual = sha256(token.encode()).hexdigest()
+            previous = entry if entry.get("token_fingerprint") == actual else {}
+            timestamp, items = await _load_membership(token, previous)
+            return timestamp, items, actual
+
+        timestamp, items, actual_fingerprint = await call_with_simkl_token(uid, load, token_hint=token_hint)
         items = _compact(items)
         try:
             _collection.update_one(
@@ -135,6 +147,7 @@ async def get_simkl_membership(uid: str, token_hint: str) -> list:
                     "$set": {
                         "activities_all": timestamp,
                         "items": items,
+                        "token_fingerprint": actual_fingerprint,
                         "checked_at": datetime.now(UTC).replace(tzinfo=None),
                     }
                 },

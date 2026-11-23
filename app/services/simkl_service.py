@@ -9,6 +9,7 @@ from app.services.simkl_membership import (
     SimklMembershipRateLimitError,
     get_simkl_membership,
 )
+from app.services.simkl_writes import SimklWriteBusyError, simkl_write_lease
 from app.services.sync_result import TrackerResult
 
 logger = logging.getLogger("anisync")
@@ -19,6 +20,15 @@ class UpdateStatus(Enum):
     NULL = "SIMKL=NO_UPDATE"
     NOT_LIST = "SIMKL=NOT_LISTED"
     FAIL = "SIMKL=FAILED"
+
+
+def matches_membership(items: list, ids: dict) -> bool:
+    for item in items:
+        media = item.get("show") or item.get("anime") or item
+        listed_ids = media.get("ids") or {}
+        if any(str(listed_ids.get(key)) == str(value) for key, value in ids.items() if value):
+            return True
+    return False
 
 
 async def sync_simkl(
@@ -51,6 +61,9 @@ async def sync_simkl_result(
     simkl_id: str | None = None,
     season: int = 1,
     total_episodes: int | None = None,
+    *,
+    episodes: list[tuple[int, int]] | None = None,
+    before_write=None,
 ) -> TrackerResult:
     """Sync watch progress for a movie or show episode to Simkl."""
     user_id = user.get("uid")
@@ -69,31 +82,8 @@ async def sync_simkl_result(
     if not sync_unlisted:
         try:
             watchlist = await get_simkl_membership(user_id, token)
-            found = False
-            for item in watchlist:
-                # Resolve ids dictionary
-                if "show" in item and isinstance(item["show"], dict):
-                    show_ids = item["show"].get("ids") or {}
-                elif "anime" in item and isinstance(item["anime"], dict):
-                    show_ids = item["anime"].get("ids") or {}
-                else:
-                    show_ids = item.get("ids") or {}
-
-                # Match against any of the provided IDs
-                if simkl_id and str(show_ids.get("simkl")) == str(simkl_id):
-                    found = True
-                    break
-                if mal_id and str(show_ids.get("mal")) == str(mal_id):
-                    found = True
-                    break
-                if anilist_id and str(show_ids.get("anilist")) == str(anilist_id):
-                    found = True
-                    break
-                if kitsu_id and str(show_ids.get("kitsu")) == str(kitsu_id):
-                    found = True
-                    break
-
-            if not found:
+            ids = {"simkl": simkl_id, "mal": mal_id, "anilist": anilist_id, "kitsu": kitsu_id}
+            if not matches_membership(watchlist, ids):
                 logger.debug(
                     "Simkl sync skipped: item kitsu:%s / mal:%s / al:%s / simkl:%s not in user watchlist.",
                     kitsu_id,
@@ -114,22 +104,17 @@ async def sync_simkl_result(
             return TrackerResult.from_status(UpdateStatus.FAIL, reason=f"error {type(e).__name__}")
 
     try:
-        # Perform the history update to Simkl
-        success = await call_with_simkl_token(
-            user_id,
-            lambda access_token: simkl_api.sync_history(
-                token=access_token,
-                kitsu_id=kitsu_id,
-                mal_id=mal_id,
-                anilist_id=anilist_id,
-                simkl_id=simkl_id,
-                episode=episode,
-                content_type=content_type,
-                season=season,
-                raise_on_failure=True,
-            ),
-            token_hint=token,
-        )
+        async def write_history(access_token):
+            if before_write:
+                before_write(access_token)
+            return await simkl_api.sync_history(
+                token=access_token, kitsu_id=kitsu_id, mal_id=mal_id, anilist_id=anilist_id,
+                simkl_id=simkl_id, episode=episode, content_type=content_type, season=season,
+                raise_on_failure=True, **({"episodes": episodes} if episodes is not None else {}),
+            )
+
+        async with simkl_write_lease(user):
+            success = await call_with_simkl_token(user_id, write_history, token_hint=token)
         if success:
             logger.debug(
                 "Simkl updated: kitsu=%s mal=%s al=%s simkl=%s ep=%d type=%s", kitsu_id, mal_id, anilist_id, simkl_id, episode, content_type
@@ -170,13 +155,15 @@ async def sync_simkl_result(
                 try:
                     # Simkl permits one POST per second per quota bucket.
                     await asyncio.sleep(1.1)
-                    added = await call_with_simkl_token(
-                        user_id,
-                        lambda access_token: simkl_api.add_to_list(
+                    async def write_completed(access_token):
+                        if before_write:
+                            before_write(access_token)
+                        return await simkl_api.add_to_list(
                             token=access_token, ids=ids, status="completed", content_type=content_type,
-                        ),
-                        token_hint=token,
-                    )
+                        )
+
+                    async with simkl_write_lease(user):
+                        added = await call_with_simkl_token(user_id, write_completed, token_hint=token)
                     if added:
                         logger.debug("Simkl marked as completed: %s", ids)
                 except SimklTokenInvalidError:
@@ -187,6 +174,8 @@ async def sync_simkl_result(
             return TrackerResult.from_status(UpdateStatus.OK)
         else:
             return TrackerResult.from_status(UpdateStatus.FAIL, reason="history update failed")
+    except SimklWriteBusyError:
+        return TrackerResult("skipped", "busy")
     except Exception as e:
         if isinstance(e, SimklTokenInvalidError):
             logger.warning("Simkl token invalid during sync_history for user %s: %s", user_id, e)

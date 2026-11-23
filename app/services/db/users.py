@@ -14,7 +14,7 @@ def get_user_by_manifest_token(token: str) -> dict | None:
     return user
 
 
-def get_user(user_id: str, for_manifest: bool = False) -> dict | None:
+def get_user(user_id: str, for_manifest: bool = False, *, provision_guest: bool = True) -> dict | None:
     if not user_id:
         return None
 
@@ -51,7 +51,7 @@ def get_user(user_id: str, for_manifest: bool = False) -> dict | None:
             return user
 
     # 4. Support guest user auto-provisioning
-    if user_id.startswith("guest_"):
+    if provision_guest and user_id.startswith("guest_"):
         guest_user = {
             "uid": user_id,
             "manifest_token": secrets.token_urlsafe(16),
@@ -118,7 +118,7 @@ def update_user_fields(uid: str, set_fields: dict | None = None, unset_fields: l
     if set_fields:
         update_doc["$set"] = set_fields
     if unset_fields:
-        update_doc["$unset"] = {f: "" for f in unset_fields}
+        update_doc["$unset"] = dict.fromkeys(unset_fields, "")
     if not update_doc:
         return True
     try:

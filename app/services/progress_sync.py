@@ -2,6 +2,7 @@ import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from urllib.parse import unquote
 
 from app.lib.id_resolver import resolve
@@ -36,19 +37,36 @@ class ResolvedIds:
     simkl_id: str | None
 
 
+def tracking_threshold(value) -> int:
+    if type(value) not in (int, str):
+        return 80
+    try:
+        return min(95, max(50, int(value)))
+    except (TypeError, ValueError):
+        return 80
+
+
 def clean_content_id(content_id: str) -> str:
     # Stremio can append a video hash or filename after the ID.
     return unquote(content_id).partition("/")[0]
 
 
-def parse_stremio_id(content_id: str) -> ParsedId | None:
-    source, _, remainder = clean_content_id(content_id).partition(":")
+def parse_stremio_id(content_id: str, *, strict: bool = False) -> ParsedId | None:
+    clean_id = content_id.partition("/")[0] if strict else clean_content_id(content_id)
+    source, _, remainder = clean_id.partition(":")
     if source not in ("kitsu", "mal", "anilist", "simkl"):
         return None
 
     raw_id, *parts = remainder.split(":")
     media_id = raw_id.strip()
     if not (0 < len(media_id) <= 12 and media_id.isdecimal()):
+        return None
+
+    if strict and (
+        not raw_id.isascii() or raw_id != media_id or int(media_id) < 1 or len(parts) > 2
+        or any(not (0 < len(part) <= 6 and part.isascii() and part.isdecimal()) for part in parts)
+        or (parts and int(parts[-1]) < 1)
+    ):
         return None
 
     episode = 1
@@ -135,29 +153,41 @@ async def sync_episode(
     source: str = "subtitles",
     season: int | None = None,
     cache_user_id: str | None = None,
+    trackers: set[str] | None = None,
+    allow_rewatch: bool = True,
+    simkl_result: TrackerResult | None = None,
+    simkl_episodes: list[tuple[int, int]] | None = None,
+    before_write=None,
+    on_result=None,
+    bookkeep: bool = True,
 ) -> dict[str, TrackerResult]:
-    from app.services.db import update_user_fields, update_user_watchlist_cache_progress, users_collection
+    selected = TRACKER_TOKENS.keys() if trackers is None else trackers
 
     kitsu_id, mal_id, anilist_id, simkl_id = ids.kitsu_id, ids.mal_id, ids.anilist_id, ids.simkl_id
     mal_sync = progress_sync_enabled(user, "mal")
     anilist_sync = progress_sync_enabled(user, "anilist")
     simkl_sync = progress_sync_enabled(user, "simkl")
-    kitsu_grant = get_kitsu_grant(user, {"token_expired": 1})
+    kitsu_grant = get_kitsu_grant(user, {"token_expired": 1}) if "kitsu" in selected else None
     kitsu_sync = _kitsu_sync_enabled(user, kitsu_grant)
 
     tasks = {}
     sync_unlisted = user.get("sync_unlisted", True)
-    if mal_sync and mal_id:
-        tasks["mal"] = sync_mal(user, mal_id, episode, sync_unlisted)
-    if anilist_sync and anilist_id:
-        tasks["anilist"] = sync_anilist(user, anilist_id, episode, sync_unlisted)
-    if kitsu_sync and kitsu_id:
-        tasks["kitsu"] = sync_kitsu(user, kitsu_id, episode, sync_unlisted)
-    if simkl_sync and any((kitsu_id, mal_id, anilist_id, simkl_id)):
+    count_options = {"allow_rewatch": allow_rewatch} if not allow_rewatch else {}
+    for tracker, enabled, media_id, sync in (
+        ("mal", mal_sync, mal_id, sync_mal),
+        ("anilist", anilist_sync, anilist_id, sync_anilist),
+        ("kitsu", kitsu_sync, kitsu_id, sync_kitsu),
+    ):
+        if tracker in selected and enabled and media_id:
+            options = dict(count_options)
+            if before_write:
+                options["before_write"] = partial(before_write, tracker)
+            tasks[tracker] = partial(sync, user, media_id, episode, sync_unlisted, **options)
+    if "simkl" in selected and simkl_result is None and simkl_sync and any((kitsu_id, mal_id, anilist_id, simkl_id)):
         simkl_season = season if season is not None else 1
         simkl_episode = episode
         anizp_total_episodes = None
-        if anilist_id or mal_id:
+        if simkl_episodes is None and (anilist_id or mal_id) and (not before_write or content_type != "movie"):
             try:
                 from app.routes.meta import fetch_anizp_metadata
 
@@ -189,8 +219,13 @@ async def sync_episode(
             except Exception as e:
                 logging.debug("Could not resolve season from AniZip for Simkl: %s", e)
 
-        tasks["simkl"] = sync_simkl(
-            user,
+        simkl_options = {}
+        if before_write:
+            simkl_options["before_write"] = partial(before_write, "simkl")
+        if simkl_episodes is not None:
+            simkl_options["episodes"] = simkl_episodes
+        tasks["simkl"] = partial(
+            sync_simkl, user,
             kitsu_id,
             mal_id,
             anilist_id,
@@ -200,11 +235,12 @@ async def sync_episode(
             simkl_id=simkl_id,
             season=simkl_season,
             total_episodes=anizp_total_episodes,
+            **simkl_options,
         )
 
-    results = {}
+    results = {"simkl": simkl_result} if "simkl" in selected and simkl_result is not None else {}
     for tracker, token_field in TRACKER_TOKENS.items():
-        if tracker in tasks:
+        if tracker not in selected or tracker in tasks or tracker in results:
             continue
         if tracker == "kitsu":
             if kitsu_grant is None:
@@ -225,19 +261,44 @@ async def sync_episode(
             reason = "no ID mapping"
         results[tracker] = TrackerResult("skipped", reason)
 
-    if tasks:
-        outcomes = await asyncio.gather(*tasks.values(), return_exceptions=True)
-        for tracker, outcome in zip(tasks, outcomes, strict=True):
-            if isinstance(outcome, BaseException):
-                _logger.error("%s sync task failed", _TRACKER_NAMES[tracker], exc_info=outcome)
-                results[tracker] = TrackerResult("fail", f"error {type(outcome).__name__}")
-            elif isinstance(outcome, TrackerResult):
-                results[tracker] = outcome
-            else:
-                results[tracker] = TrackerResult.from_status(outcome)
+    if on_result:
+        for tracker, result in results.items():
+            on_result(tracker, result)
 
+    async def run(tracker, sync):
+        try:
+            outcome = await sync()
+            result = outcome if isinstance(outcome, TrackerResult) else TrackerResult.from_status(outcome)
+        except Exception as error:
+            if before_write:
+                _logger.warning("%s sync task failed: %s", _TRACKER_NAMES[tracker], type(error).__name__)
+            else:
+                _logger.error("%s sync task failed", _TRACKER_NAMES[tracker], exc_info=error)
+            result = TrackerResult("fail", f"error {type(error).__name__}")
+        if on_result:
+            on_result(tracker, result)
+        results[tracker] = result
+
+    outcomes = await asyncio.gather(*(run(tracker, sync) for tracker, sync in tasks.items()), return_exceptions=True)
+    for outcome in outcomes:
+        if isinstance(outcome, BaseException):
+            raise outcome
+    if bookkeep:
+        record_sync_results(
+            user, ids, episode, results, source=source, cache_user_id=cache_user_id, update_cache=True,
+            event_job=trackers is not None,
+        )
+    return results
+
+
+def record_sync_results(
+    user, ids, episode, results, *, source, cache_user_id=None, update_cache=False, event_job=True,
+):
+    from app.services.db import update_user_fields, update_user_watchlist_cache_progress, users_collection
+
+    kitsu_id, mal_id, anilist_id, simkl_id = ids.kitsu_id, ids.mal_id, ids.anilist_id, ids.simkl_id
     updated_trackers = {tracker for tracker, result in results.items() if result.status == "ok"}
-    if updated_trackers:
+    if update_cache and updated_trackers:
         update_user_watchlist_cache_progress(
             user_id=cache_user_id or user["uid"],
             episode=episode,
@@ -245,7 +306,7 @@ async def sync_episode(
             anilist_id=anilist_id,
             simkl_id=simkl_id,
             trackers=updated_trackers,
-            **({"kitsu_id": kitsu_id, "kitsu_link_id": user["kitsu_link_id"]} if "kitsu" in updated_trackers else {}),
+            **({"kitsu_id": kitsu_id, "kitsu_link_id": user["kitsu_link_id"]} if "kitsu" in updated_trackers and user.get("kitsu_link_id") else {}),
         )
 
     completed_at = datetime.now(UTC)
@@ -258,12 +319,14 @@ async def sync_episode(
     notes = []
     synced = []
     for tracker, name in _TRACKER_NAMES.items():
+        if tracker not in results:
+            continue
         result = results[tracker]
         if result.status == "ok":
             synced.append(name)
         else:
             notes.append(f"{name} {result.status}: {result.reason}")
-        sync_enabled = kitsu_sync if tracker == "kitsu" else progress_sync_enabled(user, tracker)
+        sync_enabled = event_job or progress_sync_enabled(user, tracker)
         if sync_enabled:
             prefix = f"last_sync.{tracker}"
             tracker_fields = kitsu_fields if tracker == "kitsu" else set_fields
@@ -271,6 +334,7 @@ async def sync_episode(
                 {
                     f"{prefix}.at": completed_at,
                     f"{prefix}.status": result.status,
+                    f"{prefix}.source": source,
                     f"{prefix}.reason": result.reason,
                     f"{prefix}.title": title,
                     f"{prefix}.episode": episode,
@@ -289,10 +353,13 @@ async def sync_episode(
     if kitsu_fields:
         try:
             users_collection.update_one(
-                {"uid": str(user["uid"]), "kitsu_link_id": user["kitsu_link_id"]}, {"$set": kitsu_fields},
+                {"uid": str(user["uid"]), "kitsu_link_id": user.get("kitsu_link_id")}, {"$set": kitsu_fields},
             )
         except Exception as error:
             _logger.warning("Could not save Kitsu sync result: %s", type(error).__name__)
+
+    if event_job and not synced:
+        return
 
     fallback = next(
         (
@@ -317,4 +384,3 @@ async def sync_episode(
         f" ({'; '.join(notes)})" if notes else "",
         extra={"sync_source": source},
     )
-    return results

@@ -20,14 +20,15 @@ class _SyncOwnershipLost(Exception):
     pass
 
 
-def _progress_changes(entry: dict | None, episode: int, total: int | None) -> dict:
+def _progress_changes(entry: dict | None, episode: int, total: int | None, *, allow_rewatch=True) -> dict:
     entry = entry or {}
     previous = entry.get("progress") or 0
     status = entry.get("status")
     rewatching = bool(entry.get("reconsuming"))
     progress = min(episode, total) if total else episode
     starts_rewatch = (
-        status == "completed" and not rewatching and episode == 1 and total != 1 and (total is not None or previous > 1)
+        allow_rewatch and status == "completed" and not rewatching
+        and episode == 1 and total != 1 and (total is not None or previous > 1)
     )
     if progress <= previous and not starts_rewatch:
         return {}
@@ -55,7 +56,9 @@ def _progress_changes(entry: dict | None, episode: int, total: int | None) -> di
     return attrs
 
 
-async def sync_kitsu_result(user: dict, kitsu_id: str, episode: int, sync_unlisted: bool) -> TrackerResult:
+async def sync_kitsu_result(
+    user: dict, kitsu_id: str, episode: int, sync_unlisted: bool, *, allow_rewatch=True, before_write=None
+) -> TrackerResult:
     owner = None
     deadline = asyncio.timeout(25)
 
@@ -85,12 +88,14 @@ async def sync_kitsu_result(user: dict, kitsu_id: str, episode: int, sync_unlist
             total = await api.get_episode_count(kitsu_id)
         total = total if isinstance(total, int) and total > 0 else None
         title = anime.get("canonicalTitle")
-        attrs = _progress_changes(entry, episode, total)
+        attrs = _progress_changes(entry, episode, total, allow_rewatch=allow_rewatch)
         if not attrs:
             return TrackerResult("skipped", "already up to date", title=title)
 
         async def write(existing, changes):
             verify_write_authority()
+            if before_write:
+                before_write(token)
             if existing:
                 return await api.update_entry(token, existing["id"], changes)
             return await api.create_entry(token, user_id, kitsu_id, changes)
@@ -104,7 +109,9 @@ async def sync_kitsu_result(user: dict, kitsu_id: str, episode: int, sync_unlist
             if latest is None and entry is not None:
                 return TrackerResult("fail", "entry unavailable after write", title=title)
             latest_anime = (latest or {}).get("anime") or {}
-            changes = _progress_changes(latest, episode, latest_anime.get("episodeCount") or total)
+            changes = _progress_changes(
+                latest, episode, latest_anime.get("episodeCount") or total, allow_rewatch=allow_rewatch
+            )
             result = await write(latest, changes) if changes else latest
 
         if not result or not result.get("status"):
