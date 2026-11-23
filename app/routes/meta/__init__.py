@@ -11,7 +11,6 @@ from app.routes.utils import is_valid_user_id, rate_limit, respond_with
 from app.services.db import get_user
 from config import kitsu_login_enabled
 
-
 from .fetchers import (
     apply_metadata_provider_override,
     apply_provider_overrides,
@@ -27,6 +26,7 @@ from .headers import (
     build_filler_arc_header,
     build_next_airing_header,
     build_user_status_header,
+    lookup_kitsu_status,
 )
 from .stremio import is_root_tvdb_entry, map_kitsu_to_stremio
 
@@ -191,16 +191,25 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
         show_airing = user.get("show_airing_in_synopsis", False) if user else False
         watched_progress = 0
         canonical_total_episodes = None
+        kitsu_tracking = {"kitsu_id": kitsu_id} if kitsu_id and user and user.get("kitsu_link_id") else {}
+        kitsu_lookup_attempted = False
         if user_id:
             from app.services.db import get_user_anime_meta_status, get_user_watch_progress
 
-            status_info = get_user_anime_meta_status(user_id, mal_id=mal_id, anilist_id=anilist_id, simkl_id=simkl_id)
+            status_info = get_user_anime_meta_status(
+                user_id, mal_id=mal_id, anilist_id=anilist_id, simkl_id=simkl_id, **kitsu_tracking,
+            )
+            if not status_info and kitsu_tracking and (show_watched or show_filler):
+                kitsu_lookup_attempted = True
+                status_info = await lookup_kitsu_status(user, kitsu_id)
             if status_info:
                 if show_watched or show_filler:
                     watched_progress = status_info.get("progress") or 0
                 canonical_total_episodes = status_info.get("total_episodes")
             elif show_watched or show_filler:
-                watched_progress = get_user_watch_progress(user_id, mal_id=mal_id, anilist_id=anilist_id, simkl_id=simkl_id)
+                watched_progress = get_user_watch_progress(
+                    user_id, mal_id=mal_id, anilist_id=anilist_id, simkl_id=simkl_id, **kitsu_tracking,
+                )
 
         title_lang = user.get("title_language", "english") if user else "english"
         effective_provs = get_effective_meta_providers(user)
@@ -425,7 +434,10 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
         dynamic_headers = []
 
         if show_tracking:
-            user_status_hdr = await build_user_status_header(user, user_id, mal_id=mal_id, anilist_id=anilist_id, simkl_id=simkl_id)
+            user_status_hdr = await build_user_status_header(
+                user, user_id, mal_id=mal_id, anilist_id=anilist_id, simkl_id=simkl_id,
+                **(kitsu_tracking if not kitsu_lookup_attempted or status_info else {}),
+            )
             if user_status_hdr:
                 dynamic_headers.append(user_status_hdr)
 

@@ -10,6 +10,7 @@ from app.routes.auth.blueprint import auth_bp
 from app.routes.auth.helpers import resolve_or_create_user
 from app.routes.utils import rate_limit
 from app.services.db import find_user_by_anilist_id, get_user, invalidate_user_watchlist_cache, store_user
+from app.services.db.kitsu_grants import get_kitsu_grant
 from config import Config
 
 logger = get_logger("auth")
@@ -142,7 +143,8 @@ async def disconnect_anilist():
         user.pop("anilist_token_expired", None)
         user.pop("anilist_expired_at", None)
 
-        if not user.get("mal_access_token") and not user.get("simkl_access_token"):
+        kitsu_linked = get_kitsu_grant(user, {"_id": 1}) is not None
+        if not user.get("mal_access_token") and not user.get("simkl_access_token") and not kitsu_linked:
             user.pop("picture", None)
             session.pop("user", None)
             # TODO(phase-6): Replace the full-document save with field updates.
@@ -151,7 +153,7 @@ async def disconnect_anilist():
             await flash("Disconnected from AniList and logged out.", "info")
             return redirect(url_for("ui.index"))
         else:
-            user["picture"] = user.get("mal_picture") or user.get("simkl_avatar") or ""
+            user["picture"] = user.get("mal_picture") or user.get("simkl_avatar") or (user.get("kitsu_avatar") if kitsu_linked else "") or ""
             # TODO(phase-6): Replace the full-document save with field updates.
             store_user(user)
             invalidate_user_watchlist_cache(user_session["uid"])

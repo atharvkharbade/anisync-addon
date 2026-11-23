@@ -10,6 +10,7 @@ from app.lib.simkl_credentials import SIMKL_V2_GRANT_FIELDS
 from app.routes.catalog.sorting import get_allowed_sorts_for_catalog
 from app.services.db import invalidate_user_watchlist_cache
 from app.services.db import store_user as _db_store_user
+from app.services.db.kitsu_grants import KITSU_CATALOGS, KITSU_PROFILE_FIELDS, get_kitsu_grant
 
 from .validation import check_gemini_api_key_valid
 
@@ -39,7 +40,7 @@ _TRACKER_AUTH_FIELDS = tuple(
     # Written by the background profile sync that the same configure request starts
     "name", "picture", "mal_picture", "anilist_username", "anilist_picture",
     "simkl_username", "simkl_avatar", "last_profile_sync",
-)
+) + KITSU_PROFILE_FIELDS
 _SERVER_OWNED_FIELDS = ("last_sync",) + SIMKL_V2_GRANT_FIELDS + tuple(
     f"{tracker}_refresh_lock_{field}"
     for tracker in ("mal", "anilist", "simkl")
@@ -82,6 +83,7 @@ POSSIBLE_CATS = [
     "simkl_completed",
     "simkl_hold",
     "simkl_dropped",
+    *KITSU_CATALOGS,
     "comb_watching",
     "comb_plan_to_watch",
     "comb_completed",
@@ -103,6 +105,14 @@ POSSIBLE_CATS = [
 async def handle_configure_form(user: dict, form) -> dict | None:
     """Processes the configure form submission and returns a JSON response if AJAX, or None."""
     uid = user["uid"]
+    kitsu_link_id = user.get("kitsu_link_id")
+    edit_kitsu = bool(
+        kitsu_link_id and form.get("kitsu_prefs_link_id") == kitsu_link_id and get_kitsu_grant(user, {"_id": 1})
+    )
+    if edit_kitsu and "kitsu_enabled" in form:
+        user["kitsu_enabled"] = form.get("kitsu_enabled") == "true"
+    if edit_kitsu and "kitsu_sync_progress" in form:
+        user["kitsu_sync_progress"] = form.get("kitsu_sync_progress") == "true"
 
     if "mal_enabled" in form:
         user["mal_enabled"] = form.get("mal_enabled") == "true"
@@ -180,20 +190,31 @@ async def handle_configure_form(user: dict, form) -> dict | None:
         sorted_input = form.get("sorted_catalogs") or ""
         sorted_ids = [x.strip() for x in sorted_input.split(",") if x.strip()]
 
-        user["catalogs_order"] = [cat for cat in sorted_ids if cat in POSSIBLE_CATS]
-        for cat in POSSIBLE_CATS:
+        possible_cats = POSSIBLE_CATS if edit_kitsu else [cat for cat in POSSIBLE_CATS if cat not in KITSU_CATALOGS]
+        old_order = user.get("catalogs_order") or []
+        user["catalogs_order"] = [cat for cat in sorted_ids if cat in possible_cats]
+        for cat in possible_cats:
             if cat not in user["catalogs_order"]:
                 user["catalogs_order"].append(cat)
 
         enabled_list = []
+        if not edit_kitsu:
+            for position, cat in enumerate(old_order):
+                if cat in KITSU_CATALOGS:
+                    user["catalogs_order"].insert(position, cat)
+
         for cat in sorted_ids:
-            if cat in POSSIBLE_CATS and form.get(f"cat_{cat}"):
+            if cat in possible_cats and form.get(f"cat_{cat}"):
                 enabled_list.append(cat)
 
-        for cat in POSSIBLE_CATS:
+        for cat in possible_cats:
             if cat not in enabled_list and form.get(f"cat_{cat}"):
                 enabled_list.append(cat)
 
+        if not edit_kitsu:
+            for position, cat in enumerate(user.get("catalogs") or []):
+                if cat in KITSU_CATALOGS:
+                    enabled_list.insert(position, cat)
         user["catalogs"] = enabled_list
         if "cat_anisync_search" in form:
             user["enable_search"] = "anisync_search" in enabled_list
@@ -207,7 +228,7 @@ async def handle_configure_form(user: dict, form) -> dict | None:
                 parsed_configs = json.loads(raw_configs_str)
                 if isinstance(parsed_configs, dict):
                     for cat_id, cfg in parsed_configs.items():
-                        if not isinstance(cfg, dict):
+                        if not isinstance(cfg, dict) or (cat_id in KITSU_CATALOGS and not edit_kitsu):
                             continue
                         if cat_id not in catalog_configs:
                             catalog_configs[cat_id] = {}

@@ -1,7 +1,7 @@
 import asyncio
-from collections import defaultdict
 import logging
 import time
+from collections import defaultdict
 
 from app.services import db as db_service
 
@@ -31,6 +31,7 @@ def _format_status_header(status_info: dict) -> str | None:
     status_display_map = {
         "watching": "Watching",
         "current": "Watching",
+        "planned": "Plan to Watch",
         "completed": "Completed",
         "repeating": "Repeating",
         "planning": "Plan to Watch",
@@ -57,15 +58,41 @@ def _format_status_header(status_info: dict) -> str | None:
     return f"[{' • '.join(parts)}]"
 
 
+async def lookup_kitsu_status(user: dict, kitsu_id: str, *, use_rate_limit: bool = True) -> dict | None:
+    if not user.get("kitsu_link_id") or not user.get("kitsu_enabled", True):
+        return None
+    if use_rate_limit and _is_rate_limited(str(user["uid"])):
+        return None
+    from app.api.kitsu import get_library_entry
+    from app.services.db.watchlist import kitsu_entry_status, save_kitsu_anime_status
+    from app.services.kitsu_user_auth import call_with_kitsu_token
+
+    try:
+        async with asyncio.timeout(2.5):
+            entry = await call_with_kitsu_token(
+                str(user["uid"]), lambda token: get_library_entry(token, str(user["kitsu_user_id"]), kitsu_id),
+                link_id=user["kitsu_link_id"], count_strikes=False,
+            )
+        if entry and entry.get("status") and save_kitsu_anime_status(user, kitsu_id, entry):
+            return kitsu_entry_status(entry)
+    except Exception as error:
+        logging.debug("On-demand Kitsu status lookup skipped: %s", type(error).__name__)
+    return None
+
+
 async def build_user_status_header(
     user: dict | None,
     user_id: str,
     mal_id: str | None = None,
     anilist_id: str | None = None,
     simkl_id: str | None = None,
+    kitsu_id: str | None = None,
 ) -> str | None:
     # 1. Check local caches (user_anime_status_cache + user_watchlist_cache)
-    status_info = db_service.get_user_anime_meta_status(user_id, mal_id=mal_id, anilist_id=anilist_id, simkl_id=simkl_id)
+    status_info = db_service.get_user_anime_meta_status(
+        user_id, mal_id=mal_id, anilist_id=anilist_id, simkl_id=simkl_id,
+        **({"kitsu_id": kitsu_id} if kitsu_id else {}),
+    )
     if status_info:
         return _format_status_header(status_info)
 
@@ -121,7 +148,11 @@ async def build_user_status_header(
         try:
             from app.api import anilist as anilist_api
             from app.api.anilist import AnilistTokenInvalidError
-            from app.services.db import handle_invalid_anilist_token, is_anilist_in_cooldown, reset_anilist_error_counter
+            from app.services.db import (
+                handle_invalid_anilist_token,
+                is_anilist_in_cooldown,
+                reset_anilist_error_counter,
+            )
 
             if not is_anilist_in_cooldown(user):
                 al_uid = user.get("anilist_id")
@@ -168,6 +199,10 @@ async def build_user_status_header(
         except Exception as e:
             logging.debug("On-demand AniList status lookup skipped for user %s, anime %s: %s", user_id, anilist_id, e)
 
+    if kitsu_id:
+        status_info = await lookup_kitsu_status(user, kitsu_id, use_rate_limit=False)
+        if status_info:
+            return _format_status_header(status_info)
     return None
 
 
@@ -300,6 +335,15 @@ def build_expired_trackers_notice(user: dict | None) -> str | None:
         ("MyAnimeList", "mal_token_expired", "mal_expired_at"),
         ("Simkl", "simkl_token_expired", "simkl_expired_at"),
     ]
+
+    if user.get("kitsu_link_id"):
+        from app.services.db.kitsu_grants import get_kitsu_grant
+
+        grant = get_kitsu_grant(user, {"token_expired": 1, "expired_at": 1})
+        if grant and grant.get("token_expired"):
+            expired_at = grant.get("expired_at")
+            if expired_at is None or (now - float(expired_at)) <= grace_period:
+                expired_names.append("Kitsu")
 
     for name, flag_key, timestamp_key in trackers:
         if user.get(flag_key):

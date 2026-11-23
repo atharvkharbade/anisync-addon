@@ -2,6 +2,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 
 from .connection import db
+from .kitsu_grants import get_kitsu_grant, invalidate_kitsu_cache
 
 
 def _resolve_user_cache_uids(user_id: str) -> list[str]:
@@ -43,7 +44,7 @@ def _resolve_canonical_tracker_data(tracker_entries: list[dict]) -> dict:
     1. Majority Vote (2+ agree on total_episodes > 0): that count wins.
     2. Tie or Three-Way Disagreement:
        - Prefer any tracker marked 'completed' or 'finished'.
-       - If statuses equal or inconclusive, fall back to tracker priority: MAL > AniList > Simkl.
+       - If statuses equal or inconclusive, fall back to tracker priority: MAL > AniList > Simkl > Kitsu.
     3. Single Tracker: use its total_episodes directly.
     4. Zero / None: return total_episodes=None and do not clamp progress to 0.
     5. Progress Clamping: clamped_progress = min(raw_progress, canonical_total_episodes) if canonical_total_episodes > 0.
@@ -52,7 +53,7 @@ def _resolve_canonical_tracker_data(tracker_entries: list[dict]) -> dict:
     if not tracker_entries:
         return {"status": None, "progress": 0, "total_episodes": None, "score": 0}
 
-    tracker_prio = {"mal": 0, "anilist": 1, "simkl": 2}
+    tracker_prio = {"mal": 0, "anilist": 1, "simkl": 2, "kitsu": 3}
 
     # 1. Total episodes resolution
     valid_ep_entries = [e for e in tracker_entries if (e.get("total_episodes") or 0) > 0]
@@ -115,17 +116,44 @@ def _resolve_canonical_tracker_data(tracker_entries: list[dict]) -> dict:
 
 
 def get_user_watch_progress(
-    user_id: str, mal_id: str | None = None, anilist_id: str | None = None, simkl_id: str | None = None
+    user_id: str, mal_id: str | None = None, anilist_id: str | None = None, simkl_id: str | None = None,
+    *, kitsu_id: str | None = None,
 ) -> int:
     """Find the user's maximum watch progress across cached watchlists, clamped to canonical episode count."""
-    status_info = get_user_anime_meta_status(user_id, mal_id=mal_id, anilist_id=anilist_id, simkl_id=simkl_id)
+    status_info = get_user_anime_meta_status(
+        user_id, mal_id=mal_id, anilist_id=anilist_id, simkl_id=simkl_id, kitsu_id=kitsu_id,
+    )
     if status_info:
         return status_info.get("progress") or 0
     return 0
 
 
+def kitsu_entry_status(entry: dict) -> dict:
+    return {
+        "tracker": "kitsu",
+        "status": "repeating" if entry.get("reconsuming") else entry.get("status"),
+        "progress": entry.get("progress") or 0,
+        "total_episodes": (entry.get("anime") or {}).get("episodeCount") or 0,
+        "score": (entry.get("ratingTwenty") or 0) / 2,
+    }
+
+
+def save_kitsu_anime_status(user: dict, kitsu_id: str, entry: dict) -> bool:
+    link_id = user["kitsu_link_id"]
+    grant = get_kitsu_grant(user, {"token_expired": 1})
+    if grant is None or grant.get("token_expired"):
+        return False
+    key = {"uid": user["uid"], "kitsu_link_id": link_id, "kitsu_id": str(kitsu_id), "tracker": "kitsu"}
+    now = datetime.now(UTC).replace(tzinfo=None)
+    db.get_collection("user_anime_status_cache").update_one(
+        key, {"$set": {**key, **kitsu_entry_status(entry), "expires_at": now + timedelta(minutes=15)}}, upsert=True,
+    )
+    return True
+
+
 def get_user_anime_meta_status(
-    user_id: str, mal_id: str | None = None, anilist_id: str | None = None, simkl_id: str | None = None
+    user_id: str, mal_id: str | None = None, anilist_id: str | None = None, simkl_id: str | None = None,
+    *, kitsu_id: str | None = None,
 ) -> dict | None:
     """Find the user's watch status, progress, total_episodes, and personal score across cached watchlists."""
     if not user_id:
@@ -150,8 +178,20 @@ def get_user_anime_meta_status(
         if simkl_str:
             query_or.append({"simkl_id": simkl_str})
 
+        kitsu_link_id = None
+        if kitsu_id:
+            from .users import get_user
+
+            user = get_user(user_id)
+            if user and user.get("kitsu_enabled", True):
+                grant = get_kitsu_grant(user, {"link_id": 1, "token_expired": 1})
+                if grant and not grant.get("token_expired"):
+                    kitsu_link_id = grant["link_id"]
+
         if query_or:
-            cached_meta = meta_col.find_one({"uid": {"$in": uids}, "$or": query_or})
+            cached_meta = meta_col.find_one({
+                "uid": {"$in": uids}, "$or": query_or, "tracker": {"$ne": "kitsu"},
+            })
             if cached_meta and isinstance(cached_meta, dict) and cached_meta.get("status"):
                 score = cached_meta.get("score") or 0
                 if isinstance(score, (int, float)) and score > 10:
@@ -176,6 +216,13 @@ def get_user_anime_meta_status(
         docs = list(cache_col.find({"uid": {"$in": uids}}))
 
         tracker_entries = []
+        if kitsu_link_id:
+            cached_kitsu = meta_col.find_one({
+                "uid": {"$in": uids}, "tracker": "kitsu", "kitsu_link_id": kitsu_link_id,
+                "kitsu_id": str(kitsu_id), "expires_at": {"$gt": datetime.now(UTC).replace(tzinfo=None)},
+            })
+            if cached_kitsu:
+                tracker_entries.append(cached_kitsu)
 
         for doc in docs:
             tracker = doc.get("tracker")
@@ -228,6 +275,12 @@ def get_user_anime_meta_status(
                             break
                     if item_found:
                         break
+
+            elif tracker == "kitsu" and kitsu_link_id and doc.get("kitsu_link_id") == kitsu_link_id:
+                if not cached_kitsu:
+                    entry = next((item for item in data if item.get("kitsu_id") == str(kitsu_id)), None)
+                    if entry:
+                        tracker_entries.append(kitsu_entry_status(entry))
 
             elif tracker == "simkl":
                 for item in data:
@@ -329,7 +382,7 @@ def save_user_anime_meta_status(
     if not or_clauses:
         return
 
-    query_filter = {"uid": canonical_uid, "$or": or_clauses}
+    query_filter = {"uid": canonical_uid, "tracker": {"$ne": "kitsu"}, "$or": or_clauses}
 
     try:
         meta_col.update_one(query_filter, {"$set": doc}, upsert=True)
@@ -345,13 +398,21 @@ def update_user_watchlist_cache_progress(
     simkl_id: str | None = None,
     *,
     trackers: set[str] | None = None,
+    kitsu_id: str | None = None,
+    kitsu_link_id: str | None = None,
 ):
     """Update cached progress after a scrobble, scoped to the supplied trackers when present."""
     uids = _resolve_user_cache_uids(user_id)
     if not uids:
         return
+    if kitsu_id and kitsu_link_id and trackers and "kitsu" in trackers:
+        for uid in uids:
+            invalidate_kitsu_cache(uid, kitsu_link_id, kitsu_id)
+        trackers = trackers - {"kitsu"}
+        if not trackers:
+            return
     try:
-        cache_query = {"uid": {"$in": uids}}
+        cache_query = {"uid": {"$in": uids}, "tracker": {"$ne": "kitsu"}}
         if trackers is not None:
             cache_query["tracker"] = {"$in": sorted(trackers)}
         cache_col = db.get_collection("user_watchlist_cache")

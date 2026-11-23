@@ -1,8 +1,7 @@
 import datetime
 import logging
-import re
-
 import random
+import re
 
 from app.lib.id_resolver import kitsu_id_from_kitsu_mappings
 from app.lib.id_resolver.resolvers import gather_within
@@ -12,8 +11,7 @@ from app.routes.catalog.sorting.preferences import get_catalog_sorting, is_catal
 from app.routes.catalog.sorting.sorter import sort_watchlist_items
 from app.routes.utils import respond_with
 from app.services.http import get_client
-from config import kitsu_login_enabled
-
+from config import Config, kitsu_login_enabled
 
 
 async def _process_search_metas(raw_metas, user, catalog_id, filters):
@@ -75,7 +73,7 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
 
     # 1. Primary Pass: Query Kitsu API directly for fast search results
     try:
-        url = "https://kitsu.io/api/edge/anime"
+        url = f"{Config.KITSU_API_BASE}/anime"
         params = {"filter[text]": search_query, "page[limit]": 20, "page[offset]": offset}
         headers = {
             "Accept": "application/vnd.api+json",

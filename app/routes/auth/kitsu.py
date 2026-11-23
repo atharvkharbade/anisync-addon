@@ -1,0 +1,149 @@
+import asyncio
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+from urllib.parse import urlsplit
+
+from pymongo.errors import DuplicateKeyError
+from quart import flash, redirect, request, session, url_for
+
+from app.api import kitsu as kitsu_api
+from app.lib.log import get_logger
+from app.routes.utils import get_remote_ip
+from app.services.db import get_user
+from app.services.db.kitsu_grants import get_kitsu_grant, grants, invalidate_kitsu_cache, link_kitsu, unlink_kitsu
+from config import Config
+
+from .blueprint import auth_bp
+
+logger = get_logger("auth")
+SIGN_IN_FAILED = "Kitsu sign-in failed. Check your email/username and password."
+
+
+def _same_origin() -> bool:
+    expected = kitsu_api.origin(f"{Config.PROTOCOL}://{Config.REDIRECT_URL}")
+    supplied = request.headers.get("Origin")
+    if supplied is None:
+        supplied = request.headers.get("Referer", "")
+    else:
+        try:
+            parts = urlsplit(supplied)
+            if parts.path or parts.query or parts.fragment:
+                return False
+        except ValueError:
+            return False
+    return expected is not None and kitsu_api.origin(supplied) == expected
+
+
+def _consume_attempt(collection, key: str) -> bool:
+    now = datetime.now(UTC).replace(tzinfo=None, microsecond=0)
+    cutoff = now - timedelta(minutes=1)
+    for _ in range(6):
+        existing = collection.find_one({"_id": key})
+        previous = existing["attempts"] if existing else []
+        active = [ts for ts in previous if ts > cutoff]
+        if len(active) >= 5:
+            return False
+        fields = {"attempts": [*active, now], "expires_at": now + timedelta(minutes=1)}
+        if existing:
+            if collection.update_one({"_id": key, "attempts": previous}, {"$set": fields}).matched_count:
+                return True
+        else:
+            try:
+                collection.insert_one({"_id": key, **fields})
+                return True
+            except DuplicateKeyError:
+                continue
+    return False
+
+
+def _allowed_attempt(username: str) -> bool:
+    from app.services.db import db
+
+    collection = db.get_collection("kitsu_login_limits")
+    digest = sha256(username.strip().lower().encode()).hexdigest()
+    return _consume_attempt(collection, f"ip:{get_remote_ip()}") and _consume_attempt(collection, f"login:{digest}")
+
+
+def _session_user() -> dict | None:
+    uid = (session.get("user") or {}).get("uid")
+    user = get_user(uid) if uid else None
+    return user if user and not user.get("is_guest") else None
+
+
+async def _connect_response(ok: bool, status: int):
+    if request.is_json:
+        payload = {"ok": ok} if ok else {"ok": False, "error": SIGN_IN_FAILED}
+        return payload, status, {"Cache-Control": "no-store"}
+    await flash("Connected to Kitsu." if ok else SIGN_IN_FAILED, "success" if ok else "danger")
+    response = redirect(url_for("ui.configure"), code=303)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@auth_bp.post("/connect-kitsu")
+async def connect_kitsu():
+    if not _same_origin():
+        return {"ok": False, "error": SIGN_IN_FAILED}, 403
+    try:
+        user = _session_user()
+        if not user:
+            return {"ok": False, "error": SIGN_IN_FAILED}, 403
+        if request.content_length is not None and request.content_length > 16_384:
+            return {"ok": False, "error": SIGN_IN_FAILED}, 413
+        data = await request.get_json(silent=True) if request.is_json else await request.form
+        username = data.get("username") if hasattr(data, "get") else None
+        password = data.get("password") if hasattr(data, "get") else None
+        if not isinstance(username, str) or not username.strip() or len(username) > 320:
+            return await _connect_response(False, 400)
+        if not isinstance(password, str) or not password or len(password) > 4096:
+            return await _connect_response(False, 400)
+        if not _allowed_attempt(username):
+            return {"ok": False, "error": SIGN_IN_FAILED}, 429
+        previous = get_kitsu_grant(user)
+        try:
+            token_data = await kitsu_api.password_login(username.strip(), password)
+        finally:
+            del password, data
+        fields = kitsu_api.grant_fields(token_data)
+        profile = await kitsu_api.get_self(fields["access_token"])
+        if not link_kitsu(user, profile, fields, previous):
+            return await _connect_response(False, 409)
+        if previous:
+            invalidate_kitsu_cache(str(user["uid"]), previous["link_id"])
+    except Exception as error:
+        logger.info("Kitsu sign-in failed: %s", type(error).__name__)
+        return await _connect_response(False, 400)
+    return await _connect_response(True, 200)
+
+
+@auth_bp.post("/disconnect-kitsu")
+async def disconnect_kitsu():
+    if not _same_origin():
+        return "Forbidden", 403
+    try:
+        user = _session_user()
+        if not user:
+            return "Forbidden", 403
+        unlinked, removed = unlink_kitsu(user)
+        if user.get("kitsu_link_id"):
+            invalidate_kitsu_cache(str(user["uid"]), user["kitsu_link_id"])
+    except Exception as error:
+        logger.warning("Kitsu unlink failed: %s", type(error).__name__)
+        unlinked, removed = False, None
+
+    if removed:
+        try:
+            if not grants().find_one({"refresh_token_sha256": removed["refresh_token_sha256"]}, {"_id": 1}):
+                async with asyncio.timeout(5):
+                    await kitsu_api.revoke(removed["refresh_token"])
+        except Exception as error:
+            logger.warning("Kitsu revocation failed: %s", type(error).__name__)
+
+    if not unlinked:
+        await flash("Failed to disconnect from Kitsu. Please try again.", "danger")
+        return redirect(url_for("ui.configure"), code=303)
+    await flash("Disconnected from Kitsu.", "info")
+    if any(user.get(field) for field in ("mal_access_token", "anilist_token", "simkl_access_token")):
+        return redirect(url_for("ui.configure"), code=303)
+    session.pop("user", None)
+    return redirect(url_for("ui.index"), code=303)

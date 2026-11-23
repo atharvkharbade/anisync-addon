@@ -4,11 +4,12 @@ import logging
 import urllib.request
 
 from app.api.jikan import get_airing_schedule, get_season_now, get_top_anime
+from config import Config
 
 
 def _fetch_kitsu_sync(query_str: str) -> list:
     try:
-        url = f"https://kitsu.io/api/edge/anime?{query_str}"
+        url = f"{Config.KITSU_API_BASE}/anime?{query_str}"
         req = urllib.request.Request(
             url,
             headers={

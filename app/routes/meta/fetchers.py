@@ -4,10 +4,8 @@ import logging
 import re
 
 from app.services.http import get_client
-from config import kitsu_login_enabled
+from config import Config, kitsu_login_enabled
 
-
-KITSU_API_BASE = "https://kitsu.io/api/edge"
 TIMEOUT = 10
 
 _inflight: dict[tuple, asyncio.Task] = {}
@@ -346,7 +344,7 @@ async def fetch_kitsu_meta(kitsu_id: str, allow_nsfw: bool = False) -> dict:
         logging.error("Failed to read kitsu_meta_cache for %s: %s", kitsu_id, e)
 
     key = ("kitsu", str(kitsu_id), "nsfw" if allow_nsfw else "anon")
-    url = f"{KITSU_API_BASE}/anime/{kitsu_id}"
+    url = f"{Config.KITSU_API_BASE}/anime/{kitsu_id}"
     params = {"include": "episodes"}
     headers = {
         "Accept": "application/vnd.api+json",

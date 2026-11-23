@@ -15,7 +15,7 @@ from app.services.db import (
     record_fallback_miss,
 )
 from app.services.http import get_client
-from config import kitsu_login_enabled
+from config import Config, kitsu_login_enabled
 
 from .constants import ANIZP_API, ARM_API, KITSU_MAPPINGS_API, MALSYNC_API, TIMEOUT
 from .fribb import ensure_fribb_mappings
@@ -108,7 +108,7 @@ async def _try_kitsu_own_mappings(client, kitsu_id: str) -> tuple[str | None, st
     """(mal_id, anilist_id, used_login) from GET /anime/{id}/mappings on Kitsu."""
     if not str(kitsu_id).isdigit() or len(str(kitsu_id)) > 12:
         return None, None, False
-    url = f"https://kitsu.io/api/edge/anime/{kitsu_id}/mappings"
+    url = f"{Config.KITSU_API_BASE}/anime/{kitsu_id}/mappings"
     params = {"page[limit]": 20}
     used_login = False
     async with _KITSU_MAPPINGS_SEMAPHORE:

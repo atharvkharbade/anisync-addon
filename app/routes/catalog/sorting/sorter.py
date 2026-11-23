@@ -1,7 +1,12 @@
-from functools import cmp_to_key
 import re
+from functools import cmp_to_key
 
-from app.routes.catalog.formatting import get_simkl_display_title, parse_iso_timestamp, prefetch_simkl_cache_titles
+from app.routes.catalog.formatting import (
+    get_kitsu_title,
+    get_simkl_display_title,
+    parse_iso_timestamp,
+    prefetch_simkl_cache_titles,
+)
 
 
 def extract_mal_node_title(node: dict, norm_lang: str) -> str:
@@ -69,6 +74,23 @@ def sort_watchlist_items(items, sort_by, sort_order, tracker_type, bulk_details=
             if isinstance(it, dict) and it.get("simkl_item") and isinstance(it["simkl_item"], dict)
         ]
         prefetched_simkl_titles = prefetch_simkl_cache_titles(simkl_shows, title_lang)
+
+    if tracker_type == "kitsu":
+        from .metadata import extract_item_metadata_fields
+
+        def title(item):
+            return get_kitsu_title(item.get("anime") or {}, norm_lang).casefold()
+
+        if sort_by == "title":
+            return sorted(items, key=title, reverse=reverse)
+        field = {"last_updated": "updated_at", "release_date": "year"}.get(sort_by, sort_by)
+        direction = -1 if reverse else 1
+
+        def kitsu_key(item):
+            value = extract_item_metadata_fields(item, "kitsu").get(field) or 0
+            return (value == 0, value * direction, title(item))
+
+        return sorted(items, key=kitsu_key)
 
     def extract_title(item):
         title = ""

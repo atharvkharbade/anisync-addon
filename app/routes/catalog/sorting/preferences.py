@@ -65,6 +65,9 @@ def get_allowed_sorts_for_catalog(catalog_id: str) -> list:
     if catalog_id.startswith("anisync_"):
         return ["default", "score", "release_date", "episodes", "title"]
 
+    if catalog_id.startswith("kitsu_"):
+        return ["default", "score", "release_date", "episodes", "title", "last_updated"]
+
     # Finished & Dropped User Watchlists:
     # last_updated is 100% available (user completion/drop date).
     # airing_date is 0% available because finished/dropped shows do not have upcoming airing episodes.

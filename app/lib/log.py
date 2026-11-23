@@ -160,6 +160,8 @@ def _make_formatter() -> logging.Formatter:
 def setup_logging() -> None:
     root = logging.getLogger()
     root.setLevel(Config.LOG_LEVEL)
+    # PyMongo command debugging can contain complete documents, including OAuth grants.
+    logging.getLogger("pymongo.command").setLevel(logging.WARNING)
     handler = logging.StreamHandler()
     handler.setFormatter(_make_formatter())
     root.handlers[:] = [handler]

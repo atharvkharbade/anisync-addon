@@ -67,6 +67,26 @@ async def sync_user_profiles_task(user_id: str):
         except Exception as e:
             logging.error("Failed to sync Simkl profile in background: %s", e)
 
+    if user.get("kitsu_link_id") and user.get("kitsu_enabled", True):
+        from app.api import kitsu as kitsu_api
+        from app.services.db import users_collection
+        from app.services.kitsu_user_auth import call_with_kitsu_token
+
+        try:
+            profile = await call_with_kitsu_token(
+                user_id, kitsu_api.get_self, link_id=user["kitsu_link_id"], count_strikes=False,
+            )
+            if profile["id"] == user.get("kitsu_user_id"):
+                result = users_collection.update_one(
+                    {"uid": user["uid"], "kitsu_link_id": user["kitsu_link_id"]},
+                    {"$set": {"kitsu_username": profile["username"], "kitsu_avatar": profile["avatar"],
+                              "last_profile_sync": now}},
+                )
+                if not result.matched_count:
+                    logging.debug("Kitsu profile sync ignored after link changed")
+        except Exception as error:
+            logging.debug("Kitsu profile sync skipped: %s", type(error).__name__)
+
     if updated:
         from app.services.db import update_user_fields
 

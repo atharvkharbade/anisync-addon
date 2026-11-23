@@ -4,26 +4,27 @@ Handles OAuth workflows for MyAnimeList, AniList, and Simkl,
 as well as user session management.
 """
 
-from app.routes.auth.blueprint import auth_bp
-from app.routes.auth.session import logout
-from app.routes.auth.mal import (
-    authorize_mal,
-    mal_callback,
-    refresh_mal,
-    disconnect_mal,
-)
 from app.routes.auth.anilist import (
-    authorize_anilist,
     anilist_callback,
     anilist_save,
+    authorize_anilist,
     disconnect_anilist,
 )
+from app.routes.auth.blueprint import auth_bp
+from app.routes.auth.helpers import resolve_or_create_user
+from app.routes.auth.kitsu import connect_kitsu, disconnect_kitsu
+from app.routes.auth.mal import (
+    authorize_mal,
+    disconnect_mal,
+    mal_callback,
+    refresh_mal,
+)
+from app.routes.auth.session import logout
 from app.routes.auth.simkl import (
     authorize_simkl,
-    simkl_callback,
     disconnect_simkl,
+    simkl_callback,
 )
-from app.routes.auth.helpers import resolve_or_create_user
 
 __all__ = [
     "auth_bp",
@@ -39,5 +40,7 @@ __all__ = [
     "authorize_simkl",
     "simkl_callback",
     "disconnect_simkl",
+    "connect_kitsu",
+    "disconnect_kitsu",
     "resolve_or_create_user",
 ]

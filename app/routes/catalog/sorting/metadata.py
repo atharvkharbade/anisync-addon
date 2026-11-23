@@ -52,6 +52,14 @@ def extract_item_metadata_fields(item, tracker_type, bulk_details=None):
         next_ep = media.get("nextAiringEpisode") if isinstance(media, dict) else None
         airing_at = next_ep.get("airingAt") if isinstance(next_ep, dict) else None
 
+    elif tracker_type == "kitsu":
+        anime = item.get("anime") or {}
+        score = (item.get("ratingTwenty") or 0) / 2
+        episodes = anime.get("episodeCount") or 0
+        date = (anime.get("startDate") or "")[:4]
+        year = int(date) if date.isdecimal() else 0
+        updated_at = parse_iso_timestamp(item.get("progressedAt")) or parse_iso_timestamp(item.get("updatedAt"))
+
     elif tracker_type == "simkl":
         show_obj = (item.get("show") or item.get("anime") or item) if isinstance(item, dict) else {}
         if not isinstance(show_obj, dict):

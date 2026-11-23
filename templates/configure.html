@@ -1745,9 +1745,10 @@
     <!-- Sleek Hero Welcome Bar -->
     <div class="welcome-hero-bar p-3 p-sm-3.5 mb-3 mb-md-4">
         <div class="d-flex align-items-center" style="gap: 14px;">
-            {% if user.get('picture') %}
+            {% set welcome_picture = user.get('picture') or (user.get('kitsu_avatar') if kitsu_connected else '') %}
+            {% if welcome_picture %}
             <div class="welcome-avatar-wrap flex-shrink-0">
-                <img src="{{ user['picture'] }}" width="40" height="40" class="rounded-circle welcome-avatar"
+                <img src="{{ welcome_picture }}" width="40" height="40" class="rounded-circle welcome-avatar"
                     style="object-fit:cover;" onerror="this.parentElement.style.display='none'">
             </div>
             {% elif user.get('is_guest') %}
@@ -1762,8 +1763,9 @@
 
             <div class="d-flex flex-column min-w-0 flex-grow-1">
                 <h3 class="fw-bold text-white mb-0 text-truncate" style="font-size: 1.125rem; letter-spacing: -0.01em;">
-                    {% if user.get('name') or user.get('anilist_username') or user.get('simkl_username') %}
-                    Hey, <span class="welcome-username">{{ user.get('name') or user.get('anilist_username') or user.get('simkl_username') }}</span>
+                    {% set welcome_name = user.get('name') or user.get('anilist_username') or user.get('simkl_username') or (user.get('kitsu_username') if kitsu_connected else '') %}
+                    {% if welcome_name %}
+                    Hey, <span class="welcome-username">{{ welcome_name }}</span>
                     {% elif user.get('is_guest') %}
                     Hey, <span class="welcome-username">Guest User</span>
                     {% else %}
@@ -1880,6 +1882,11 @@
                     value="{{ 'true' if user.get('simkl_enabled', True) else 'false' }}">
                 <input type="hidden" id="simkl_sync_progress_val" name="simkl_sync_progress"
                     value="{{ 'true' if user.get('simkl_sync_progress', True) else 'false' }}">
+                {% if kitsu_connected %}
+                <input type="hidden" name="kitsu_prefs_link_id" value="{{ user.get('kitsu_link_id') }}">
+                <input type="hidden" id="kitsu_enabled_val" name="kitsu_enabled" value="{{ 'true' if user.get('kitsu_enabled', True) else 'false' }}">
+                <input type="hidden" id="kitsu_sync_progress_val" name="kitsu_sync_progress" value="{{ 'true' if user.get('kitsu_sync_progress', True) else 'false' }}">
+                {% endif %}
                 <input type="hidden" id="sync_unlisted_val" name="sync_unlisted"
                     value="{{ 'true' if user.get('sync_unlisted', True) else 'false' }}">
                 <input type="hidden" id="enable_new_episodes_badge_val" name="enable_new_episodes_badge"
@@ -2090,6 +2097,27 @@
 
             </div>
 
+            {% if not user.get('is_guest') %}
+            <div class="mt-3">
+                <h6>Kitsu</h6>
+                {% if kitsu_connected %}
+                <p>{{ user.get('kitsu_username') or 'Connected' }}{% if kitsu_expired %} · Session expired{% endif %}</p>
+                <label><input type="checkbox" id="kitsu_enabled" {% if user.get('kitsu_enabled', True) %}checked{% endif %} {% if kitsu_expired %}disabled{% endif %}> Enable tracker</label>
+                <button type="submit" form="disconnect-kitsu-form">Disconnect</button>
+                {% endif %}
+                {% if not kitsu_connected or kitsu_expired %}
+                <div>
+                    <label for="kitsu_login_username">Kitsu email or username</label>
+                    <input id="kitsu_login_username" name="username" form="connect-kitsu-form" autocomplete="username" maxlength="320" required>
+                    <label for="kitsu_login_password">Kitsu password</label>
+                    <input type="password" id="kitsu_login_password" name="password" form="connect-kitsu-form" autocomplete="current-password" maxlength="4096" required>
+                    <button type="submit" form="connect-kitsu-form">{{ 'Reconnect' if kitsu_expired else 'Connect' }}</button>
+                    <p class="small text-secondary">AniSync sends your password once to Kitsu to get a token and never stores it. If you signed up with Facebook, set a Kitsu password first.</p>
+                </div>
+                {% endif %}
+            </div>
+            {% endif %}
+
             <div class="d-flex align-items-center gap-2 mt-3 px-1 text-secondary" style="font-size: 0.76rem; color: #94a3b8 !important;">
                 <i class="fa-solid fa-circle-info text-info flex-shrink-0"></i>
                 <span>Disabling a tracker hides its catalogs and pauses watch history, badges, and progress scrobbling for that service.</span>
@@ -2149,7 +2177,13 @@
                 </div>
                 {% endif %}
 
-                {% if user.get('mal_access_token') or user.get('anilist_token') or user.get('simkl_access_token') %}
+                {% if kitsu_connected %}
+                <div class="form-check form-switch mb-3" id="kitsu_sync_progress_wrap">
+                    <input class="form-check-input" type="checkbox" role="switch" id="kitsu_sync_progress" {% if user.get('kitsu_sync_progress', True) %}checked{% endif %} {% if not user.get('kitsu_enabled', True) or kitsu_expired %}disabled{% endif %}>
+                    <label class="form-check-label" for="kitsu_sync_progress">Sync to Kitsu</label>
+                </div>
+                {% endif %}
+                {% if kitsu_connected or user.get('mal_access_token') or user.get('anilist_token') or user.get('simkl_access_token') %}
                 <div class="my-3 border-top border-secondary border-opacity-10"></div>
                 {% endif %}
 
@@ -2819,11 +2853,11 @@
                 </div>
 
                 <!-- Catalogs Management Card -->
-                {% if user.get('mal_access_token') or user.get('anilist_token') or user.get('simkl_access_token') or
+                {% if kitsu_connected or user.get('mal_access_token') or user.get('anilist_token') or user.get('simkl_access_token') or
                 user.get('enable_recommendations', False) or user.get('enable_discovery_catalogs', True if user.get('is_guest') else False) or
                 user.get('enable_search', True) %}
                 <div class="card-dark p-3 p-sm-4 mb-3" id="catalog-management-card" {% if not
-                    user.get('mal_access_token') and not user.get('anilist_token') and not
+                    kitsu_connected and not user.get('mal_access_token') and not user.get('anilist_token') and not
                     user.get('simkl_access_token') and not user.get('enable_recommendations', False) and not
                     user.get('enable_discovery_catalogs', True if user.get('is_guest') else False) and not
                     user.get('enable_search', True) %}style="display: none;" {% endif %}>
@@ -2856,6 +2890,11 @@
                         ('simkl_completed', 'Simkl: Completed', 'simkl'),
                         ('simkl_hold', 'Simkl: On Hold', 'simkl'),
                         ('simkl_dropped', 'Simkl: Dropped', 'simkl'),
+                        ('kitsu_current', 'Kitsu: Watching', 'kitsu'),
+                        ('kitsu_planned', 'Kitsu: Plan to Watch', 'kitsu'),
+                        ('kitsu_completed', 'Kitsu: Completed', 'kitsu'),
+                        ('kitsu_on_hold', 'Kitsu: On Hold', 'kitsu'),
+                        ('kitsu_dropped', 'Kitsu: Dropped', 'kitsu'),
                         ('comb_watching', 'Watching', 'combined'),
                         ('comb_plan_to_watch', 'Plan to Watch', 'combined'),
                         ('comb_completed', 'Completed', 'combined'),
@@ -2884,6 +2923,7 @@
                         {% if (item_source == 'mal' and user.get('mal_access_token')) or
                         (item_source == 'anilist' and user.get('anilist_token')) or
                         (item_source == 'simkl' and user.get('simkl_access_token')) or
+                        (item_source == 'kitsu' and kitsu_connected) or
                         (item_source == 'combined' and (user.get('mal_access_token') or user.get('anilist_token') or
                         user.get('simkl_access_token'))) or
                         item_source == 'rec' or
@@ -2901,6 +2941,7 @@
                         {% if (item_source == 'mal' and user.get('mal_access_token')) or
                         (item_source == 'anilist' and user.get('anilist_token')) or
                         (item_source == 'simkl' and user.get('simkl_access_token')) or
+                        (item_source == 'kitsu' and kitsu_connected) or
                         (item_source == 'combined' and (user.get('mal_access_token') or user.get('anilist_token') or
                         user.get('simkl_access_token'))) or
                         item_source == 'rec' or
@@ -2930,7 +2971,7 @@
                                     id="cat_{{ item_id }}" name="cat_{{ item_id }}"
                                     style="margin: 0 12px 0 0; cursor: pointer; float: none;"
                                     {% if user.get('catalogs') is none %}
-                                        {% if item_source == 'combined' and user.get('combine_watchlists', False) %}checked{% elif item_source in ['mal', 'anilist', 'simkl'] and not user.get('combine_watchlists', False) %}checked{% elif item_source == 'discovery' and user.get('enable_discovery_catalogs', True if user.get('is_guest') else False) %}checked{% elif item_source == 'rec' and user.get('enable_recommendations', False) %}checked{% elif item_source == 'search' and user.get('enable_search', True) %}checked{% endif %}
+                                        {% if item_source == 'combined' and user.get('combine_watchlists', False) %}checked{% elif item_source in ['mal', 'anilist', 'simkl'] and not user.get('combine_watchlists', False) %}checked{% elif item_source == 'kitsu' %}checked{% elif item_source == 'discovery' and user.get('enable_discovery_catalogs', True if user.get('is_guest') else False) %}checked{% elif item_source == 'rec' and user.get('enable_recommendations', False) %}checked{% elif item_source == 'search' and user.get('enable_search', True) %}checked{% endif %}
                                     {% else %}
                                         {% if item_id in (user.get('catalogs') or []) %}checked{% endif %}
                                     {% endif %}>
@@ -3469,6 +3510,10 @@
             </div>
 
         </form>
+        {% if not user.get('is_guest') %}
+        <form id="connect-kitsu-form" method="POST" action="{{ url_for('auth.connect_kitsu') }}"></form>
+        <form id="disconnect-kitsu-form" method="POST" action="{{ url_for('auth.disconnect_kitsu') }}"></form>
+        {% endif %}
     </main>
 </div>
 </div>
@@ -3797,12 +3842,13 @@
   "userId": {{ (user.get('manifest_token') or user.get('uid') or '') | tojson }},
   "isGuest": {{ (user.get('is_guest') or False) | tojson }},
   "isNewUser": {{ (session.pop('is_new_user', False) or False) | tojson }},
-  "hasTrackers": {{ ((user.get('mal_access_token') or user.get('mal_token') or user.get('mal_username') or user.get('name') or user.get('anilist_token') or user.get('anilist_username') or user.get('simkl_access_token') or user.get('simkl_token') or user.get('simkl_username')) is not none and (user.get('mal_access_token') or user.get('mal_token') or user.get('mal_username') or user.get('name') or user.get('anilist_token') or user.get('anilist_username') or user.get('simkl_access_token') or user.get('simkl_token') or user.get('simkl_username')) != '') | tojson }},
+  "hasTrackers": {{ (kitsu_connected or ((user.get('mal_access_token') or user.get('mal_token') or user.get('mal_username') or user.get('name') or user.get('anilist_token') or user.get('anilist_username') or user.get('simkl_access_token') or user.get('simkl_token') or user.get('simkl_username')) is not none and (user.get('mal_access_token') or user.get('mal_token') or user.get('mal_username') or user.get('name') or user.get('anilist_token') or user.get('anilist_username') or user.get('simkl_access_token') or user.get('simkl_token') or user.get('simkl_username')) != '')) | tojson }},
   "userTrackers": [
     {% set trackers_list = [] %}
     {% if (user.get('mal_access_token') or user.get('mal_token') or user.get('mal_username') or user.get('name')) and user.get('mal_enabled', True) and not user.get('mal_token_expired') %}{% set _ = trackers_list.append('mal') %}{% endif %}
     {% if (user.get('anilist_token') or user.get('anilist_username')) and user.get('anilist_enabled', True) and not user.get('anilist_token_expired') %}{% set _ = trackers_list.append('anilist') %}{% endif %}
     {% if (user.get('simkl_access_token') or user.get('simkl_token') or user.get('simkl_username')) and user.get('simkl_enabled', True) and not user.get('simkl_token_expired') %}{% set _ = trackers_list.append('simkl') %}{% endif %}
+    {% if kitsu_connected and not kitsu_expired and user.get('kitsu_enabled', True) %}{% set _ = trackers_list.append('kitsu') %}{% endif %}
     {% for t in trackers_list %}{{ t | tojson }}{% if not loop.last %},{% endif %}{% endfor %}
   ],
   "catalogConfigs": {{ (user.get('catalog_configs') or {}) | tojson }},
@@ -4479,7 +4525,7 @@
             if (catId.startsWith('anisync_')) {
                 return ['default', 'score', 'release_date', 'episodes', 'title'];
             }
-            if (catId.includes('completed') || catId.includes('dropped')) {
+            if (catId.startsWith('kitsu_') || catId.includes('completed') || catId.includes('dropped')) {
                 return ['default', 'score', 'release_date', 'episodes', 'title', 'last_updated'];
             }
             return ['default', 'score', 'release_date', 'airing_date', 'episodes', 'title', 'last_updated'];
@@ -5341,7 +5387,7 @@
                 const items = catalogItemsCache[cacheKey];
                 if (countEl) {
                     if (items.length > 0 && items[0].is_sample_fallback) {
-                        const isWatchlist = catId.startsWith('comb_') || catId.startsWith('mal_') || catId.startsWith('anilist_') || catId.startsWith('simkl_');
+                        const isWatchlist = catId.startsWith('comb_') || catId.startsWith('mal_') || catId.startsWith('anilist_') || catId.startsWith('simkl_') || catId.startsWith('kitsu_');
                         const emptyDesc = isWatchlist ? 'Sample preview (0 in watchlist)' : 'Sample preview';
                         countEl.innerHTML = `<span class="badge bg-secondary text-light fw-normal py-1 px-2" style="font-size: 0.72rem;"><i class="fa-solid fa-circle-info me-1"></i>${emptyDesc}</span>`;
                     } else {
@@ -5366,7 +5412,7 @@
                 if (activeModalCatalogId !== catId) return;
                 if (countEl) {
                     if (items.length > 0 && items[0].is_sample_fallback) {
-                        const isWatchlist = catId.startsWith('comb_') || catId.startsWith('mal_') || catId.startsWith('anilist_') || catId.startsWith('simkl_');
+                        const isWatchlist = catId.startsWith('comb_') || catId.startsWith('mal_') || catId.startsWith('anilist_') || catId.startsWith('simkl_') || catId.startsWith('kitsu_');
                         const emptyDesc = isWatchlist ? 'Sample preview (0 in watchlist)' : 'Sample preview';
                         countEl.innerHTML = `<span class="badge bg-secondary text-light fw-normal py-1 px-2" style="font-size: 0.72rem;"><i class="fa-solid fa-circle-info me-1"></i>${emptyDesc}</span>`;
                     } else {
@@ -5890,6 +5936,11 @@
         const dubbedOptionsContainer = document.getElementById("dubbed_options_container");
         const combineCheckbox = document.getElementById("combine_watchlists");
 
+        const kitsuActive = {{ (kitsu_connected and not kitsu_expired) | default(false) | tojson }};
+        const kitsuLinked = {{ kitsu_connected | default(false) | tojson }};
+        const kitsuEnabledCheckbox = document.getElementById("kitsu_enabled");
+        const kitsuSyncCheckbox = document.getElementById("kitsu_sync_progress");
+
         function syncCatalogManagement(isInitialLoad = false) {
             const malToken = "{{ 'true' if user.get('mal_access_token') else 'false' }}" === "true";
             const alToken = "{{ 'true' if user.get('anilist_token') else 'false' }}" === "true";
@@ -5955,6 +6006,10 @@
                 }
             });
 
+            document.querySelectorAll('.catalog-order-item[data-source="kitsu"]').forEach(item => {
+                item.classList.toggle("d-none", !enableCatalogs || !kitsuActive || !kitsuEnabledCheckbox?.checked);
+            });
+
             combItems.forEach(item => {
                 const cb = item.querySelector('.catalog-checkbox');
                 const hasAnyToken = malToken || alToken || simklToken;
@@ -6018,7 +6073,7 @@
 
             updateSortedInput();
 
-            const shouldShowCard = malToken || alToken || simklToken || enableRecs || enableDiscovery || enableSearch;
+            const shouldShowCard = malToken || alToken || simklToken || kitsuLinked || enableRecs || enableDiscovery || enableSearch;
             if (catalogManagementCard) {
                 if (shouldShowCard) {
                     catalogManagementCard.style.display = "block";
@@ -6144,8 +6199,12 @@
                 if (simklWrap) simklWrap.style.opacity = simklDisabled ? "0.45" : "1";
             }
 
+            if (kitsuSyncCheckbox) {
+                kitsuSyncCheckbox.disabled = !kitsuActive || !kitsuEnabledCheckbox?.checked;
+            }
+
             // Sync unlisted anime only matters if at least one connected tracker has active progress sync
-            let anySyncActive = false;
+            let anySyncActive = kitsuActive && kitsuEnabledCheckbox?.checked && kitsuSyncCheckbox?.checked;
             if (malToken && !malExpired && (!malEnabledCheckbox || malEnabledCheckbox.checked) && (!malSyncCheckbox || malSyncCheckbox.checked)) {
                 anySyncActive = true;
             }
@@ -6179,6 +6238,11 @@
         if (alTrackerSync) alTrackerSync.addEventListener("change", syncTrackerProgressSwitches);
         if (simklTrackerSync) simklTrackerSync.addEventListener("change", syncTrackerProgressSwitches);
 
+        kitsuEnabledCheckbox?.addEventListener("change", () => {
+            syncTrackerProgressSwitches();
+            syncCatalogManagement(true);
+        });
+        kitsuSyncCheckbox?.addEventListener("change", syncTrackerProgressSwitches);
         syncTrackerProgressSwitches();
 
         if (combineCheckbox) {
@@ -6604,6 +6668,12 @@
         const simklSyncVal = document.getElementById('simkl_sync_progress_val');
         if (simklSyncCheckbox && simklSyncVal) simklSyncVal.value = simklSyncCheckbox.checked ? 'true' : 'false';
 
+        for (const id of ['kitsu_enabled', 'kitsu_sync_progress']) {
+            const checkbox = document.getElementById(id);
+            const field = document.getElementById(id + '_val');
+            if (checkbox && field) field.value = checkbox.checked ? 'true' : 'false';
+        }
+
         const enableRecsCheckbox = document.getElementById("enable_recommendations");
         const enableRecsVal = document.getElementById('enable_recommendations_val');
         if (enableRecsCheckbox && enableRecsVal) enableRecsVal.value = enableRecsCheckbox.checked ? 'true' : 'false';
@@ -6956,7 +7026,7 @@
                 return;
             }
             try {
-                const candidates = ['comb_watching', 'anilist_watching', 'mal_watching', 'simkl_watching'];
+                const candidates = ['comb_watching', 'anilist_watching', 'mal_watching', 'simkl_watching', 'kitsu_current'];
                 for (const catId of candidates) {
                     try {
                         const items = await fetchCatalogItems(catId);

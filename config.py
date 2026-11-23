@@ -90,6 +90,8 @@ class Config:
     )
 
     # Kitsu Authentication
+    KITSU_API_BASE = os.getenv("KITSU_API_BASE", "https://kitsu.io/api/edge").rstrip("/")
+    KITSU_OAUTH_URL = os.getenv("KITSU_OAUTH_URL", "https://kitsu.io/api/oauth/token")
     KITSU_USERNAME = os.getenv("KITSU_USERNAME", "")
     KITSU_PASSWORD = os.getenv("KITSU_PASSWORD", "")
     KITSU_CLIENT_ID = os.getenv(

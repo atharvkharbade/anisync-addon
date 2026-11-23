@@ -6,6 +6,7 @@ import httpx
 
 from app.services.db import cache_ids, db
 from app.services.http import get_client
+from config import Config
 
 from .constants import ANIZP_API, ARM_API, TIMEOUT
 from .fribb import ensure_fribb_mappings
@@ -242,7 +243,7 @@ async def search_kitsu_by_title(info_or_title: dict | str) -> str | None:
             break
 
     client = get_client()
-    url = "https://kitsu.io/api/edge/anime"
+    url = f"{Config.KITSU_API_BASE}/anime"
     headers = {
         "Accept": "application/vnd.api+json",
         "Content-Type": "application/vnd.api+json",

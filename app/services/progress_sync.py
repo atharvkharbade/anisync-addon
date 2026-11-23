@@ -7,12 +7,16 @@ from urllib.parse import unquote
 from app.lib.id_resolver import resolve
 from app.lib.log import get_logger
 from app.services.anilist_service import sync_anilist_result as sync_anilist
+from app.services.db.kitsu_grants import get_kitsu_grant
+from app.services.kitsu_service import sync_kitsu_result as sync_kitsu
 from app.services.mal_service import sync_mal_result as sync_mal
 from app.services.simkl_service import sync_simkl_result as sync_simkl
 from app.services.sync_result import TrackerResult
 
-TRACKER_TOKENS = {"mal": "mal_access_token", "anilist": "anilist_token", "simkl": "simkl_access_token"}
-_TRACKER_NAMES = {"mal": "MAL", "anilist": "AniList", "simkl": "Simkl"}
+TRACKER_TOKENS = {
+    "mal": "mal_access_token", "anilist": "anilist_token", "simkl": "simkl_access_token", "kitsu": "kitsu_link_id",
+}
+_TRACKER_NAMES = {"mal": "MAL", "anilist": "AniList", "simkl": "Simkl", "kitsu": "Kitsu"}
 _logger = get_logger("sync")
 
 
@@ -58,7 +62,16 @@ def parse_stremio_id(content_id: str) -> ParsedId | None:
     return ParsedId(source, media_id, episode, season)
 
 
+def _kitsu_sync_enabled(user: dict, grant: dict | None) -> bool:
+    return bool(
+        grant and not grant.get("token_expired")
+        and user.get("kitsu_enabled", True) and user.get("kitsu_sync_progress", True)
+    )
+
+
 def progress_sync_enabled(user: dict, tracker: str) -> bool:
+    if tracker == "kitsu":
+        return _kitsu_sync_enabled(user, get_kitsu_grant(user, {"token_expired": 1}))
     return bool(
         user.get(TRACKER_TOKENS[tracker])
         and user.get(f"{tracker}_enabled", True)
@@ -123,12 +136,14 @@ async def sync_episode(
     season: int | None = None,
     cache_user_id: str | None = None,
 ) -> dict[str, TrackerResult]:
-    from app.services.db import update_user_fields, update_user_watchlist_cache_progress
+    from app.services.db import update_user_fields, update_user_watchlist_cache_progress, users_collection
 
     kitsu_id, mal_id, anilist_id, simkl_id = ids.kitsu_id, ids.mal_id, ids.anilist_id, ids.simkl_id
     mal_sync = progress_sync_enabled(user, "mal")
     anilist_sync = progress_sync_enabled(user, "anilist")
     simkl_sync = progress_sync_enabled(user, "simkl")
+    kitsu_grant = get_kitsu_grant(user, {"token_expired": 1})
+    kitsu_sync = _kitsu_sync_enabled(user, kitsu_grant)
 
     tasks = {}
     sync_unlisted = user.get("sync_unlisted", True)
@@ -136,6 +151,8 @@ async def sync_episode(
         tasks["mal"] = sync_mal(user, mal_id, episode, sync_unlisted)
     if anilist_sync and anilist_id:
         tasks["anilist"] = sync_anilist(user, anilist_id, episode, sync_unlisted)
+    if kitsu_sync and kitsu_id:
+        tasks["kitsu"] = sync_kitsu(user, kitsu_id, episode, sync_unlisted)
     if simkl_sync and any((kitsu_id, mal_id, anilist_id, simkl_id)):
         simkl_season = season if season is not None else 1
         simkl_episode = episode
@@ -189,7 +206,16 @@ async def sync_episode(
     for tracker, token_field in TRACKER_TOKENS.items():
         if tracker in tasks:
             continue
-        if not user.get(token_field):
+        if tracker == "kitsu":
+            if kitsu_grant is None:
+                reason = "not connected"
+            elif kitsu_grant.get("token_expired"):
+                reason = "token expired"
+            elif not kitsu_sync:
+                reason = "sync off"
+            else:
+                reason = "no ID mapping"
+        elif not user.get(token_field):
             reason = "not connected"
         elif not user.get(f"{tracker}_enabled", True) and user.get(f"{tracker}_token_expired"):
             reason = "token expired"
@@ -219,6 +245,7 @@ async def sync_episode(
             anilist_id=anilist_id,
             simkl_id=simkl_id,
             trackers=updated_trackers,
+            **({"kitsu_id": kitsu_id, "kitsu_link_id": user["kitsu_link_id"]} if "kitsu" in updated_trackers else {}),
         )
 
     completed_at = datetime.now(UTC)
@@ -227,6 +254,7 @@ async def sync_episode(
         None,
     )
     set_fields = {}
+    kitsu_fields = {}
     notes = []
     synced = []
     for tracker, name in _TRACKER_NAMES.items():
@@ -235,9 +263,11 @@ async def sync_episode(
             synced.append(name)
         else:
             notes.append(f"{name} {result.status}: {result.reason}")
-        if progress_sync_enabled(user, tracker):
+        sync_enabled = kitsu_sync if tracker == "kitsu" else progress_sync_enabled(user, tracker)
+        if sync_enabled:
             prefix = f"last_sync.{tracker}"
-            set_fields.update(
+            tracker_fields = kitsu_fields if tracker == "kitsu" else set_fields
+            tracker_fields.update(
                 {
                     f"{prefix}.at": completed_at,
                     f"{prefix}.status": result.status,
@@ -247,7 +277,7 @@ async def sync_episode(
                 }
             )
             if result.status == "ok":
-                set_fields.update(
+                tracker_fields.update(
                     {
                         f"{prefix}.last_ok_at": completed_at,
                         f"{prefix}.last_ok_title": title,
@@ -256,6 +286,13 @@ async def sync_episode(
                 )
     if set_fields:
         update_user_fields(str(user["uid"]), set_fields)
+    if kitsu_fields:
+        try:
+            users_collection.update_one(
+                {"uid": str(user["uid"]), "kitsu_link_id": user["kitsu_link_id"]}, {"$set": kitsu_fields},
+            )
+        except Exception as error:
+            _logger.warning("Could not save Kitsu sync result: %s", type(error).__name__)
 
     fallback = next(
         (

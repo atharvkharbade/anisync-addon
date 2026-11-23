@@ -113,6 +113,7 @@ def init_client():
             "api.simkl.com": Config.PROXY_SIMKL,
             "api.jikan.moe": Config.PROXY_JIKAN,
             "kitsu.io": Config.PROXY_KITSU,
+            "kitsu.app": Config.PROXY_KITSU,
             "api.ani.zip": Config.PROXY_ANIZP,
             "v3-cinemeta.strem.io": Config.PROXY_CINEMETA,
             "arm.haglund.dev": Config.PROXY_ARM,

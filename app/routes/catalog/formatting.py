@@ -438,7 +438,7 @@ def format_catalog_metas(metas_list: list, user: dict, catalog_type: str, catalo
         catalog_id
         and any(
             catalog_id.startswith(p)
-            for p in ["mal_", "anilist_", "simkl_", "comb_"]
+            for p in ["mal_", "anilist_", "simkl_", "kitsu_", "comb_"]
         )
     )
     hide_nsfw = user.get("hide_nsfw", True) if user else True
@@ -487,7 +487,7 @@ def format_catalog_metas(metas_list: list, user: dict, catalog_type: str, catalo
         poster_pref = effective.get("poster", "kitsu")
 
         is_individual_tracker_catalog = bool(
-            catalog_id and any(catalog_id.startswith(p) for p in ["mal_", "anilist_", "simkl_"])
+            catalog_id and any(catalog_id.startswith(p) for p in ["mal_", "anilist_", "simkl_", "kitsu_"])
         )
         if not is_individual_tracker_catalog:
             new_poster = None

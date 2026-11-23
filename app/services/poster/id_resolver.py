@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 
 from app.services.db import cache_ids, db, id_cache_collection
 from app.services.http import get_client
+from config import Config
 
 
 def resolve_media_ids(
@@ -224,7 +225,7 @@ async def background_resolve_external_ids(
     if not (imdb_id or tmdb_id or tvdb_id) and k_id:
         try:
             client = get_client()
-            kitsu_url = f"https://kitsu.io/api/edge/anime/{k_id}/media-relationships?include=destination"
+            kitsu_url = f"{Config.KITSU_API_BASE}/anime/{k_id}/media-relationships?include=destination"
             kitsu_resp = await client.get(kitsu_url, timeout=8)
             if kitsu_resp.status_code == 200:
                 rel_data = kitsu_resp.json()

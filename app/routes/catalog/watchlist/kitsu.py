@@ -1,0 +1,139 @@
+import random
+from datetime import UTC, datetime, timedelta
+
+from quart import request
+
+from app.api import kitsu as api
+from app.lib.log import get_logger
+from app.routes.catalog.formatting import format_catalog_metas_async, get_kitsu_title
+from app.routes.catalog.sorting import (
+    apply_catalog_dub_filter,
+    extract_item_metadata_fields,
+    get_catalog_sorting,
+    is_catalog_shuffle_enabled,
+    resolve_title_lang,
+    sort_watchlist_items,
+)
+from app.routes.utils import respond_with
+from app.services.db import db, get_user
+from app.services.db.kitsu_grants import KITSU_CATALOGS, get_kitsu_grant
+from app.services.kitsu_user_auth import call_with_kitsu_token
+
+logger = get_logger("http")
+_SORT_CATEGORY = {"current": "watching", "planned": "planning"}
+
+
+def _active_link(user: dict) -> str | None:
+    if not user.get("kitsu_enabled", True):
+        return None
+    grant = get_kitsu_grant(user, {"link_id": 1, "token_expired": 1})
+    return grant["link_id"] if grant and not grant.get("token_expired") else None
+
+
+async def _get_cached_library(user: dict, link_id: str, status: str) -> list[dict]:
+    uid = str(user["uid"])
+    cache = db.get_collection("user_watchlist_cache")
+    key = {"uid": uid, "tracker": "kitsu", "status": status, "kitsu_link_id": link_id}
+    cache_id = f"kitsu:{uid}:{link_id}:{status}"
+    now = datetime.now(UTC).replace(tzinfo=None)
+    try:
+        cached = cache.find_one({"_id": cache_id, **key, "expires_at": {"$gt": now}})
+        if cached:
+            return cached["data"]
+    except Exception as error:
+        logger.warning("Could not read Kitsu watchlist cache: %s", type(error).__name__)
+
+    library = await call_with_kitsu_token(
+        uid,
+        lambda token: api.get_library(token, str(user["kitsu_user_id"]), status),
+        link_id=link_id,
+    )
+    if _active_link(get_user(uid) or {}) != link_id:
+        return []
+    if library.complete:
+        try:
+            cache.update_one(
+                {"_id": cache_id},
+                {
+                    "$set": {
+                        **key,
+                        "data": library.entries,
+                        "fetched_at": now,
+                        "expires_at": now + timedelta(minutes=15),
+                    }
+                },
+                upsert=True,
+            )
+        except Exception as error:
+            logger.warning("Could not cache Kitsu watchlist: %s", type(error).__name__)
+    return library.entries
+
+
+async def handle_kitsu_catalog(user, user_id, catalog_type, catalog_id, filters, extras=""):
+    async def respond(metas):
+        response = await respond_with({"metas": metas})
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
+
+    if catalog_id not in KITSU_CATALOGS or not user.get("enable_catalogs", True):
+        return await respond([])
+    link_id = _active_link(user)
+    if link_id is None:
+        return await respond([])
+
+    status = catalog_id.removeprefix("kitsu_")
+    try:
+        offset = max(0, int(filters.get("skip", 0)))
+    except (TypeError, ValueError):
+        offset = 0
+    try:
+        limit = max(1, min(100, int(request.args.get("limit") or filters.get("limit") or 40)))
+    except (TypeError, ValueError):
+        limit = 40
+
+    try:
+        entries = await _get_cached_library(user, link_id, status)
+    except Exception as error:
+        logger.warning("Kitsu catalog load failed: %s", type(error).__name__)
+        return await respond([])
+
+    title_lang = resolve_title_lang(user)
+    entries = [entry for entry in entries if entry.get("anime") and entry.get("kitsu_id")]
+    entries.sort(key=lambda entry: entry["kitsu_id"])
+    custom, sort_by, order = get_catalog_sorting(
+        user, catalog_id, _SORT_CATEGORY.get(status, status), url_filters=filters
+    )
+    if is_catalog_shuffle_enabled(user, catalog_id):
+        random.shuffle(entries)
+    else:
+        entries = sort_watchlist_items(
+            entries,
+            sort_by if custom else "last_updated",
+            order if custom else "desc",
+            "kitsu",
+            title_lang=title_lang,
+        )
+
+    metas = []
+    for entry in entries[offset : offset + limit]:
+        kitsu_id = entry["kitsu_id"]
+        anime = entry["anime"]
+        posters = anime.get("posterImage") or {}
+        poster = posters.get("large") or posters.get("original") or posters.get("medium") or posters.get("small")
+        fields = extract_item_metadata_fields(entry, "kitsu")
+        metas.append(
+            {
+                "id": f"kitsu:{kitsu_id}",
+                "type": "movie" if anime.get("subtype") == "movie" else "series",
+                "name": get_kitsu_title(anime, title_lang),
+                "poster": poster or "",
+                "kitsu_id": kitsu_id,
+                "ageRating": anime.get("ageRating"),
+                "description": f"Kitsu Watchlist - {KITSU_CATALOGS[catalog_id]}.\n"
+                f"Progress: {entry.get('progress') or 0} / {fields['episodes'] or '?'}.",
+                **fields,
+            }
+        )
+    metas = await apply_catalog_dub_filter(metas, user, catalog_id)
+    metas = await format_catalog_metas_async(metas, user, catalog_type, catalog_id)
+    return await respond(metas)

@@ -11,6 +11,7 @@ from app.routes.utils import rate_limit
 from app.services.db import get_user as _db_get_user
 from app.services.db import get_user_by_manifest_token as _db_get_user_by_manifest_token
 from app.services.db import store_user as _db_store_user
+from app.services.db.kitsu_grants import get_kitsu_grant
 from app.services.simkl_auth import schedule_simkl_revocation
 from app.services.simkl_membership import SIMKL_MEMBERSHIP_COLLECTION
 from config import Config
@@ -214,10 +215,13 @@ async def configure(user_id: str = ""):
     ):
         simkl_reconnect_reason = "legacy_login"
 
+    kitsu_grant = get_kitsu_grant(user, {"token_expired": 1})
     resp = await make_response(
         await _render(
             "configure.html",
             user=user,
+            kitsu_connected=kitsu_grant is not None,
+            kitsu_expired=bool(kitsu_grant and kitsu_grant.get("token_expired")),
             simkl_reconnect_needed=bool(user.get("simkl_needs_reconnect") or simkl_reconnect_reason),
             simkl_reconnect_reason=simkl_reconnect_reason,
             manifest_url=manifest_url,
@@ -256,6 +260,7 @@ async def delete_account():
         matched_users = list(users_collection.find({"$or": query_conditions}))
 
         uids_to_delete = {uid}
+        canonical_uids = {uid}
         cache_tokens = {str(manifest_token)} if manifest_token else set()
 
         tracker_query_or = []
@@ -263,6 +268,7 @@ async def delete_account():
             if u.get("manifest_token"):
                 cache_tokens.add(str(u["manifest_token"]))
             if u.get("uid"):
+                canonical_uids.add(str(u["uid"]))
                 uids_to_delete.add(str(u["uid"]))
             if u.get("mal_id"):
                 tracker_query_or.append({"mal_id": str(u["mal_id"])})
@@ -283,6 +289,7 @@ async def delete_account():
                 if d.get("manifest_token"):
                     cache_tokens.add(str(d["manifest_token"]))
                 if d.get("uid"):
+                    canonical_uids.add(str(d["uid"]))
                     uids_to_delete.add(str(d["uid"]))
                 if d.get("mal_id"):
                     uids_to_delete.add(str(d["mal_id"]))
@@ -310,13 +317,18 @@ async def delete_account():
         except Exception as error:
             logging.warning("Could not read Simkl grants for revocation: %s", type(error).__name__)
         users_collection.delete_many(delete_query)
+        db.get_collection("kitsu_user_grants").delete_many({"_id": {"$in": sorted(canonical_uids)}})
         schedule_simkl_revocation(*refresh_tokens)
 
         for del_uid in uids_to_delete:
             db.get_collection("recommendations_cache").delete_many({"$or": [{"uid": str(del_uid)}, {"user_id": str(del_uid)}]})
             db.get_collection("sessions").delete_many({"data.user.uid": str(del_uid)})
         for collection in ("user_watchlist_cache", "user_anime_status_cache", SIMKL_MEMBERSHIP_COLLECTION):
-            db.get_collection(collection).delete_many({"uid": {"$in": sorted(uids_to_delete | cache_tokens)}})
+            cache = db.get_collection(collection)
+            cache.delete_many({"uid": {"$in": sorted(canonical_uids | cache_tokens)}})
+            legacy_aliases = uids_to_delete - canonical_uids - cache_tokens
+            if legacy_aliases:
+                cache.delete_many({"uid": {"$in": sorted(legacy_aliases)}, "tracker": {"$ne": "kitsu"}})
         db.get_collection("scrobble_debounce").delete_many({"canonical_uid": {"$in": sorted(uids_to_delete)}})
 
         session.clear()

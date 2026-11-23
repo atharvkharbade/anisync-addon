@@ -66,6 +66,9 @@ def init_indexes():
 
         db.get_collection("rate_limits").create_index([("ip", 1), ("route", 1), ("timestamp", -1)])
         db.get_collection("rate_limits").create_index("timestamp", expireAfterSeconds=60)
+        db.get_collection("kitsu_login_limits").create_index("expires_at", expireAfterSeconds=0)
+        db.get_collection("kitsu_user_grants").create_index("refresh_token_sha256")
+        db.get_collection("kitsu_user_leases").create_index("expires_at", expireAfterSeconds=0)
         db.get_collection("sessions").create_index("expiry", expireAfterSeconds=0)
         db.get_collection("fribb_mappings").create_index("kitsu_id")
         db.get_collection("fribb_mappings").create_index("mal_id")
@@ -89,6 +92,7 @@ def init_indexes():
         db.get_collection("user_watchlist_cache").create_index("expires_at", expireAfterSeconds=0)
 
         db.get_collection("user_anime_status_cache").create_index([("uid", 1), ("mal_id", 1), ("anilist_id", 1), ("simkl_id", 1)])
+        db.get_collection("user_anime_status_cache").create_index([("uid", 1), ("kitsu_link_id", 1), ("kitsu_id", 1)])
         db.get_collection("user_anime_status_cache").create_index("expires_at", expireAfterSeconds=0)
 
         db.get_collection("anilist_airing_cache").create_index("anilist_id")

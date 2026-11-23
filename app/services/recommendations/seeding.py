@@ -10,6 +10,7 @@ from app.services.recommendations.fetchers import (
     get_mal_recommendations_for_id,
 )
 from app.services.recommendations.utils import clean_html, is_proper_anime
+from config import Config
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +55,7 @@ async def get_recommendations_for_seeds(
 
     rec_popularity = user.get("rec_popularity", "balanced")
     rec_year_min = user.get("rec_year_min", 1980)
-    rec_year_max = user.get("rec_year_max", datetime.datetime.now(datetime.timezone.utc).year + 1)
+    rec_year_max = user.get("rec_year_max", datetime.datetime.now(datetime.UTC).year + 1)
     rec_excluded_movie_genres = user.get("rec_excluded_movie_genres", [])
     rec_excluded_series_genres = user.get("rec_excluded_series_genres", [])
     filter_watched = user.get("recommendations_filter_watched", True)
@@ -209,7 +210,7 @@ async def get_recommendations_for_seeds(
         ]
         mal_id_cache_map = get_cached_ids_by_mal_bulk(all_mal_ids)
 
-        for s, rec_list in zip(mal_seed_shows, mal_recs_lists):
+        for s, rec_list in zip(mal_seed_shows, mal_recs_lists, strict=False):
             seed_title = s["title"]
             for rec in rec_list:
                 node = rec.get("node", {})
@@ -333,7 +334,7 @@ async def get_recommendations_for_seeds(
                 if not kitsu_id:
                     return s, []
 
-                url = f"https://kitsu.io/api/edge/anime/{kitsu_id}/media-relationships?include=destination"
+                url = f"{Config.KITSU_API_BASE}/anime/{kitsu_id}/media-relationships?include=destination"
                 headers = {
                     "Accept": "application/vnd.api+json",
                     "Content-Type": "application/vnd.api+json",

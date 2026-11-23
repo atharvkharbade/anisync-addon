@@ -28,6 +28,11 @@ POSSIBLE_CATS = [
     "simkl_completed",
     "simkl_hold",
     "simkl_dropped",
+    "kitsu_current",
+    "kitsu_planned",
+    "kitsu_completed",
+    "kitsu_on_hold",
+    "kitsu_dropped",
     "comb_watching",
     "comb_plan_to_watch",
     "comb_completed",
@@ -49,10 +54,12 @@ POSSIBLE_CATS = [
 # mal_map / anilist status mapping / simkl_map / comb_map (unknown statuses fall back to "watching").
 _STATUS_TO_CATEGORY = {
     "watching": "watching",
+    "current": "watching",
     "repeating": "watching",
     "plan_to_watch": "planning",
     "planning": "planning",
     "plantowatch": "planning",
+    "planned": "planning",
     "completed": "completed",
     "on_hold": "on_hold",
     "paused": "on_hold",
@@ -70,7 +77,7 @@ def sort_category_for(cat: str) -> str | None:
         return None
     if cat.startswith("anisync_"):
         return "watching"
-    for prefix in ("mal_", "anilist_", "simkl_", "comb_"):
+    for prefix in ("mal_", "anilist_", "simkl_", "kitsu_", "comb_"):
         if cat.startswith(prefix):
             return _STATUS_TO_CATEGORY.get(cat[len(prefix):], "watching")
     return None

@@ -93,20 +93,24 @@ _REFRESH_LEASE_SECONDS = 30
 _REFRESH_WAIT_SECONDS = 8.0
 
 
-def _acquire_refresh_lease(uid: str, provider: str, *, fail_closed: bool = False) -> str | None:
+def _acquire_refresh_lease(
+    uid: str, provider: str, *, fail_closed: bool = False, collection=None, selector: dict | None = None
+) -> str | None:
     """Cross-process refresh lease stored on the user document.
 
     A current lease returns None. By default a missing document or Mongo error lets
     the caller proceed without a lease. Strict callers propagate Mongo errors.
     """
+    collection = users_collection if collection is None else collection
+    selector = {"uid": uid} if selector is None else selector
     until_field = f"{provider}_refresh_lock_until"
     owner_field = f"{provider}_refresh_lock_owner"
     owner = token_hex(16)
     now_ts = time.time()
     try:
-        res = users_collection.update_one(
+        res = collection.update_one(
             {
-                "uid": uid,
+                **selector,
                 "$or": [
                     {until_field: {"$exists": False}},
                     {until_field: {"$lt": now_ts}},
@@ -116,7 +120,7 @@ def _acquire_refresh_lease(uid: str, provider: str, *, fail_closed: bool = False
         )
         if res.matched_count:
             return owner
-        held = users_collection.find_one({"uid": uid, until_field: {"$gte": now_ts}}, {"_id": 1})
+        held = collection.find_one({**selector, until_field: {"$gte": now_ts}}, {"_id": 1})
         if held is not None:
             return None
     except Exception as error:
@@ -126,11 +130,15 @@ def _acquire_refresh_lease(uid: str, provider: str, *, fail_closed: bool = False
     return None if fail_closed else owner
 
 
-def _release_refresh_lease(uid: str, provider: str, owner: str) -> None:
+def _release_refresh_lease(
+    uid: str, provider: str, owner: str, *, collection=None, selector: dict | None = None
+) -> None:
+    collection = users_collection if collection is None else collection
+    selector = {"uid": uid} if selector is None else selector
     owner_field = f"{provider}_refresh_lock_owner"
     try:
-        users_collection.update_one(
-            {"uid": uid, owner_field: owner},
+        collection.update_one(
+            {**selector, owner_field: owner},
             {"$unset": {f"{provider}_refresh_lock_until": "", owner_field: ""}},
         )
     except Exception:
@@ -496,3 +504,116 @@ def handle_invalid_simkl_token(user_id: str, *, expected_token: str | None = Non
                 )
     except Exception as e:
         logger.error("Failed to handle invalid Simkl token: %s", type(e).__name__)
+
+
+async def get_or_refresh_kitsu_token(
+    user_id: str, force: bool = False, *, rejected_token: str | None = None,
+    link_id: str | None = None, rejected_revision: str | None = None,
+) -> dict | None:
+    """Return a usable grant snapshot for the current link."""
+    from app.api import kitsu as kitsu_api
+
+    from .kitsu_grants import (
+        claim_kitsu_lease,
+        get_kitsu_grant,
+        grant_selector,
+        grants,
+        invalidate_kitsu_cache,
+        owns_kitsu_lease,
+        release_kitsu_lease,
+        token_fields,
+    )
+
+    def current_grant() -> dict | None:
+        user = get_user(user_id)
+        if user and user.get("kitsu_enabled", True) and (link_id is None or user.get("kitsu_link_id") == link_id):
+            return get_kitsu_grant(user)
+        return None
+
+    def usable(grant: dict | None) -> dict | None:
+        if not grant or grant.get("token_expired") or grant["expires_at"] <= datetime.now(UTC).replace(tzinfo=None):
+            return None
+        if grant["access_token"] == rejected_token and (
+            rejected_revision is None or grant["revision"] == rejected_revision
+        ):
+            return None
+        return grant
+
+    original = current_grant()
+    if not original or original.get("token_expired"):
+        return None
+    uid, link_id = original["_id"], original["link_id"]
+    if force and rejected_token is not None and usable(original):
+        return original
+    if not force and original["expires_at"] > datetime.now(UTC).replace(tzinfo=None) + timedelta(days=3):
+        return usable(original)
+
+    collection = grants()
+    selector = grant_selector(original)
+    try:
+        owner = _acquire_refresh_lease(uid, "kitsu", fail_closed=True, collection=collection, selector=selector)
+    except Exception as error:
+        logger.warning("Kitsu refresh lease unavailable: %s", type(error).__name__)
+        return usable(original)
+
+    async def wait_for_refresh() -> dict | None:
+        deadline = time.monotonic() + _REFRESH_WAIT_SECONDS
+        while time.monotonic() < deadline:
+            latest = current_grant()
+            if not latest or latest.get("revision") != original["revision"] or not latest.get("kitsu_refresh_lock_owner"):
+                return usable(latest)
+            await asyncio.sleep(0.25)
+        return usable(current_grant())
+
+    if not owner:
+        return await wait_for_refresh()
+
+    condition = {**selector, "kitsu_refresh_lock_owner": owner}
+    digest = original["refresh_token_sha256"]
+    shared_lease = f"refresh:{digest}"
+    shared_owner = None
+    try:
+        current = current_grant()
+        if not current or current["revision"] != original["revision"]:
+            return usable(current)
+
+        # Doorkeeper can issue the same grant to multiple links and invalidates it on rotation.
+        # Serialize refresh by digest and advance each still-existing copy with its own CAS.
+        shared_owner = claim_kitsu_lease(shared_lease)
+        if not shared_owner:
+            return await wait_for_refresh()
+        siblings = list(collection.find(
+            {"_id": {"$ne": uid}, "refresh_token_sha256": digest, "token_expired": {"$ne": True}},
+            {"link_id": 1, "revision": 1},
+        ))
+        try:
+            async with asyncio.timeout(10):
+                data = await kitsu_api.refresh(original["refresh_token"])
+            fields = token_fields(kitsu_api.grant_fields(data, original["refresh_token"]))
+        except kitsu_api.KitsuOAuthError as error:
+            if error.code == "invalid_grant" and error.status in (400, 401):
+                expired = {"token_expired": True, "expired_at": time.time(), "consecutive_auth_errors": 0}
+                result = collection.update_one(condition, {"$set": expired, "$unset": {"last_auth_error_at": ""}})
+                if result.matched_count:
+                    invalidate_kitsu_cache(uid, link_id)
+                return usable(current_grant())
+            logger.warning("Kitsu refresh temporarily failed: %s", error.code)
+            return usable(current_grant())
+        except TimeoutError:
+            logger.warning("Kitsu refresh timed out")
+            return usable(current_grant())
+
+        if not owns_kitsu_lease(shared_lease, shared_owner):
+            return usable(current_grant())
+        result = collection.update_one(condition, {"$set": fields})
+        for sibling in siblings:
+            collection.update_one(
+                {**grant_selector(sibling), "token_expired": {"$ne": True}}, {"$set": fields},
+            )
+        if not result.matched_count:
+            logger.debug("Kitsu refresh ignored after grant changed")
+        return usable(current_grant())
+    finally:
+        if shared_owner:
+            release_kitsu_lease(shared_lease, shared_owner)
+        _release_refresh_lease(uid, "kitsu", owner, collection=collection, selector={"_id": uid, "link_id": link_id})

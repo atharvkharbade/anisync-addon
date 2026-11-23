@@ -13,6 +13,7 @@ from app.routes.auth.blueprint import auth_bp
 from app.routes.auth.helpers import resolve_or_create_user
 from app.routes.utils import rate_limit
 from app.services.db import find_user_by_simkl_id, get_user, invalidate_user_watchlist_cache, store_user
+from app.services.db.kitsu_grants import get_kitsu_grant
 from app.services.simkl_auth import schedule_simkl_revocation
 from app.services.simkl_membership import clear_simkl_membership
 from config import Config
@@ -177,9 +178,10 @@ async def disconnect_simkl():
         if refresh_token:
             user.pop("simkl_last_auth_error_at", None)
             user.pop("simkl_consecutive_auth_errors", None)
-        still_connected = user.get("mal_access_token") or user.get("anilist_token")
+        kitsu_linked = get_kitsu_grant(user, {"_id": 1}) is not None
+        still_connected = user.get("mal_access_token") or user.get("anilist_token") or kitsu_linked
         if still_connected:
-            user["picture"] = user.get("mal_picture") or user.get("anilist_picture") or ""
+            user["picture"] = user.get("mal_picture") or user.get("anilist_picture") or (user.get("kitsu_avatar") if kitsu_linked else "") or ""
         else:
             user.pop("picture", None)
 

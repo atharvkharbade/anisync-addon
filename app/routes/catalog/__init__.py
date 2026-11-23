@@ -46,6 +46,7 @@ from app.routes.catalog.watchlist import (
     handle_simkl_catalog,
 )
 from app.routes.utils import is_valid_user_id, rate_limit, respond_with
+
 # CRITICAL: Expose get_user and store_user for mock patches in tests (e.g. test_dubbed_catalogs)
 from app.services.db import get_user, store_user
 
@@ -153,6 +154,11 @@ async def handle_catalog(user_id: str, catalog_type: str, catalog_id: str, extra
     # 6. MAL Watchlists
     if catalog_id.startswith("mal_"):
         return await handle_mal_catalog(user, canonical_uid, catalog_type, catalog_id, filters, extras)
+
+    if catalog_id.startswith("kitsu_"):
+        from app.routes.catalog.watchlist.kitsu import handle_kitsu_catalog
+
+        return await handle_kitsu_catalog(user, canonical_uid, catalog_type, catalog_id, filters, extras)
 
     # 7. AniList Watchlists
     if catalog_id.startswith("anilist_"):
