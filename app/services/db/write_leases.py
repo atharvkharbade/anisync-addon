@@ -7,11 +7,11 @@ from pymongo.errors import DuplicateKeyError
 from .connection import db
 
 
-def claim_write_lease(key: str, duration: int = 30, *, collection=None, key_field: str = "_id") -> str | None:
+def claim_write_lease(key: str, duration: int = 30, *, collection=None, key_field: str = "_id", database=None) -> str | None:
     now = datetime.now(UTC)
     owner = token_hex(16)
     detached = collection is None
-    target = db.get_collection("tracker_write_leases") if detached else collection
+    target = (db if database is None else database).get_collection("tracker_write_leases") if detached else collection
     owner_field, expiry_field = ("owner", "expires_at") if detached else ("lease_owner", "lease_until")
     try:
         target.update_one(
@@ -24,9 +24,9 @@ def claim_write_lease(key: str, duration: int = 30, *, collection=None, key_fiel
     return owner
 
 
-def release_write_lease(key: str, owner: str, *, collection=None, key_field: str = "_id") -> None:
+def release_write_lease(key: str, owner: str, *, collection=None, key_field: str = "_id", database=None) -> None:
     if collection is None:
-        db.get_collection("tracker_write_leases").delete_one({"_id": key, "owner": owner})
+        (db if database is None else database).get_collection("tracker_write_leases").delete_one({"_id": key, "owner": owner})
     else:
         collection.update_one(
             {key_field: key, "lease_owner": owner},

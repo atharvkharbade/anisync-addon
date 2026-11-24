@@ -11,6 +11,7 @@ from app.routes.auth.helpers import resolve_or_create_user
 from app.routes.utils import rate_limit
 from app.services.db import find_user_by_anilist_id, get_user, invalidate_user_watchlist_cache, store_user
 from app.services.db.kitsu_grants import get_kitsu_grant
+from app.services.db.playback_grants import has_login
 from config import Config
 
 logger = get_logger("auth")
@@ -144,7 +145,7 @@ async def disconnect_anilist():
         user.pop("anilist_expired_at", None)
 
         kitsu_linked = get_kitsu_grant(user, {"_id": 1}) is not None
-        if not user.get("mal_access_token") and not user.get("simkl_access_token") and not kitsu_linked:
+        if not user.get("mal_access_token") and not user.get("simkl_access_token") and not kitsu_linked and not has_login(user_session["uid"]):
             user.pop("picture", None)
             session.pop("user", None)
             # TODO(phase-6): Replace the full-document save with field updates.

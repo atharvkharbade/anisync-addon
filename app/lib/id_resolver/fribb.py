@@ -147,6 +147,7 @@ async def ensure_fribb_mappings(client: httpx.AsyncClient):
                 temp_coll.create_index("anilist_id")
                 temp_coll.create_index("simkl_id")
                 temp_coll.create_index("imdb_id")
+                temp_coll.create_index("tmdb_id")
 
                 # Swap collections atomically
                 temp_coll.rename("fribb_mappings", dropTarget=True)

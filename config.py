@@ -24,6 +24,12 @@ class Config:
     JSON_SORT_KEYS = False
     FLASK_HOST = os.getenv("FLASK_RUN_HOST", "localhost")
     FLASK_PORT = os.getenv("FLASK_RUN_PORT", "5000")
+    ADDON_LEGACY_HOSTS = tuple(filter(None, (host.strip() for host in os.getenv("ADDON_LEGACY_HOSTS", "").split(","))))
+    NUVIO_BASE_URL = os.getenv("NUVIO_BASE_URL", "https://api.nuvio.tv").rstrip("/")
+    NUVIO_PUBLISHABLE_KEY = os.getenv(
+        "NUVIO_PUBLISHABLE_KEY",
+        "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN" if NUVIO_BASE_URL == "https://api.nuvio.tv" else "",
+    ).strip()
     DEBUG = os.getenv("FLASK_DEBUG", "False").lower() in ["1", "true"]
 
     LOG_LEVEL = _env_choice(

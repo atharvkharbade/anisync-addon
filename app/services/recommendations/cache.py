@@ -12,6 +12,7 @@ from pymongo.errors import PyMongoError
 from app.api import anilist as anilist_api
 from app.lib.log import get_logger
 from app.services.db import db, get_user
+from app.services.db.playback_grants import source_links
 from app.services.db.write_leases import claim_write_lease, release_write_lease
 from app.services.recommendations.shared_cache import AniListBudget
 from app.services.recommendations.utils import is_proper_anime
@@ -68,12 +69,17 @@ def sanitize_legacy_description(item: dict) -> dict:
 
 
 def recommendation_signature(user: dict) -> str:
+    from app.services.recommendations.playback_history import STREMIO_HISTORY_VERSION
     from app.services.recommendations.slots import visible_slot_ids
     preferences = {key: user.get(key) for key in REBUILD_PREFERENCES}
     preferences["visible_slots"] = visible_slot_ids(user)
     preferences["linked"] = [
         bool(user.get(key)) for key in ("mal_access_token", "anilist_token", "simkl_access_token", "gemini_api_key", "deepseek_api_key")
     ]
+    if user.get("uid") and (links := source_links(str(user["uid"]))):
+        preferences["playback_links"] = links
+        if "stremio" in links:
+            preferences["stremio_history_version"] = STREMIO_HISTORY_VERSION
     return sha256(dumps(preferences, sort_keys=True, default=str).encode()).hexdigest()
 
 
@@ -304,7 +310,9 @@ async def update_recommendations_cache(user_id: str, force: bool = False):
         return
     uid = str(user["uid"])
     collection = recommendations_cache_collection
-    uid_ref = uid[:4] if len(uid) > 4 else "…"
+    # Standalone Stremio/Nuvio uids share a prefix; take the reference from the hashed part.
+    short = uid.removeprefix("stremio_").removeprefix("nuvio_")
+    uid_ref = short[:4] if len(short) > 4 else "…"
     try:
         owner = claim_write_lease(uid, duration=REBUILD_LEASE_SECONDS, collection=collection, key_field="uid")
     except PyMongoError:
@@ -340,14 +348,19 @@ async def update_recommendations_cache(user_id: str, force: bool = False):
                 "Rebuild %s uid_ref=%s duration_ms=%d AniList_attempts=%d cache_hits=%d/%d row_counts=%s",
                 outcome, uid_ref, (monotonic() - started_at) * 1000, budget.attempts, budget.hits, budget.lookups, counts,
             )
+    if outcome == "published":
+        from app.services.stremio_catalog_push import request_push
+
+        request_push(uid)
 
 
 async def _update_after_jitter(uid: str) -> None:
     try:
         await asyncio.sleep(uniform(0, 15))
-        await update_recommendations_cache(uid, force=_pending[uid])
-    finally:
+    except asyncio.CancelledError:
         _pending.pop(uid, None)
+        raise
+    await update_recommendations_cache(uid, force=_pending.pop(uid))
 
 
 def trigger_recommendation_update_background(user_id: str, force: bool = False):

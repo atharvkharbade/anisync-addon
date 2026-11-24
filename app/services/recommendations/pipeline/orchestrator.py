@@ -9,7 +9,7 @@ from app.services.recommendations.cache import (
     recommendations_cache_collection,
 )
 from app.services.recommendations.history import fetch_user_watchlist_history
-from app.services.recommendations.slots import publish_slot_snapshot, union_slot_items, visible_slot_ids
+from app.services.recommendations.slots import identities, publish_slot_snapshot, union_slot_items, visible_slot_ids
 
 from .padding import apply_sorting_order
 from .slot_rows import prepare_seed_recommendations
@@ -58,10 +58,20 @@ async def _update_recommendations_cache_impl(user_id: str, force: bool = False, 
     groups = {"top_picks": top_picks, "loved_items": favorites}
     slot_rows = [*prepared.assigned_rows, *prepared.slot_candidates]
     groups.update({f"slot_{index}": row["items"] for index, row in enumerate(slot_rows)})
-    history_by_rating = sorted(history.values(), key=lambda row: row.get("rating") or 0, reverse=True)
+    history_by_rating = sorted(
+        (row for row in history.values() if not row.get("playback_only")),
+        key=lambda row: row.get("rating") or 0, reverse=True,
+    )
+    # Generated slot groups can reveal their seed even when the seed is omitted from the prompt.
+    playback_ids = set().union(*(identities(row) for row in history.values() if row.get("playback_only")))
+    ai_groups = {
+        key: value for key, value in groups.items()
+        if not key.startswith("slot_") or not identities(slot_rows[int(key[5:])]) & playback_ids
+    }
     if user.get("hide_nsfw", True):
         history_by_rating = [row for row in history_by_rating if not row.get("is_adult")]
-    groups = await _promote_candidates(user, history_by_rating, groups)
+    if history_by_rating or not playback_ids:
+        groups.update(await _promote_candidates(user, history_by_rating, ai_groups))
     for index, row in enumerate(slot_rows):
         row["items"] = groups[f"slot_{index}"]
 

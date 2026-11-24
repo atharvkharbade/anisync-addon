@@ -1,5 +1,13 @@
 import secrets
+
 from app.services.db import db, get_user
+from app.services.db.playback_grants import owns_account, remember_tracker_authority
+
+_LOGIN_PROVIDERS = {
+    "find_user_by_mal_id": "mal",
+    "find_user_by_anilist_id": "anilist",
+    "find_user_by_simkl_id": "simkl",
+}
 
 
 def resolve_or_create_user(session_obj, tracker_id: str, find_by_tracker_func) -> tuple[str, dict]:
@@ -14,10 +22,16 @@ def resolve_or_create_user(session_obj, tracker_id: str, find_by_tracker_func) -
     """
     user_session = session_obj.get("user")
     old_guest_uid = None
+    provider = _LOGIN_PROVIDERS.get(getattr(find_by_tracker_func, "__name__", ""))
 
     if user_session and user_session.get("uid") and not user_session["uid"].startswith("guest_"):
         uid = user_session["uid"]
         user = get_user(uid) or {}
+        if provider and user:
+            if owns_account(user, session_obj.get("playback_auth")):
+                remember_tracker_authority(uid, user, trusted_link=(provider, tracker_id))
+            else:
+                remember_tracker_authority(uid, user)
     else:
         if user_session and user_session.get("uid", "").startswith("guest_"):
             old_guest_uid = user_session["uid"]
@@ -44,6 +58,13 @@ def resolve_or_create_user(session_obj, tracker_id: str, find_by_tracker_func) -
             session_obj.rotate()
 
         session_obj["user"] = {"uid": uid}
+        session_obj.pop("playback_auth", None)
+        if provider:
+            if is_new_account:
+                remember_tracker_authority(uid, user, first=(provider, tracker_id))
+            else:
+                remember_tracker_authority(uid, user)
+            session_obj["playback_auth"] = {"uid": uid, "provider": provider, "identity": tracker_id}
         if is_new_account:
             session_obj["is_new_user"] = True
             user.setdefault("sync_unlisted", True)

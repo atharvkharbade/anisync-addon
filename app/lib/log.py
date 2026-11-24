@@ -12,7 +12,7 @@ user_id_var: ContextVar[str | None] = ContextVar("user_id", default=None)
 # Match both plain text and the escaped form of quoted values in JSON logs.
 _SECRET_FIELD = (
     r"(?:\b|(?<=%22)|(?<=%27)|(?<=%3f)|(?<=%26))"
-    r"(?:access_token|refresh_token|client_secret|api[-_]key|password|manifest_token)"
+    r"(?:access_token|refresh_token|client_secret|api[-_]key|password|manifest_token|auth_?key|pin)"
     r'(?:\\?"|\x27|%22|%27)?\s*(?:=|:|%3d|%3a)\s*'
 )
 _SECRET_VALUE = (
@@ -200,10 +200,20 @@ _USER_DATA = (
     "latest update. Pending playback and subtitle jobs expire after up to two days, or one day after processing. "
     "Episode records that prevent duplicate watched updates are kept about 12 hours. When Simkl is connected "
     "and progress sync is enabled, AniSync sends title, episode and playback progress to Simkl.",
+    "If you connect Stremio, AniSync stores the profile auth key, account and profile IDs, profile name, "
+    "a masked email hint and catalog update status. It uses the key to read the profile library and, "
+    "when row name updates are enabled, changes only its own installed catalog list.",
+    "If you connect Nuvio, AniSync stores the refresh token, session and account IDs, profile ID and index, "
+    "profile name and a masked email hint. Your Nuvio password goes directly to Nuvio. AniSync uses the session "
+    "to read that profile's watched items and progress and to add AniSync when you request installation.",
+    "Normalized anime history from Stremio and Nuvio expires after six hours. "
+    "Disconnect removes the stored grant, history cache and recommendations derived from that connection. "
+    "A Stremio profile-selection attempt may retain its temporary auth key for up to five minutes.",
 )
 _DELETE_DATA = (
     "“Delete my data” on the configure page removes your user record, associated sessions, "
-    "watchlist, anime status and recommendation caches, subtitle sync debounce records, and playback event records."
+    "watchlist, anime status and recommendation caches, subtitle sync debounce records, playback event records, "
+    "and any Stremio or Nuvio grants and history caches."
 )
 _POLICY_NOTE = "This page shows how this instance is configured. Self-hosted instances can change the code."
 

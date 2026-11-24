@@ -2,16 +2,20 @@ import asyncio
 import logging
 import secrets
 import sys
+from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 
 from quart import flash, make_response, redirect, request, session, url_for
 
+from app.api import nuvio
+from app.lib.addon_url import manifest_url as build_manifest_url
 from app.lib.simkl_credentials import simkl_version_for_token
 from app.routes.utils import rate_limit
 from app.services.db import get_user as _db_get_user
 from app.services.db import get_user_by_manifest_token as _db_get_user_by_manifest_token
 from app.services.db import store_user as _db_store_user
 from app.services.db.kitsu_grants import get_kitsu_grant
+from app.services.db.playback_grants import PROVIDERS, clear_accounts, grants, has_login, lock_accounts, owns_account
 from app.services.simkl_auth import schedule_simkl_revocation
 from app.services.simkl_membership import SIMKL_MEMBERSHIP_COLLECTION
 from config import Config
@@ -59,7 +63,9 @@ async def index():
         if user:
             return redirect(url_for("ui.configure"))
         session.pop("user", None)
-    resp = await make_response(await _render("index.html"))
+    resp = await make_response(await _render(
+        "index.html", playback_entry=True, playback_grants={}, nuvio_config=nuvio.browser_config(),
+    ))
     resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     return resp
 
@@ -109,8 +115,15 @@ async def guest_login():
     }
     store_user(guest_user)
     session["user"] = {"uid": guest_uid, "username": "Guest User", "is_guest": True}
+    session.pop("playback_auth", None)
     session["is_new_user"] = True
     return redirect(url_for("ui.configure"))
+
+
+def _record_configure_origin(uid: str) -> None:
+    proof = session.get("playback_auth") or {}
+    if proof.get("uid") != uid:
+        session["playback_auth"] = {"uid": uid, "provider": "manifest"}
 
 
 @ui_bp.route("/configure", methods=["GET", "POST"])
@@ -121,6 +134,7 @@ async def configure(user_id: str = ""):
         # a. Secure manifest_token match (O(1) index lookup)
         existing_user = get_user_by_manifest_token(user_id)
         if existing_user:
+            _record_configure_origin(existing_user["uid"])
             session["user"] = {
                 "uid": existing_user["uid"],
                 "username": existing_user.get("username") or existing_user.get("mal_username") or "User",
@@ -133,6 +147,7 @@ async def configure(user_id: str = ""):
 
             existing_guest = users_collection.find_one({"uid": user_id, "is_guest": True})
             if existing_guest:
+                _record_configure_origin(existing_guest["uid"])
                 session["user"] = {
                     "uid": existing_guest["uid"],
                     "username": existing_guest.get("username") or "Guest User",
@@ -161,6 +176,7 @@ async def configure(user_id: str = ""):
         if manifest_token:
             existing_user = get_user_by_manifest_token(manifest_token)
             if existing_user:
+                _record_configure_origin(existing_user["uid"])
                 session["user"] = {
                     "uid": existing_user["uid"],
                     "username": existing_user.get("username") or existing_user.get("mal_username") or "User",
@@ -182,6 +198,7 @@ async def configure(user_id: str = ""):
         return redirect(url_for("ui.index"))
 
     uid = user["uid"]
+    _record_configure_origin(uid)
 
     # Time-gated background profile sync (once every 7 days)
     last_sync = user.get("last_profile_sync")
@@ -189,9 +206,8 @@ async def configure(user_id: str = ""):
     if not user.get("is_guest") and (not last_sync or (now_check - last_sync) > timedelta(days=7)):
         asyncio.create_task(_get_sync_task()(uid))
 
-    base = f"{Config.PROTOCOL}://{Config.REDIRECT_URL}"
     token_or_uid = user.get("manifest_token") or uid
-    manifest_url = f"{base}/{token_or_uid}/manifest.json"
+    manifest_url = build_manifest_url(user)
     manifest_magnet = f"stremio://{Config.REDIRECT_URL}/{token_or_uid}/manifest.json"
 
     if request.method == "POST":
@@ -218,12 +234,25 @@ async def configure(user_id: str = ""):
     from app.services.recommendations.slots import normalize_slot_settings
 
     kitsu_grant = get_kitsu_grant(user, {"token_expired": 1})
+    playback_grants = {}
+    playback_owner = False
+    if not user.get("is_guest"):
+        try:
+            fields = dict.fromkeys(("email_hint", "profile_name", "expired", "push_enabled", "login_enabled"), 1)
+            playback_grants = {provider: grants(provider).find_one({"_id": uid}, fields) for provider in PROVIDERS}
+            playback_owner = owns_account(user, session.get("playback_auth"))
+        except Exception as error:
+            logging.warning("Could not read playback connection status: %s", type(error).__name__)
     resp = await make_response(
         await _render(
             "configure.html",
             user=normalize_slot_settings(user, for_configure=True),
             kitsu_connected=kitsu_grant is not None,
             kitsu_expired=bool(kitsu_grant and kitsu_grant.get("token_expired")),
+            playback_grants=playback_grants,
+            playback_owner=playback_owner,
+            playback_guest=bool(user.get("is_guest")),
+            nuvio_config=nuvio.browser_config(),
             simkl_reconnect_needed=bool(user.get("simkl_needs_reconnect") or simkl_reconnect_reason),
             simkl_reconnect_reason=simkl_reconnect_reason,
             manifest_url=manifest_url,
@@ -318,23 +347,29 @@ async def delete_account():
             refresh_tokens = {grant.get("simkl_refresh_token") for grant in grants}
         except Exception as error:
             logging.warning("Could not read Simkl grants for revocation: %s", type(error).__name__)
-        users_collection.delete_many(delete_query)
-        db.get_collection("kitsu_user_grants").delete_many({"_id": {"$in": sorted(canonical_uids)}})
-        schedule_simkl_revocation(*refresh_tokens)
+        with ExitStack() as locks:
+            lock_accounts(locks, canonical_uids, db)
+            if user_doc and has_login(uid, database=db) and not owns_account(user_doc, session.get("playback_auth")):
+                await flash("Sign in to your account before deleting it.", "warning")
+                return redirect(url_for("ui.configure"))
+            users_collection.delete_many(delete_query)
+            db.get_collection("kitsu_user_grants").delete_many({"_id": {"$in": sorted(canonical_uids)}})
+            clear_accounts(db, canonical_uids)
+            schedule_simkl_revocation(*refresh_tokens)
 
-        for del_uid in uids_to_delete:
-            db.get_collection("recommendations_cache").delete_many({"$or": [{"uid": str(del_uid)}, {"user_id": str(del_uid)}]})
-            db.get_collection("sessions").delete_many({"data.user.uid": str(del_uid)})
-        for collection in ("user_watchlist_cache", "user_anime_status_cache", SIMKL_MEMBERSHIP_COLLECTION):
-            cache = db.get_collection(collection)
-            cache.delete_many({"uid": {"$in": sorted(canonical_uids | cache_tokens)}})
-            legacy_aliases = uids_to_delete - canonical_uids - cache_tokens
-            if legacy_aliases:
-                cache.delete_many({"uid": {"$in": sorted(legacy_aliases)}, "tracker": {"$ne": "kitsu"}})
-        db.get_collection("scrobble_debounce").delete_many({"canonical_uid": {"$in": sorted(uids_to_delete)}})
+            for del_uid in uids_to_delete:
+                db.get_collection("recommendations_cache").delete_many({"$or": [{"uid": str(del_uid)}, {"user_id": str(del_uid)}]})
+                db.get_collection("sessions").delete_many({"data.user.uid": str(del_uid)})
+            for collection in ("user_watchlist_cache", "user_anime_status_cache", SIMKL_MEMBERSHIP_COLLECTION):
+                cache = db.get_collection(collection)
+                cache.delete_many({"uid": {"$in": sorted(canonical_uids | cache_tokens)}})
+                legacy_aliases = uids_to_delete - canonical_uids - cache_tokens
+                if legacy_aliases:
+                    cache.delete_many({"uid": {"$in": sorted(legacy_aliases)}, "tracker": {"$ne": "kitsu"}})
+            db.get_collection("scrobble_debounce").delete_many({"canonical_uid": {"$in": sorted(uids_to_delete)}})
 
-        for collection in ("player_sessions", "event_jobs", "episode_syncs"):
-            db.get_collection(collection).delete_many({"uid": {"$in": sorted(canonical_uids)}})
+            for collection in ("player_sessions", "event_jobs", "episode_syncs"):
+                db.get_collection(collection).delete_many({"uid": {"$in": sorted(canonical_uids)}})
 
         session.clear()
         session["account_deleted"] = True

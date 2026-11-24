@@ -67,12 +67,20 @@ def init_indexes():
         db.get_collection("rate_limits").create_index([("ip", 1), ("route", 1), ("timestamp", -1)])
         db.get_collection("rate_limits").create_index("timestamp", expireAfterSeconds=60)
         db.get_collection("kitsu_login_limits").create_index("expires_at", expireAfterSeconds=0)
+        for name in ("playback_login_limits", "stremio_signin_attempts", "nuvio_signin_attempts"):
+            db.get_collection(name).create_index("expires_at", expireAfterSeconds=0)
+        for provider in ("stremio", "nuvio"):
+            db.get_collection(f"{provider}_user_grants").create_index("identity", unique=True)
+            db.get_collection(f"{provider}_signin_attempts").create_index("binding")
+            db.get_collection(f"{provider}_signin_attempts").create_index("target_uid")
+        db.get_collection("stremio_user_grants").create_index("push_due_at", sparse=True)
         db.get_collection("kitsu_user_grants").create_index("refresh_token_sha256")
         db.get_collection("kitsu_user_leases").create_index("expires_at", expireAfterSeconds=0)
         db.get_collection("sessions").create_index("expiry", expireAfterSeconds=0)
         db.get_collection("fribb_mappings").create_index("kitsu_id")
         db.get_collection("fribb_mappings").create_index("mal_id")
         db.get_collection("fribb_mappings").create_index("anilist_id")
+        db.get_collection("fribb_mappings").create_index("tmdb_id")
         db.get_collection("jikan_cache").create_index([("mal_id", 1), ("episode", 1)])
         db.get_collection("jikan_cache").create_index("cached_at", expireAfterSeconds=168 * 3600)
 
@@ -81,7 +89,12 @@ def init_indexes():
         db.get_collection("id_cache").create_index("mal_id")
         db.get_collection("id_cache").create_index("anilist_id")
         db.get_collection("id_cache").create_index("simkl_id")
+        db.get_collection("id_cache").create_index("imdb_id")
+        db.get_collection("id_cache").create_index("tmdb_id")
         db.get_collection("id_cache").create_index("expires_at", expireAfterSeconds=0)
+        playback_history = db.get_collection("playback_anime_history")
+        playback_history.create_index("expires_at", expireAfterSeconds=0)
+        playback_history.create_index([("uid", 1), ("provider", 1)])
 
         # id_fallback_misses collection to prevent upstream rate-limit hammer on failed fallbacks
         db.get_collection("id_fallback_misses").create_index("expires_at", expireAfterSeconds=0)

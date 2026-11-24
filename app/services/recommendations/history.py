@@ -9,7 +9,9 @@ from app.api import simkl as simkl_api
 from app.lib.log import get_logger
 from app.services.db import db, handle_invalid_anilist_token, update_user_fields
 from app.services.db.kitsu_grants import get_kitsu_grant
+from app.services.db.playback_grants import PROVIDERS
 from app.services.kitsu_user_auth import call_with_kitsu_token
+from app.services.recommendations import playback_history
 from app.services.recommendations.utils import normalize_title, normalize_user_status
 from app.services.simkl_auth import call_with_simkl_token
 
@@ -209,6 +211,15 @@ def _mapping_index(rows: list[dict]) -> dict[tuple[str, str], dict]:
 
 
 def _merge_show(target: dict, show: dict) -> None:
+    if bool(target.get("playback_only")) != bool(show.get("playback_only")):
+        preferred, playback = (show, target) if target.get("playback_only") else (target, show)
+        aliases = list(dict.fromkeys(preferred["all_titles"] + playback["all_titles"]))
+        fields = {field: preferred.get(field) or playback.get(field) for field in ID_FIELDS}
+        title = preferred["title"] if preferred["title"] != "Unknown Title" else playback["title"]
+        adult = bool(preferred.get("is_adult") or playback.get("is_adult"))
+        target.update(preferred, **fields, all_titles=aliases, title=title, is_adult=adult)
+        target.pop("playback_only", None)
+        return
     for field in ID_FIELDS:
         target[field] = target.get(field) or show.get(field)
     if target["title"] == "Unknown Title":
@@ -340,6 +351,11 @@ async def fetch_user_watchlist_history(user: dict, user_id: str) -> tuple[dict, 
                 merged.complete = False
                 logger.warning("Kitsu recommendation history incomplete: %s", type(error).__name__)
 
+    if not user.get("is_guest"):
+        for provider in PROVIDERS:
+            snapshot = await playback_history.fetch(provider, str(user.get("uid") or user_id))
+            rows.extend(snapshot.rows)
+            merged.complete &= snapshot.complete
     _merge_rows(rows, merged)
     watched = [{show[field] for show in merged.values() if show.get(field)} for field in ID_FIELDS[:3]]
     titles = {

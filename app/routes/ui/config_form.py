@@ -2,11 +2,13 @@ import asyncio
 import json
 import logging
 import sys
+from copy import deepcopy
 from datetime import UTC, datetime
 from secrets import token_hex
 
 from quart import flash, has_request_context, request
 
+from app.lib.addon_url import manifest_url as build_manifest_url
 from app.lib.simkl_credentials import SIMKL_V2_GRANT_FIELDS
 from app.routes.catalog.sorting import get_allowed_sorts_for_catalog
 from app.services.db import invalidate_user_watchlist_cache
@@ -111,10 +113,18 @@ POSSIBLE_CATS = [
     "anisync_most_popular",
 ]
 
+_MANIFEST_CATALOG_FIELDS = (
+    "catalogs", "catalogs_order", "catalog_configs", "catalog_titles", "catalog_shapes", "catalog_placements",
+    "enable_catalogs", "enable_recommendations", "enable_search", "enable_discovery_catalogs",
+    "rec_item_slots", "title_language", "hide_nsfw", "combine_watchlists", "mal_enabled",
+    "anilist_enabled", "simkl_enabled", "kitsu_enabled",
+)
+
 
 async def handle_configure_form(user: dict, form) -> dict | None:
     """Processes the configure form submission and returns a JSON response if AJAX, or None."""
     uid = user["uid"]
+    old_catalogs = deepcopy(tuple(user.get(key) for key in _MANIFEST_CATALOG_FIELDS))
     kitsu_link_id = user.get("kitsu_link_id")
     edit_kitsu = bool(
         kitsu_link_id and form.get("kitsu_prefs_link_id") == kitsu_link_id and get_kitsu_grant(user, {"_id": 1})
@@ -468,14 +478,17 @@ async def handle_configure_form(user: dict, form) -> dict | None:
     _keep_latest_tracker_auth_state(user)
     # TODO(phase-6): Use field updates. A concurrent write after this re-read can still be lost in replace_one.
     saved = store_user(user)
+    if saved and not user.get("is_guest") and old_catalogs != tuple(user.get(key) for key in _MANIFEST_CATALOG_FIELDS):
+        from app.services.stremio_catalog_push import request_push
+
+        request_push(str(uid))
     if disable_tracking and saved:
         await asyncio.to_thread(clear_user_events, str(uid), previous_consent)
     invalidate_user_watchlist_cache(uid)
 
     from config import Config
-    base = f"{Config.PROTOCOL}://{Config.REDIRECT_URL}"
     token_or_uid = user.get("manifest_token") or uid
-    manifest_url = f"{base}/{token_or_uid}/manifest.json"
+    manifest_url = build_manifest_url(user)
     manifest_magnet = f"stremio://{Config.REDIRECT_URL}/{token_or_uid}/manifest.json"
 
     if "enable_recommendations" in form and user["enable_recommendations"]:

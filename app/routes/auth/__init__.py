@@ -19,12 +19,14 @@ from app.routes.auth.mal import (
     mal_callback,
     refresh_mal,
 )
+from app.routes.auth.nuvio import connect_nuvio, disconnect_nuvio, install_nuvio, start_nuvio_signin
 from app.routes.auth.session import logout
 from app.routes.auth.simkl import (
     authorize_simkl,
     disconnect_simkl,
     simkl_callback,
 )
+from app.routes.auth.stremio import connect_stremio, disconnect_stremio, select_stremio_profile
 
 __all__ = [
     "auth_bp",
@@ -43,4 +45,11 @@ __all__ = [
     "connect_kitsu",
     "disconnect_kitsu",
     "resolve_or_create_user",
+    "connect_stremio",
+    "disconnect_stremio",
+    "select_stremio_profile",
+    "connect_nuvio",
+    "disconnect_nuvio",
+    "install_nuvio",
+    "start_nuvio_signin",
 ]

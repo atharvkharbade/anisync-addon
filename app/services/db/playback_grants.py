@@ -1,0 +1,234 @@
+"""Provider credentials, account binding, and lifecycle serialization."""
+from contextlib import ExitStack, contextmanager
+from datetime import UTC, datetime
+from hashlib import sha256
+from json import dumps
+from secrets import token_hex, token_urlsafe
+
+from pymongo.errors import DuplicateKeyError
+
+from app.lib.log import get_logger
+
+from .connection import db, users_collection
+from .write_leases import claim_write_lease, release_write_lease
+
+logger = get_logger("auth")
+PROVIDERS = ("stremio", "nuvio")
+TRACKER_FIELDS = {
+    "mal": ("mal_id", "mal_access_token"),
+    "anilist": ("anilist_id", "anilist_token"),
+    "simkl": ("simkl_id", "simkl_access_token"),
+}
+AUTHORITY = "playback_login_authority"
+HISTORY_CACHE = "playback_anime_history"
+
+
+class LinkConflict(Exception):
+    pass
+
+
+def grants(provider: str):
+    return db.get_collection(f"{provider}_user_grants")
+
+
+def identity_digest(*parts) -> str:
+    return sha256(dumps(parts, separators=(",", ":")).encode()).hexdigest()
+
+
+def selector(grant: dict) -> dict:
+    return {"_id": grant["_id"], "link_id": grant["link_id"]}
+
+
+def exact_user(uid: str) -> dict | None:
+    return users_collection.find_one({"uid": uid})
+
+
+def private_hint(email) -> str:
+    local, separator, domain = (email[:320] if isinstance(email, str) else "").partition("@")
+    if separator and local and domain:
+        return f"{local[0]}***@{domain}"
+    return ""
+
+
+@contextmanager
+def account_lock(uid: str, *, database=None):
+    key = f"playback-account:{uid}"
+    owner = claim_write_lease(key, duration=60, database=database)
+    if not owner:
+        raise LinkConflict()
+    try:
+        yield
+    finally:
+        try:
+            release_write_lease(key, owner, database=database)
+        except Exception:
+            logger.warning("Playback account lease release failed")
+
+
+def lock_accounts(stack: ExitStack, uids: set[str], database) -> None:
+    for uid in sorted(uids):
+        stack.enter_context(account_lock(uid, database=database))
+
+
+def remember_tracker_authority(
+    uid: str, user: dict, *, first: tuple[str, str] | None = None, trusted_link: tuple[str, str] | None = None,
+) -> None:
+    """Pin the tracker identities present before legacy session-based linking can change them."""
+    identities = {
+        provider: str(user[id_field])
+        for provider, (id_field, token_field) in TRACKER_FIELDS.items()
+        if user.get(id_field) and user.get(token_field)
+    }
+    if first:
+        provider, tracker_id = first
+        identities[provider] = tracker_id
+    collection = db.get_collection(AUTHORITY)
+    try:
+        collection.update_one({"_id": uid}, {"$setOnInsert": {"ids": identities}}, upsert=True)
+    except DuplicateKeyError:
+        pass
+    if trusted_link:
+        provider, tracker_id = trusted_link
+        collection.update_one({"_id": uid}, {"$set": {f"ids.{provider}": tracker_id}})
+
+
+def owns_account(user: dict, proof) -> bool:
+    uid = str(user["uid"])
+    if not isinstance(proof, dict) or proof.get("uid") != uid:
+        return False
+    provider = proof.get("provider")
+    identity = proof.get("identity")
+    if not identity:
+        return False
+    if provider in PROVIDERS:
+        return bool(grants(provider).find_one(
+            {"_id": uid, "identity": identity, "login_enabled": True}, {"_id": 1},
+        ))
+    if provider in TRACKER_FIELDS:
+        id_field, token_field = TRACKER_FIELDS[provider]
+        if not user.get(token_field) or str(user.get(id_field)) != identity:
+            return False
+        trusted = db.get_collection(AUTHORITY).find_one({"_id": uid}) or {}
+        return trusted.get("ids", {}).get(provider) == identity
+    return False
+
+
+def _new_user(uid: str) -> dict:
+    return {
+        "uid": uid, "manifest_token": token_urlsafe(24), "allow_legacy_uid": False,
+        "created_at": datetime.now(UTC).replace(tzinfo=None), "enable_catalogs": True,
+        "enable_recommendations": False, "enable_discovery_catalogs": False, "sync_unlisted": True,
+        "show_filler_tags": False, "show_airing_in_synopsis": False, "show_tracking_in_synopsis": False,
+    }
+
+
+def source_links(uid: str) -> dict[str, str]:
+    links = {}
+    for provider in PROVIDERS:
+        grant = grants(provider).find_one({"_id": uid}, {"link_id": 1})
+        if isinstance(grant, dict) and grant.get("link_id"):
+            links[provider] = grant["link_id"]
+    return links
+
+
+def _invalidate_history(uid: str, provider: str, old: dict | None, *, discard: bool = False) -> None:
+    recommendations = db.get_collection("recommendations_cache")
+    if discard:
+        # An explicit disconnect or profile change removes derived titles and invalidates any worker lease.
+        recommendations.delete_many({"uid": uid})
+    else:
+        recommendations.update_one(
+            {"uid": uid}, {"$unset": {"settings_signature": "", "lease_owner": "", "lease_until": ""}},
+        )
+    if old:
+        db.get_collection(HISTORY_CACHE).delete_many({"uid": uid, "provider": provider, "link_id": old["link_id"]})
+
+
+def bind(provider: str, identity: str, fields: dict, target: str | None, proof) -> tuple[str, bool, bool]:
+    """Return canonical UID, whether it was provisioned, and whether this connection is a sign-in."""
+    collection = grants(provider)
+    owned = collection.find_one({"identity": identity}, {"login_enabled": 1})
+    if owned and (target and owned["_id"] != target or not target and not owned.get("login_enabled")):
+        raise LinkConflict()
+    uid = str(target or (owned or {}).get("_id") or f"{provider}_{identity[:40]}")
+    with account_lock(uid):
+        user = exact_user(uid)
+        old = collection.find_one({"_id": uid})
+        if target and (not user or user.get("is_guest")):
+            raise LinkConflict()
+        if not target and owned and (not old or not user and uid != f"{provider}_{identity[:40]}"):
+            raise LinkConflict()
+        if not target and old and (old["identity"] != identity or not old.get("login_enabled")):
+            raise LinkConflict()
+        trusted = bool(target and owns_account(user, proof))
+        if old and (old.get("login_enabled") or old["identity"] != identity) and not trusted and target:
+            # A manifest session cannot rotate, remove, or take over a credential used for login.
+            raise LinkConflict()
+        enabled = not target or trusted
+        now = datetime.now(UTC)
+        grant = {
+            "_id": uid, "identity": identity, "link_id": token_hex(16), "login_enabled": enabled,
+            "connected_at": (old or {}).get("connected_at", now), "updated_at": now, **fields,
+        }
+        if provider == "stremio" and old:
+            for key in ("push_enabled", "push_attempted_at"):
+                if key in old:
+                    grant[key] = old[key]
+        try:
+            if old:
+                if not collection.replace_one(selector(old), grant).matched_count:
+                    raise LinkConflict()
+            else:
+                collection.insert_one(grant)
+        except DuplicateKeyError:
+            raise LinkConflict() from None
+
+        if not user:
+            try:
+                users_collection.update_one({"uid": uid}, {"$setOnInsert": _new_user(uid)}, upsert=True)
+                if not exact_user(uid):
+                    raise LinkConflict()
+            except Exception:
+                collection.delete_one(selector(grant))
+                raise
+        _invalidate_history(uid, provider, old, discard=bool(old and old["identity"] != identity))
+        return uid, user is None, enabled
+
+
+def unlink(provider: str, uid: str, proof) -> dict | None:
+    with account_lock(uid):
+        user = exact_user(uid)
+        if not user or user.get("is_guest"):
+            raise LinkConflict()
+        grant = grants(provider).find_one({"_id": uid})
+        if grant and grant.get("login_enabled") and not owns_account(user, proof):
+            raise LinkConflict()
+        if grant:
+            removed = grants(provider).find_one_and_delete(selector(grant))
+            if removed:
+                _invalidate_history(uid, provider, removed, discard=True)
+            return removed
+        return None
+
+
+def expire(provider: str, grant: dict, *, conditions: dict | None = None) -> None:
+    grants(provider).update_one(
+        {**selector(grant), **(conditions or {})}, {"$set": {"expired": True, "expired_at": datetime.now(UTC)}},
+    )
+
+
+def has_login(uid: str, *, database=None) -> bool:
+    database = db if database is None else database
+    return any(isinstance(
+        database.get_collection(f"{provider}_user_grants").find_one({"_id": uid, "login_enabled": True}, {"_id": 1}),
+        dict,
+    ) for provider in PROVIDERS)
+
+
+def clear_accounts(database, uids: set[str]) -> None:
+    condition = {"_id": {"$in": sorted(uids)}}
+    for provider in PROVIDERS:
+        database.get_collection(f"{provider}_user_grants").delete_many(condition)
+        database.get_collection(f"{provider}_signin_attempts").delete_many({"target_uid": condition["_id"]})
+    database.get_collection(AUTHORITY).delete_many(condition)
+    database.get_collection(HISTORY_CACHE).delete_many({"uid": condition["_id"]})

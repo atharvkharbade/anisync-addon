@@ -1,0 +1,294 @@
+<section id="playback-accounts" class="mb-3">
+    {% if playback_guest %}<p>Sign in with Stremio or Nuvio to get recommendations.</p>{% endif %}
+    {% for provider, label in [('stremio', 'Stremio'), ('nuvio', 'Nuvio')] %}
+    {% set grant = (playback_grants|default({})).get(provider) %}
+    <details {% if grant or playback_guest %}open{% endif %}>
+        <summary>{{ ('Sign in with ' if playback_entry or playback_guest else '') ~ label }}</summary>
+        <form id="{{ provider }}-signin" autocomplete="off">
+            {% if grant %}
+            <p>
+                {{ grant.profile_name or 'Connected' }}{% if grant.email_hint %} · {{ grant.email_hint }}{% endif %}
+                {% if grant.expired %}<strong>Reconnect required</strong>{% endif %}
+                {% if not grant.login_enabled %} · Integration only{% endif %}
+            </p>
+            {% if grant.login_enabled and not playback_owner %}
+            <p>Sign out and sign in through a linked provider to manage this login.</p>
+            {% else %}
+            <button type="button" id="{{ provider }}-disconnect">Disconnect</button>
+            {% endif %}
+            {% if provider == 'stremio' %}
+            <label><input type="checkbox" id="stremio-push" {% if grant.push_enabled is not sameas false %}checked{% endif %}>
+                Keep row names updated in my Stremio account</label>
+            {% elif not grant.expired and nuvio_config %}
+            <button type="button" id="nuvio-install">Install to this profile</button>
+            {% endif %}
+            {% endif %}
+
+            {% if (not grant or grant.expired or playback_owner) and (not grant or not grant.login_enabled or playback_owner) %}
+            {% if provider == 'stremio' or nuvio_config %}
+            <fieldset id="{{ provider }}-credentials">
+                <legend>{{ 'Reconnect ' if grant else 'Connect ' }}{{ label }}</legend>
+                <p>
+                    {% if provider == 'stremio' %}
+                    AniSync sends your password once to Stremio. AniSync can read your library and update its own installed catalog names.
+                    {% else %}
+                    Your password goes directly to Nuvio. AniSync receives a session so it can read your watch history and install the addon.
+                    {% endif %}
+                </p>
+                {% if provider == 'stremio' %}
+                <label for="stremio-method">Sign-in method</label>
+                <select id="stremio-method">
+                    <option value="password">Email and password</option>
+                    <option value="key">Existing Stremio auth key</option>
+                </select>
+                {% endif %}
+                <div id="{{ provider }}-email-login">
+                    <label for="{{ provider }}-email">Email</label>
+                    <input id="{{ provider }}-email" type="email" autocomplete="username" maxlength="320" required>
+                    <label for="{{ provider }}-password">Password</label>
+                    <input id="{{ provider }}-password" type="password" autocomplete="current-password" maxlength="4096" required>
+                </div>
+                {% if provider == 'stremio' %}
+                <div id="stremio-key-login" hidden>
+                    <label for="stremio-auth-key">Stremio auth key</label>
+                    <input id="stremio-auth-key" type="password" maxlength="4096" disabled>
+                </div>
+                {% endif %}
+                <button type="submit">{{ 'Reconnect' if grant else 'Sign in with ' ~ label }}</button>
+            </fieldset>
+            <fieldset id="{{ provider }}-profile-picker" hidden disabled>
+                <legend>{{ label }} profile</legend>
+                <label for="{{ provider }}-profile">Profile</label>
+                <select id="{{ provider }}-profile" required></select>
+                {% if provider == 'stremio' %}
+                <div id="stremio-pin-row" hidden>
+                    <label for="stremio-pin">Profile PIN</label>
+                    <input id="stremio-pin" type="password" inputmode="numeric" maxlength="128" disabled>
+                </div>
+                {% endif %}
+                <button type="submit">Use this profile</button>
+                <button type="button" id="{{ provider }}-cancel">Start over</button>
+            </fieldset>
+            {% elif not grant %}
+            <p>Nuvio sign-in is unavailable on this instance.</p>
+            {% endif %}
+            {% endif %}
+            {% if not playback_entry and not playback_guest and not playback_owner and not grant %}
+            <p>This connection is for integration features. To add it as a login, first sign in through an existing login method.</p>
+            {% endif %}
+            <p id="{{ provider }}-status" role="status" aria-live="polite"></p>
+        </form>
+    </details>
+    {% endfor %}
+</section>
+<script>
+(() => {
+    const nuvioConfig = {{ nuvio_config|default(none)|tojson }};
+    const configured = {{ url_for('ui.configure')|tojson }};
+    const index = {{ url_for('ui.index')|tojson }};
+    const get = (id) => document.getElementById(id);
+    const failed = 'Sign-in or connection failed. Check your credentials and try again.';
+    const manualInstall = 'Copy the manifest URL from Install and add it in Nuvio under Settings → Addons.';
+
+    async function aniSync(path, data = {}) {
+        const response = await fetch(path, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            credentials: 'same-origin',
+            redirect: 'error',
+            body: JSON.stringify(data)
+        });
+        if (!response.ok) {
+            const message = response.status === 429 ? 'Too many attempts. Try again in a minute.' : failed;
+            throw new Error(message);
+        }
+        return response.json();
+    }
+
+    async function nuvioRequest(path, body, token) {
+        const headers = {apikey: nuvioConfig.key, Accept: 'application/json'};
+        if (token) headers.Authorization = 'Bearer ' + token;
+        if (body !== undefined) headers['Content-Type'] = 'application/json';
+        const response = await fetch(nuvioConfig.base + path, {
+            method: 'POST',
+            headers,
+            credentials: 'omit',
+            redirect: 'error',
+            referrerPolicy: 'no-referrer',
+            body: body === undefined ? undefined : JSON.stringify(body)
+        });
+        if (!response.ok) throw new Error(failed);
+        return response.json();
+    }
+
+    function setup(provider) {
+        const form = get(provider + '-signin');
+        const report = (value) => { get(provider + '-status').textContent = value; };
+        const credentials = get(provider + '-credentials');
+        const picker = get(provider + '-profile-picker');
+        const profile = get(provider + '-profile');
+        const password = get(provider + '-password');
+        let pending = null;
+        let busy = false;
+        function showPicker(show) {
+            credentials.hidden = credentials.disabled = show;
+            picker.hidden = picker.disabled = !show;
+        }
+        function setProfiles(rows, makeOption) {
+            profile.replaceChildren();
+            for (const row of rows) {
+                const option = document.createElement('option');
+                makeOption(option, row);
+                profile.append(option);
+            }
+            if (!profile.querySelector('option:not(:disabled)')) throw new Error('No available profiles.');
+            showPicker(true);
+        }
+        function updatePin() {
+            const ask = profile.selectedOptions[0]?.dataset.pin === 'true';
+            get('stremio-pin-row').hidden = !ask;
+            get('stremio-pin').disabled = !ask;
+            get('stremio-pin').required = ask;
+        }
+        if (provider === 'stremio' && credentials) {
+            const method = get('stremio-method');
+            method.addEventListener('change', () => {
+                const keyed = method.value === 'key';
+                get('stremio-key-login').hidden = !keyed;
+                get('stremio-email-login').hidden = keyed;
+                get('stremio-email').disabled = keyed;
+                password.disabled = keyed;
+                get('stremio-auth-key').disabled = !keyed;
+                get('stremio-auth-key').required = keyed;
+                password.value = '';
+                get('stremio-auth-key').value = '';
+            });
+            profile.addEventListener('change', updatePin);
+        }
+        get(provider + '-cancel')?.addEventListener('click', () => {
+            pending = null;
+            if (provider === 'stremio') get('stremio-pin').value = '';
+            report('');
+            showPicker(false);
+        });
+
+        form.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            if (!credentials || busy) return;
+            busy = true;
+            report('');
+            try {
+                if (provider === 'stremio') {
+                    if (pending) {
+                        const pin = get('stremio-pin');
+                        const data = {attempt: pending, profile_id: profile.value, pin: pin.value};
+                        pin.value = '';
+                        await aniSync('/connect-stremio/profile', data);
+                    } else {
+                        const key = get('stremio-auth-key');
+                        const data = key.disabled ? {email: get('stremio-email').value, password: password.value} : {auth_key: key.value};
+                        password.value = '';
+                        key.value = '';
+                        const result = await aniSync('/connect-stremio', data);
+                        if (result.attempt) {
+                            pending = result.attempt;
+                            setProfiles(result.profiles, (option, row) => {
+                                option.value = row.id;
+                                option.textContent = row.name;
+                                option.dataset.pin = String(row.has_pin);
+                            });
+                            updatePin();
+                            return;
+                        }
+                    }
+                } else if (!pending) {
+                    const email = get('nuvio-email').value;
+                    const pass = password.value;
+                    password.value = '';
+                    const start = await aniSync('/connect-nuvio/start');
+                    const session = await nuvioRequest('/auth/v1/token?grant_type=password', {email, password: pass});
+                    if (!session.access_token || !session.refresh_token) throw new Error(failed);
+                    const rows = await nuvioRequest('/rest/v1/rpc/sync_pull_profiles', undefined, session.access_token);
+                    if (!Array.isArray(rows)) throw new Error(failed);
+                    const profiles = rows.length ? rows : [{id: 'default', profile_index: 1, name: 'Default'}];
+                    setProfiles(profiles, (option, row) => {
+                        option.value = row.id;
+                        option.dataset.index = String(row.profile_index);
+                        option.textContent = row.pin_enabled ? row.name + ' (PIN locked)' : row.name;
+                        option.disabled = row.pin_enabled === true;
+                    });
+                    pending = {attempt: start.attempt, access_token: session.access_token, refresh_token: session.refresh_token};
+                    return;
+                } else {
+                    const session = pending;
+                    pending = null;
+                    showPicker(false);
+                    await aniSync('/connect-nuvio', {
+                        ...session, profile_id: profile.value, profile_index: Number(profile.selectedOptions[0]?.dataset.index)
+                    });
+                    profile.replaceChildren();
+                }
+                window.location.assign(configured);
+            } catch (error) {
+                report(error instanceof TypeError ? failed : error.message || failed);
+            } finally {
+                busy = false;
+            }
+        });
+
+        get(provider + '-disconnect')?.addEventListener('click', async (event) => {
+            const button = event.currentTarget;
+            button.disabled = true;
+            try {
+                const result = await aniSync('/disconnect-' + provider);
+                window.location.assign(result.signed_in ? configured : index);
+            } catch (error) {
+                report(failed);
+            } finally {
+                button.disabled = false;
+            }
+        });
+
+        if (provider === 'stremio') {
+            get('stremio-push')?.addEventListener('change', async (event) => {
+                const control = event.currentTarget;
+                control.disabled = true;
+                try {
+                    await aniSync('/stremio/push-preference', {enabled: control.checked});
+                    report('Preference saved.');
+                } catch (error) {
+                    control.checked = !control.checked;
+                    report('Could not save the preference.');
+                } finally {
+                    control.disabled = false;
+                }
+            });
+        } else {
+            get('nuvio-install')?.addEventListener('click', async (event) => {
+                const button = event.currentTarget;
+                button.disabled = true;
+                report('');
+                try {
+                    let result = await aniSync('/nuvio/install');
+                    if (result.result === 'confirm_primary') {
+                        if (!window.confirm('This profile shares addons with ' + result.profile + '. Install AniSync there?')) return;
+                        result = await aniSync('/nuvio/install', {confirmation: result.confirmation});
+                    }
+                    if (result.ok) {
+                        report(result.result === 'already_installed' ? 'Already installed in ' + result.profile + '.' :
+                            'Installed in ' + result.profile + '. It will appear after Nuvio syncs.');
+                    } else {
+                        report('The shared primary profile is unavailable. ' + manualInstall);
+                    }
+                } catch (error) {
+                    report('Could not install automatically. ' + manualInstall);
+                } finally {
+                    button.disabled = false;
+                }
+            });
+        }
+    }
+    setup('stremio');
+    setup('nuvio');
+})();
+</script>
