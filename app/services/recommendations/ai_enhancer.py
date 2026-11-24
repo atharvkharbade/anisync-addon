@@ -1,10 +1,10 @@
 import json
-import logging
 
+from app.lib.log import get_logger
 from app.services.http import get_client
 from config import Config
 
-logger = logging.getLogger(__name__)
+logger = get_logger("recs")
 
 
 def _build_prompt(
@@ -12,13 +12,13 @@ def _build_prompt(
     candidate_lists: dict[str, list[dict]],
 ) -> tuple[str, dict[str, dict]]:
     """Builds user watch history and candidate anime prompt for AI recommendation models."""
-    candidates_by_name = {}
+    candidates_by_id = {}
     for item_list in candidate_lists.values():
         for item in item_list[:8]:
-            if item.get("name") and item["name"] not in candidates_by_name:
-                candidates_by_name[item["name"]] = item
+            if item.get("id") and item.get("name"):
+                candidates_by_id.setdefault(str(item["id"]), item)
 
-    if not candidates_by_name:
+    if not candidates_by_id:
         return "", {}
 
     history_lines = []
@@ -27,7 +27,7 @@ def _build_prompt(
         rating_str = f"rated {show['rating']}/10" if show.get("rating") else "no rating"
         history_lines.append(f"- {show.get('title', 'Unknown')} ({status}, {rating_str})")
     history_text = "\n".join(history_lines)
-    candidates_text = "\n".join([f"- {name}" for name in candidates_by_name.keys()])
+    candidates_text = "\n".join([f"- {item_id}: {item['name']}" for item_id, item in candidates_by_id.items()])
 
     prompt = f"""
     You are an advanced anime recommendation assistant.
@@ -37,46 +37,21 @@ def _build_prompt(
     And this list of candidate anime recommendations:
     {candidates_text}
 
-    For each candidate that is relevant, write a personalized, engaging 1-sentence description explaining why the user would like it based on their history (referencing specific anime they watched when appropriate). Keep descriptions concise (under 150 characters).
-
-    Return your response as a JSON object mapping the exact candidate title to its personalized description:
-    {{
-      "Anime Title 1": "Description...",
-      "Anime Title 2": "Description...",
-      ...
-    }}
-    Return only the raw JSON.
+    Select the relevant candidates. Return a JSON object with a "promote" array of exact candidate IDs.
+    Return only the JSON object.
     """
-    return prompt.strip(), candidates_by_name
+    return prompt.strip(), candidates_by_id
 
 
-def _apply_explanations(
-    candidate_lists: dict[str, list[dict]],
-    ai_explanations: dict[str, str],
-) -> dict[str, list[dict]]:
-    """Attaches AI-generated explanations to anime descriptions in candidate lists."""
-    if not ai_explanations or not isinstance(ai_explanations, dict):
+def _apply_promotions(candidate_lists: dict[str, list[dict]], response: dict) -> dict[str, list[dict]]:
+    promoted = response.get("promote") if isinstance(response, dict) else None
+    if not isinstance(promoted, list):
         return candidate_lists
-
-    def enhance_list(items):
-        enhanced = []
-        others = []
-        for item in items:
-            name = item.get("name")
-            if name in ai_explanations:
-                item_copy = item.copy()
-                ai_desc = str(ai_explanations[name]).strip()
-                syn = item_copy.get("synopsis") or ""
-                item_copy["description"] = f"{ai_desc}  \n\n{syn}" if syn else ai_desc
-                enhanced.append(item_copy)
-            else:
-                others.append(item)
-        return enhanced + others
-
-    enhanced_result = {}
-    for key, items in candidate_lists.items():
-        enhanced_result[key] = enhance_list(items)
-    return enhanced_result
+    ids = {candidate for candidate in promoted if isinstance(candidate, str)}
+    return {
+        name: sorted(items, key=lambda item: str(item.get("id")) not in ids)
+        for name, items in candidate_lists.items()
+    }
 
 
 async def enhance_recommendations_with_gemini(
@@ -92,8 +67,8 @@ async def enhance_recommendations_with_gemini(
     if not gemini_api_key or not gemini_api_key.strip():
         return candidate_lists
 
-    prompt, candidates_by_name = _build_prompt(sorted_user_history, candidate_lists)
-    if not prompt or not candidates_by_name:
+    prompt, candidates_by_id = _build_prompt(sorted_user_history, candidate_lists)
+    if not prompt or not candidates_by_id:
         return candidate_lists
 
     try:
@@ -122,7 +97,7 @@ async def enhance_recommendations_with_gemini(
                 r = await client.post(url, json=payload, headers=headers, timeout=15.0)
                 if r.status_code == 200:
                     resp = r
-                    logger.info("Successfully generated AI recommendations via Gemini model %s", model)
+                    logger.debug("Successfully generated AI recommendations via Gemini model %s", model)
                     break
                 else:
                     logger.warning(
@@ -136,8 +111,8 @@ async def enhance_recommendations_with_gemini(
         if resp and resp.status_code == 200:
             res_json = resp.json()
             text = res_json["candidates"][0]["content"]["parts"][0]["text"]
-            ai_explanations = json.loads(text)
-            return _apply_explanations(candidate_lists, ai_explanations)
+            promotions = json.loads(text)
+            return _apply_promotions(candidate_lists, promotions)
         elif resp:
             logger.warning("Gemini API call failed with status %s", resp.status_code)
     except Exception as e:
@@ -154,13 +129,13 @@ async def enhance_recommendations_with_deepseek(
     """
     Enhance recommendation lists using DeepSeek official API (deepseek-chat).
     Passes API key securely via Authorization: Bearer header.
-    Returns enhanced candidate_lists with personalized AI explanations attached.
+    Returns candidate lists with relevant titles promoted.
     """
     if not deepseek_api_key or not deepseek_api_key.strip():
         return candidate_lists
 
-    prompt, candidates_by_name = _build_prompt(sorted_user_history, candidate_lists)
-    if not prompt or not candidates_by_name:
+    prompt, candidates_by_id = _build_prompt(sorted_user_history, candidate_lists)
+    if not prompt or not candidates_by_id:
         return candidate_lists
 
     try:
@@ -190,11 +165,11 @@ async def enhance_recommendations_with_deepseek(
         if resp.status_code == 200:
             res_json = resp.json()
             content = res_json["choices"][0]["message"]["content"]
-            ai_explanations = json.loads(content)
-            logger.info("Successfully generated AI recommendations via DeepSeek %s", Config.DEEPSEEK_MODEL)
-            return _apply_explanations(candidate_lists, ai_explanations)
+            promotions = json.loads(content)
+            logger.debug("Successfully generated AI recommendations via DeepSeek %s", Config.DEEPSEEK_MODEL)
+            return _apply_promotions(candidate_lists, promotions)
         else:
-            logger.warning("DeepSeek API call failed with status %s: %s", resp.status_code, resp.text)
+            logger.warning("DeepSeek API call failed with status %s", resp.status_code)
     except Exception as e:
         logger.warning("Failed to enhance recommendations with DeepSeek: %s", e)
 

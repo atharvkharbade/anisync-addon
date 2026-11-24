@@ -132,6 +132,9 @@ def init_indexes():
 
         db.get_collection("recommendations_cache").create_index("uid", unique=True)
         db.get_collection("recommendations_cache").create_index("expires_at", expireAfterSeconds=0)
+        for name in ("anime_features", "anime_recs", "anime_rec_discovery"):
+            db.get_collection(name).create_index("expires_at", expireAfterSeconds=0)
+        db.get_collection("anime_features").create_index("mal_id")
 
         db.get_collection("banner_ratios").create_index("url", unique=True)
         for name in ("player_sessions", "event_jobs", "episode_syncs"):

@@ -1,3 +1,6 @@
+from app.services.recommendations.slots import REC_ROUTE_IDS
+
+
 def is_catalog_shuffle_enabled(user, catalog_id):
     """
     Checks whether shuffle is enabled for this catalog.
@@ -53,7 +56,7 @@ def get_allowed_sorts_for_catalog(catalog_id: str) -> list:
         return ["default", "score", "release_date"]
 
     # Recommendations: Algorithm-ranked; airing_date and last_updated are irrelevant / unavailable
-    if catalog_id in ["anisync_rec", "anisync_loved", "anisync_liked"]:
+    if catalog_id in REC_ROUTE_IDS:
         return ["default", "score", "release_date", "episodes", "title"]
 
     # Airing Discovery: Next airing episode is relevant; last_updated has 0% data on public catalogs

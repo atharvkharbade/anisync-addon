@@ -1,25 +1,32 @@
-import logging
 
 from app.api import anilist as anilist_api
+from app.lib.log import get_logger
 from app.services.http import get_client
+from app.services.recommendations.shared_cache import cached_seed_rows, save_seed_rows
 from config import Config
 
-logger = logging.getLogger(__name__)
+logger = get_logger("recs")
 
 
 async def get_mal_recommendations_for_id(token: str | None, mal_id: str) -> list[dict]:
+    key = f"mal:{mal_id}"
+    cached = cached_seed_rows([key])
+    if key in cached:
+        return cached[key]
     items = []
+    complete = False
     if token:
         client = get_client()
         url = f"{Config.MAL_API_URL}/anime/{mal_id}"
         params = {
-            "fields": "recommendations{node{id,title,main_picture,genres,start_season,media_type,popularity,mean,synopsis,average_episode_duration,status,num_episodes}}"
+            "fields": "recommendations{node{id,title,alternative_titles,main_picture,genres,start_season,media_type,popularity,mean,synopsis,average_episode_duration,status,num_episodes,nsfw}}"
         }
         headers = {"Authorization": f"Bearer {token}"}
         try:
             resp = await client.get(url, params=params, headers=headers, timeout=10)
             if resp.status_code == 200:
                 items = resp.json().get("recommendations", [])
+                complete = True
         except Exception as e:
             logger.warning("Failed to fetch MAL recommendations for MAL ID %s: %s", mal_id, e)
 
@@ -28,6 +35,7 @@ async def get_mal_recommendations_for_id(token: str | None, mal_id: str) -> list
             from app.api.jikan import get_anime_recommendations
 
             jikan_recs = await get_anime_recommendations(mal_id)
+            complete |= jikan_recs is not None
             if jikan_recs:
                 for rec in jikan_recs:
                     entry = rec.get("entry", {})
@@ -43,22 +51,37 @@ async def get_mal_recommendations_for_id(token: str | None, mal_id: str) -> list
                             "node": {
                                 "id": mid,
                                 "title": title or f"Anime #{mid}",
-                            }
+                            },
+                            "num_recommendations": rec.get("votes", 0),
                         })
         except Exception as ex:
             logger.warning("Jikan recommendations fallback failed for MAL ID %s: %s", mal_id, ex)
 
+    if complete:
+        save_seed_rows({key: items})
     return items
 
 
-async def get_anilist_recommendations_bulk(token: str, anilist_ids: list[int]) -> list[dict]:
-    if not anilist_ids:
-        return []
+async def get_anilist_recommendations_bulk(
+    token: str | None, anilist_ids: list[int], *, by_seed: bool = False,
+) -> list[dict] | dict[int, list[dict]]:
+    rows = await get_anilist_seed_rows(token, anilist_ids)
+    return rows if by_seed else [rec for recs in rows.values() for rec in recs]
 
-    # AniList Page recommendations doesn't support bulk mediaId_in, so we query using aliases.
-    # Limit to top 15 seeds to keep query size reasonable and avoid complexity limits.
-    anilist_ids = [int(aid) for aid in anilist_ids[:15]]
 
+async def get_anilist_seed_rows(token: str | None, anilist_ids: list[int]) -> dict[int, list[dict]]:
+    ids = list(dict.fromkeys(int(aid) for aid in anilist_ids))
+    cached = cached_seed_rows([f"anilist:{aid}" for aid in ids])
+    missing = [aid for aid in ids if f"anilist:{aid}" not in cached]
+    for start in range(0, len(missing), 15):
+        fresh = await _fetch_anilist_seed_batch(token, missing[start:start + 15])
+        by_key = {f"anilist:{aid}": items for aid, items in fresh.items()}
+        save_seed_rows(by_key)
+        cached.update(by_key)
+    return {aid: cached[f"anilist:{aid}"] for aid in ids}
+
+
+async def _fetch_anilist_seed_batch(token: str | None, anilist_ids: list[int]) -> dict[int, list[dict]]:
     rec_fields = """
           rating
           media {
@@ -113,55 +136,15 @@ async def get_anilist_recommendations_bulk(token: str, anilist_ids: list[int]) -
 
     variables = {f"mediaId{i}": aid for i, aid in enumerate(anilist_ids)}
 
-    try:
-        res = await anilist_api._gql(token, query, variables)
-        all_recs = []
-        for key, page_data in res.get("data", {}).items():
-            if key.startswith("page_") and page_data:
-                recs = page_data.get("recommendations", [])
-                if recs:
-                    all_recs.extend(recs)
-        return all_recs
-    except Exception as e:
-        logger.warning("Failed bulk AniList recommendations query: %s", e)
-    return []
-
-
-async def get_top_anime_by_genre(token: str, genre: str, sort: str = "POPULARITY_DESC") -> list[dict]:
-    query = """
-    query ($genre: String, $sort: [MediaSort]) {
-      Page(page: 1, perPage: 50) {
-        media(genre: $genre, type: ANIME, sort: $sort) {
-          id
-          idMal
-          status
-          title {
-            english
-            romaji
-            userPreferred
-          }
-          coverImage {
-            large
-            medium
-          }
-          bannerImage
-          startDate {
-            year
-          }
-          genres
-          format
-          duration
-          episodes
-          popularity
-          averageScore
-          description
-        }
-      }
-    }
-    """
-    try:
-        res = await anilist_api._gql(token, query, {"genre": genre, "sort": [sort]})
-        return res.get("data", {}).get("Page", {}).get("media", [])
-    except Exception as e:
-        logger.warning("Failed to fetch top anime for genre %s: %s", genre, e)
-    return []
+    res = await anilist_api._gql(token, query, variables)
+    data = res.get("data") or {}
+    rows = {}
+    for index, aid in enumerate(anilist_ids):
+        page = data.get(f"page_{index}") or {}
+        items = page.get("recommendations")
+        if not isinstance(items, list):
+            raise anilist_api.AnilistRecommendationDeferred("Incomplete AniList recommendations response")
+        rows[aid] = items
+    if res.get("errors"):
+        raise anilist_api.AnilistRecommendationDeferred("AniList recommendation query returned errors")
+    return rows

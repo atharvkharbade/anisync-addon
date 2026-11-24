@@ -1,6 +1,8 @@
 import secrets
 from urllib.parse import urlencode
 
+import httpx
+
 from app.services.http import get_client
 from config import Config
 
@@ -9,9 +11,6 @@ BASE_URL = Config.MAL_API_URL
 N_BYTES = 64
 TIMEOUT = 10
 CODE_CHALLENGE_METHOD = "plain"
-
-
-import httpx
 
 
 class MalTokenInvalidError(Exception):
@@ -131,7 +130,11 @@ async def get_anime_details(token: str, anime_id: str) -> dict:
 
 
 async def get_user_anime_list(token: str, status: str = "", limit: int = 100, offset: int = 0) -> dict:
-    fields = "id,title,alternative_titles,main_picture,num_episodes,status,mean,my_list_status{status,score,num_episodes_watched,updated_at},genres,media_type,start_date,start_season,end_date"
+    fields = (
+        "id,title,alternative_titles,main_picture,num_episodes,status,mean,list_status,"
+        "my_list_status{status,score,num_episodes_watched,updated_at,finish_date,num_times_rewatched},"
+        "genres,nsfw,media_type,start_date,start_season,end_date"
+    )
     params = {"fields": fields, "limit": limit, "offset": offset, "nsfw": "true"}
     if status:
         params["status"] = status

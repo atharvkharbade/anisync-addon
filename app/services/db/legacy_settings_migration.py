@@ -7,6 +7,7 @@ from pymongo.errors import DuplicateKeyError
 
 from app.routes.catalog.sorting.preferences import get_allowed_sorts_for_catalog
 from app.services.db import db
+from app.services.recommendations.slots import REC_ROUTE_IDS, SLOT_IDS
 
 MIGRATION_ID = "v1_6_legacy_settings"
 
@@ -41,6 +42,7 @@ POSSIBLE_CATS = [
     "anisync_rec",
     "anisync_loved",
     "anisync_liked",
+    *SLOT_IDS,
     "anisync_spotlight",
     "anisync_schedule",
     "anisync_seasonal",
@@ -67,7 +69,7 @@ _STATUS_TO_CATEGORY = {
     "paused_on_hold": "on_hold",
     "dropped": "dropped",
 }
-_NO_CATEGORY = ("anisync_rec", "anisync_loved", "anisync_liked")
+_NO_CATEGORY = REC_ROUTE_IDS
 
 
 def sort_category_for(cat: str) -> str | None:
@@ -259,7 +261,7 @@ def migrate_user_doc(user: dict) -> tuple[dict, dict]:
     if user.get("poster_provider") == "topposters":
         set_fields["poster_provider"] = "top_poster"
 
-    for cat, c_data in cfgs.items():
+    for c_data in cfgs.values():
         if isinstance(c_data, dict) and c_data.get("poster_provider") == "topposters":
             c_data["poster_provider"] = "top_poster"
             cfgs_modified = True

@@ -2674,6 +2674,11 @@
 
                 <!-- Recommendations Sub-Options (only visible when enabled) -->
                 <div id="recommendations-options" class="nested-subcard" {% if not user.get('enable_recommendations', False) %}style="display: none;"{% endif %}>
+                    {% if not user.get('is_guest') %}
+                    <label for="rec_item_slots" class="form-label">Because you watched rows</label>
+                    <input type="number" id="rec_item_slots" name="rec_item_slots" min="1" max="3"
+                           value="{{ user.get('rec_item_slots', 2) }}" class="form-control mb-3">
+                    {% endif %}
 
                     <div class="form-check form-switch mb-3">
                         <input class="form-check-input" type="checkbox" role="switch"
@@ -2915,7 +2920,9 @@
                         ('comb_dropped', 'Dropped', 'combined'),
                         ('anisync_rec', 'Top Picks', 'rec'),
                         ('anisync_loved', 'Inspired by your Favorites', 'rec'),
-                        ('anisync_liked', 'More from your Watchlist', 'rec'),
+                        ('anisync_item_1', 'Because you watched (Slot 1)', 'rec'),
+                        ('anisync_item_2', 'Because you watched (Slot 2)', 'rec'),
+                        ('anisync_item_3', 'Because you watched (Slot 3)', 'rec'),
                         ('anisync_spotlight', 'Spotlight', 'discovery'),
                         ('anisync_schedule', 'Weekly Release Calendar', 'discovery'),
                         ('anisync_seasonal', 'Seasonal Showcase', 'discovery'),
@@ -2974,7 +2981,8 @@
                         <!-- 3. Render the orderable items -->
                         {% for item_id, item_name, item_source in active_user_order %}
                         {% set cur_cfg = user.get('catalog_configs', {}).get(item_id, {}) %}
-                        {% set cur_title = cur_cfg.get('title', user.get('catalog_titles', {}).get(item_id, '')) %}
+                        {% set item_slot = item_id.startswith('anisync_item_') %}
+                        {% set cur_title = '' if item_slot else cur_cfg.get('title', user.get('catalog_titles', {}).get(item_id, '')) %}
                         <div class="catalog-order-item d-flex align-items-center justify-content-between p-2 mb-2 rounded {% if item_source == 'rec' and not user.get('enable_recommendations', False) %}d-none{% elif item_source == 'discovery' and not user.get('enable_discovery_catalogs', True if user.get('is_guest') else False) %}d-none{% elif item_source == 'combined' and not user.get('combine_watchlists', False) %}d-none{% elif item_source in ['mal', 'anilist', 'simkl'] and user.get('combine_watchlists', False) %}d-none{% elif item_source == 'search' and not user.get('enable_search', True) %}d-none{% endif %}"
                             draggable="true" data-id="{{ item_id }}" data-source="{{ item_source }}" data-default-name="{{ item_name }}"
                             style="background: rgba(255, 255, 255, 0.02); border: 1px solid rgba(255, 255, 255, 0.07); cursor: grab; transition: transform 0.2s, background 0.2s;">
@@ -2984,7 +2992,7 @@
                                     id="cat_{{ item_id }}" name="cat_{{ item_id }}"
                                     style="margin: 0 12px 0 0; cursor: pointer; float: none;"
                                     {% if user.get('catalogs') is none %}
-                                        {% if item_source == 'combined' and user.get('combine_watchlists', False) %}checked{% elif item_source in ['mal', 'anilist', 'simkl'] and not user.get('combine_watchlists', False) %}checked{% elif item_source == 'kitsu' %}checked{% elif item_source == 'discovery' and user.get('enable_discovery_catalogs', True if user.get('is_guest') else False) %}checked{% elif item_source == 'rec' and user.get('enable_recommendations', False) %}checked{% elif item_source == 'search' and user.get('enable_search', True) %}checked{% endif %}
+                                        {% if item_source == 'combined' and user.get('combine_watchlists', False) %}checked{% elif item_source in ['mal', 'anilist', 'simkl'] and not user.get('combine_watchlists', False) %}checked{% elif item_source == 'kitsu' %}checked{% elif item_source == 'discovery' and user.get('enable_discovery_catalogs', True if user.get('is_guest') else False) %}checked{% elif item_slot or (item_source == 'rec' and user.get('enable_recommendations', False)) %}checked{% elif item_source == 'search' and user.get('enable_search', True) %}checked{% endif %}
                                     {% else %}
                                         {% if item_id in (user.get('catalogs') or []) %}checked{% endif %}
                                     {% endif %}>
@@ -4529,7 +4537,7 @@
             if (catId === 'anisync_search') {
                 return ['default', 'score', 'release_date'];
             }
-            if (['anisync_rec', 'anisync_loved', 'anisync_liked'].includes(catId)) {
+            if ((['anisync_rec', 'anisync_loved'].includes(catId) || catId.startsWith('anisync_item_'))) {
                 return ['default', 'score', 'release_date', 'episodes', 'title'];
             }
             if (['anisync_top_airing', 'anisync_seasonal', 'anisync_schedule'].includes(catId)) {
@@ -4684,6 +4692,7 @@
             const nameInput = document.getElementById('modalInputTitle');
             if (nameInput) {
                 const currentName = (cfg.title !== undefined && cfg.title !== null && cfg.title.trim() !== '') ? cfg.title.trim() : defName;
+                nameInput.disabled = catId.startsWith('anisync_item_');
                 nameInput.value = currentName;
                 nameInput.placeholder = defName;
             }
@@ -6041,13 +6050,14 @@
             const recItems = document.querySelectorAll('.catalog-order-item[data-source="rec"]');
             recItems.forEach(item => {
                 const cb = item.querySelector('.catalog-checkbox');
+                const isSlot = item.dataset.id.startsWith('anisync_item_');
                 if (!enableRecs) {
                     item.classList.add("d-none");
-                    if (cb) cb.checked = false;
+                    if (cb && !isSlot) cb.checked = false;
                 } else {
                     const wasHidden = item.classList.contains("d-none");
                     item.classList.remove("d-none");
-                    if (!isInitialLoad && cb && wasHidden) {
+                    if (!isInitialLoad && cb && wasHidden && !isSlot) {
                         cb.checked = true;
                     }
                 }

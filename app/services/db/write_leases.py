@@ -7,13 +7,16 @@ from pymongo.errors import DuplicateKeyError
 from .connection import db
 
 
-def claim_write_lease(key: str) -> str | None:
+def claim_write_lease(key: str, duration: int = 30, *, collection=None, key_field: str = "_id") -> str | None:
     now = datetime.now(UTC)
     owner = token_hex(16)
+    detached = collection is None
+    target = db.get_collection("tracker_write_leases") if detached else collection
+    owner_field, expiry_field = ("owner", "expires_at") if detached else ("lease_owner", "lease_until")
     try:
-        db.get_collection("tracker_write_leases").update_one(
-            {"_id": key, "expires_at": {"$lte": now}},
-            {"$set": {"owner": owner, "expires_at": now + timedelta(seconds=30)}},
+        target.update_one(
+            {key_field: key, "$or": [{expiry_field: {"$exists": False}}, {expiry_field: {"$lte": now}}]},
+            {"$set": {owner_field: owner, expiry_field: now + timedelta(seconds=duration)}},
             upsert=True,
         )
     except DuplicateKeyError:
@@ -21,8 +24,14 @@ def claim_write_lease(key: str) -> str | None:
     return owner
 
 
-def release_write_lease(key: str, owner: str) -> None:
-    db.get_collection("tracker_write_leases").delete_one({"_id": key, "owner": owner})
+def release_write_lease(key: str, owner: str, *, collection=None, key_field: str = "_id") -> None:
+    if collection is None:
+        db.get_collection("tracker_write_leases").delete_one({"_id": key, "owner": owner})
+    else:
+        collection.update_one(
+            {key_field: key, "lease_owner": owner},
+            {"$unset": {"lease_owner": "", "lease_until": ""}},
+        )
 
 
 async def wait_for_write_lease(key: str, wait: float) -> str | None:

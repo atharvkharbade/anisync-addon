@@ -64,7 +64,7 @@ def build_user_manifest(user_id: str, user: dict | None) -> dict:
     if enable_recommendations:
         from app.services.recommendations import trigger_recommendation_update_background
 
-        trigger_recommendation_update_background(user_id)
+        trigger_recommendation_update_background(str(user.get("uid") or user_id))
 
     user_manifest_data["catalogs"] = filter_user_catalogs(user)
     return user_manifest_data

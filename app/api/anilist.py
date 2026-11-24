@@ -1,5 +1,9 @@
 import asyncio
 import logging
+from contextvars import ContextVar
+from datetime import UTC, datetime, timedelta
+from typing import Protocol
+
 import httpx
 
 from app.services.http import get_client
@@ -79,6 +83,21 @@ class AnilistAPIError(Exception):
     pass
 
 
+class AnilistRecommendationDeferred(Exception):
+    """A recommendation rebuild can retry later with its last good cache intact."""
+
+
+class AttemptBudget(Protocol):
+    async def before_attempt(self) -> None: ...
+
+    def rate_limited(self, retry_at: datetime) -> None: ...
+
+
+recommendation_attempt_budget: ContextVar[AttemptBudget | None] = ContextVar(
+    "recommendation_attempt_budget", default=None
+)
+
+
 async def _gql(
     token: str | None,
     query: str,
@@ -94,24 +113,34 @@ async def _gql(
     }
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    
+
     payload: dict = {"query": query}
     if variables:
         payload["variables"] = variables
 
     client = get_client()
     req_timeout = timeout if timeout is not None else DEFAULT_TIMEOUT
-    
+
     retries = 4
     backoffs = [0.2, 0.5, 1.0, 1.5]
+    budget = recommendation_attempt_budget.get()
     for attempt in range(retries):
+        if budget is not None:
+            await budget.before_attempt()
         try:
             resp = await client.post(ANILIST_URL, json=payload, headers=headers, timeout=req_timeout)
-            
+
             # Handle rate limiting (HTTP 429 Too Many Requests)
             if resp.status_code == 429:
                 retry_after = resp.headers.get("Retry-After")
                 raw_wait = int(retry_after) if (retry_after and retry_after.isdigit()) else 1.0
+                if budget is not None:
+                    now = datetime.now(UTC)
+                    reset = resp.headers.get("X-RateLimit-Reset", "")
+                    retry_at = now + timedelta(seconds=raw_wait)
+                    if reset.isdigit():
+                        retry_at = max(retry_at, datetime.fromtimestamp(int(reset), UTC))
+                    budget.rate_limited(retry_at)
                 if raw_wait > 5 and attempt == retries - 1:
                     resp.raise_for_status()
                 if attempt == retries - 1:
@@ -125,7 +154,7 @@ async def _gql(
                 )
                 await asyncio.sleep(wait_time)
                 continue
-                
+
             # AniList returns 401 for revoked/expired tokens, or 400/200 with error messages
             if resp.status_code == 401:
                 raise AnilistTokenInvalidError("AniList token is invalid or expired.")
@@ -141,11 +170,11 @@ async def _gql(
                     raise
                 except (ValueError, KeyError, TypeError):
                     pass
-                    
+
             resp.raise_for_status()
             return resp.json()
-            
-        except (httpx.HTTPStatusError, httpx.RequestError, asyncio.TimeoutError) as e:
+
+        except (TimeoutError, httpx.HTTPStatusError, httpx.RequestError) as e:
             if isinstance(e, httpx.HTTPStatusError) and e.response.status_code == 429:
                 if attempt == retries - 1:
                     raise e
@@ -155,7 +184,7 @@ async def _gql(
             sleep_time = backoffs[attempt] if attempt < len(backoffs) else 1.0
             logging.warning("AniList query request error (attempt %s/%s): %s (retrying in %ss)", attempt + 1, retries, e, sleep_time)
             await asyncio.sleep(sleep_time)
-            
+
     raise httpx.RequestError("AniList query failed after retries")
 
 
@@ -209,6 +238,7 @@ async def save_entry(
 USER_LIST_QUERY = """
 query ($userId: Int, $status: MediaListStatus) {
   MediaListCollection(userId: $userId, type: ANIME, status: $status) {
+    hasNextChunk
     lists {
       name
       isCustomList
@@ -217,8 +247,11 @@ query ($userId: Int, $status: MediaListStatus) {
         id
         status
         score
+        recommendationScore: score(format: POINT_10_DECIMAL)
         progress
+        repeat
         updatedAt
+        completedAt { year month day }
         media {
           id
           idMal
@@ -226,6 +259,8 @@ query ($userId: Int, $status: MediaListStatus) {
           format
           description
           genres
+          synonyms
+          isAdult
           status
           averageScore
           startDate {

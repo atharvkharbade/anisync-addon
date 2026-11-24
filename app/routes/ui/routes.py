@@ -215,11 +215,13 @@ async def configure(user_id: str = ""):
     ):
         simkl_reconnect_reason = "legacy_login"
 
+    from app.services.recommendations.slots import normalize_slot_settings
+
     kitsu_grant = get_kitsu_grant(user, {"token_expired": 1})
     resp = await make_response(
         await _render(
             "configure.html",
-            user=user,
+            user=normalize_slot_settings(user, for_configure=True),
             kitsu_connected=kitsu_grant is not None,
             kitsu_expired=bool(kitsu_grant and kitsu_grant.get("token_expired")),
             simkl_reconnect_needed=bool(user.get("simkl_needs_reconnect") or simkl_reconnect_reason),

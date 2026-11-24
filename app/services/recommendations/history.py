@@ -1,345 +1,352 @@
-import logging
+from datetime import UTC, datetime
+
+import httpx
 
 from app.api import anilist as anilist_api
+from app.api import kitsu as kitsu_api
 from app.api import mal as mal_api
 from app.api import simkl as simkl_api
+from app.lib.log import get_logger
 from app.services.db import db, handle_invalid_anilist_token, update_user_fields
+from app.services.db.kitsu_grants import get_kitsu_grant
+from app.services.kitsu_user_auth import call_with_kitsu_token
 from app.services.recommendations.utils import normalize_title, normalize_user_status
 from app.services.simkl_auth import call_with_simkl_token
 
-logger = logging.getLogger(__name__)
+logger = get_logger("recs")
+ID_FIELDS = ("mal_id", "anilist_id", "kitsu_id", "simkl_id")
+MIN_DATE = datetime.min.replace(tzinfo=UTC)
+MAL_PAGE_SIZE = 1000
+MAL_FETCH_CAP = 3000
+
+
+class HistoryShows(dict):
+    """Merged rows and whether absence is meaningful in this snapshot."""
+
+    def __init__(self):
+        super().__init__()
+        self.complete = True
+
+
+def _date(value) -> datetime | None:
+    try:
+        if isinstance(value, dict):
+            return datetime(value["year"], value["month"], value["day"], tzinfo=UTC)
+        if isinstance(value, (int, float)) and value > 0:
+            return datetime.fromtimestamp(value, UTC)
+        if isinstance(value, str) and value:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            return parsed.astimezone(UTC) if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+    except (KeyError, OverflowError, OSError, TypeError, ValueError):
+        pass
+    return None
+
+
+def _int(value) -> int | None:
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _id(value) -> str | None:
+    parsed = _int(value) if str(value or "").isdigit() and len(str(value)) <= 12 else None
+    return str(parsed) if parsed else None
+
+
+def _first(*values):
+    return next((value for value in values if value is not None), None)
+
+
+def _latest(*values):
+    return max((value for value in values if value is not None), default=None)
+
+
+def _show(title, aliases, ids, status, rating, genres=(), **fields):
+    ids = {field: _id(ids.get(field)) for field in ID_FIELDS}
+    status_date = fields.get("updated_at") or fields.get("completed_at")
+    return {
+        **ids,
+        "title": title or "Unknown Title",
+        "all_titles": list(dict.fromkeys(name for name in (title, *aliases) if isinstance(name, str) and name)),
+        "status": normalize_user_status(status),
+        "rating": rating or 0,
+        "genres": [genre for genre in genres if genre],
+        "updated_at": None,
+        "completed_at": None,
+        "progress": None,
+        "repeat": None,
+        "episodes": None,
+        "_status_at": status_date,
+        **fields,
+    }
+
+
+async def _mal_history(user: dict, shows: HistoryShows):
+    seen = set()
+    for offset in range(0, MAL_FETCH_CAP, MAL_PAGE_SIZE):
+        response = await mal_api.get_user_anime_list(user["mal_access_token"], limit=MAL_PAGE_SIZE, offset=offset)
+        items = response.get("data")
+        if not isinstance(items, list):
+            shows.complete = False
+            break
+        for item in items:
+            media_id = _id((item.get("node") or {}).get("id"))
+            if media_id and media_id not in seen:
+                seen.add(media_id)
+                yield item
+        if not (response.get("paging") or {}).get("next"):
+            break
+    else:
+        shows.complete = False
+
+
+def _mal_show(item: dict, language: str) -> dict:
+    node = item["node"]
+    titles = node.get("alternative_titles") or {}
+    title = titles.get({"english": "en", "japanese": "ja"}.get(language)) or node.get("title")
+    status = item.get("list_status") or node.get("my_list_status") or {}
+    return _show(
+        title,
+        [node.get("title"), titles.get("en"), titles.get("ja"), *(titles.get("synonyms") or [])],
+        {"mal_id": node.get("id")},
+        status.get("status"),
+        status.get("score"),
+        [genre.get("name") for genre in node.get("genres") or []],
+        updated_at=_date(status.get("updated_at")),
+        completed_at=_date(status.get("finish_date")),
+        progress=_int(status.get("num_episodes_watched")),
+        repeat=_int(status.get("num_times_rewatched")),
+        episodes=_int(node.get("num_episodes")),
+        is_adult=node.get("nsfw") == "black",
+    )
+
+
+def _anilist_show(entry: dict, language: str) -> dict:
+    media = entry.get("media") or {}
+    titles = media.get("title") or {}
+    preferred = {"english": "english", "japanese": "native"}.get(language, "romaji")
+    title = titles.get(preferred) or titles.get("romaji") or titles.get("english") or titles.get("userPreferred")
+    rating = entry.get("recommendationScore")
+    if rating is None:
+        rating = entry.get("score") or 0
+        rating = rating / 10 if rating > 10 else rating
+    return _show(
+        title,
+        [*titles.values(), *(media.get("synonyms") or [])],
+        {"anilist_id": media.get("id"), "mal_id": media.get("idMal")},
+        entry.get("status"),
+        rating,
+        media.get("genres") or [],
+        updated_at=_date(entry.get("updatedAt")),
+        completed_at=_date(entry.get("completedAt")),
+        progress=_int(entry.get("progress")),
+        repeat=_int(entry.get("repeat")),
+        episodes=_int(media.get("episodes")),
+        is_adult=media.get("isAdult") is True,
+    )
+
+
+def _simkl_show(item: dict) -> dict:
+    media = item.get("show") or item.get("anime") or item
+    ids = media.get("ids") or {}
+    aliases = [media.get(name) for name in ("title_romaji", "title_en", "english_title", "en_title")]
+    return _show(
+        media.get("title"),
+        aliases,
+        {field: ids.get(field.removesuffix("_id")) for field in ID_FIELDS},
+        item.get("list") or item.get("status"),
+        item.get("user_rating"),
+        media.get("genres") or [],
+        updated_at=_date(item.get("last_watched_at")),
+        progress=_int(_first(item.get("watched_episodes_count"), item.get("episodes_watched"), item.get("progress"))),
+        episodes=_int(_first(item.get("total_episodes_count"), item.get("episodes_total"))),
+    )
+
+
+def _kitsu_show(entry: dict, language: str) -> dict:
+    media = entry.get("anime") or {}
+    titles = media.get("titles") or {}
+    preferred = {"english": "en", "japanese": "ja_jp"}.get(language, "en_jp")
+    title = titles.get(preferred) or media.get("canonicalTitle") or titles.get("en_jp")
+    return _show(
+        title,
+        [media.get("canonicalTitle"), *titles.values()],
+        {"kitsu_id": entry.get("kitsu_id")},
+        entry.get("status"),
+        (_int(entry.get("ratingTwenty")) or 0) / 2,
+        updated_at=_latest(_date(entry.get("progressedAt")), _date(entry.get("updatedAt"))),
+        completed_at=_date(entry.get("finishedAt")),
+        progress=_int(entry.get("progress")),
+        repeat=_int(entry.get("reconsumeCount")),
+        episodes=_int(media.get("episodeCount")),
+        is_adult=media.get("ageRating") == "R18",
+    )
+
+
+def _mapping_index(rows: list[dict]) -> dict[tuple[str, str], dict]:
+    query = []
+    for field in ID_FIELDS:
+        ids = {row[field] for row in rows if row.get(field)}
+        if ids:
+            query.append({field: {"$in": [*ids, *(int(value) for value in ids)]}})
+    if not query:
+        return {}
+    index = {}
+    try:
+        for collection in (db.fribb_mappings, db.get_collection("id_cache")):
+            for doc in collection.find({"$or": query}):
+                if doc.get("is_fallback"):
+                    continue
+                mapping = {field: value for field in ID_FIELDS if (value := _id(doc.get(field)))}
+                for field, value in mapping.items():
+                    aliases = index.setdefault((field, value), {})
+                    for name, item in mapping.items():
+                        aliases.setdefault(name, item)
+    except Exception as error:
+        logger.warning("Could not load recommendation mappings: %s", type(error).__name__)
+    return index
+
+
+def _merge_show(target: dict, show: dict) -> None:
+    for field in ID_FIELDS:
+        target[field] = target.get(field) or show.get(field)
+    if target["title"] == "Unknown Title":
+        target["title"] = show["title"]
+    for field in ("all_titles", "genres"):
+        target[field] = list(dict.fromkeys(target[field] + show[field]))
+    target["rating"] = max(target["rating"], show["rating"])
+    target["is_adult"] = bool(target.get("is_adult") or show.get("is_adult"))
+    old_status, new_status = target["status"], show["status"]
+    old_date, new_date = target["_status_at"] or MIN_DATE, show["_status_at"] or MIN_DATE
+    if old_status == new_status:
+        target["_status_at"] = _latest(target["_status_at"], show["_status_at"])
+    elif "dropped" in (old_status, new_status) and old_date != new_date:
+        if new_date > old_date:
+            target["status"], target["_status_at"] = new_status, show["_status_at"]
+            target["progress"] = show["progress"]
+    elif new_status == "completed" or (old_status == "planning" and new_status != "planning"):
+        target["status"], target["_status_at"] = new_status, show["_status_at"]
+    if target["status"] != "dropped" or new_status == "dropped":
+        target["progress"] = _latest(target["progress"], show["progress"])
+    for field in ("updated_at", "completed_at", "repeat", "episodes"):
+        target[field] = _latest(target[field], show[field])
+
+
+def _merge_rows(rows: list[dict], merged: HistoryShows) -> None:
+    mapping = _mapping_index(rows)
+    groups = {}
+    indexed = {}
+    for row in rows:
+        for field in ID_FIELDS:
+            for key, value in mapping.get((field, row.get(field)), {}).items():
+                row[key] = row.get(key) or value
+        aliases = [(field, row[field]) for field in ID_FIELDS if row.get(field)]
+        if not aliases:
+            continue
+        matches = sorted({indexed[alias] for alias in aliases if alias in indexed})
+        if not matches:
+            group = len(indexed)
+            groups[group] = (row, set(aliases))
+        else:
+            group, *duplicates = matches
+            target, group_aliases = groups[group]
+            group_aliases.update(aliases)
+            _merge_show(target, row)
+            for duplicate in duplicates:
+                former, former_aliases = groups.pop(duplicate)
+                group_aliases.update(former_aliases)
+                _merge_show(target, former)
+            aliases = group_aliases
+        indexed.update(dict.fromkeys(aliases, group))
+
+    for row, _ in groups.values():
+        row.pop("_status_at", None)
+        key = row["mal_id"] or next(
+            prefix + row[field]
+            for prefix, field in zip(("al_", "kitsu_", "simkl_"), ID_FIELDS[1:], strict=True)
+            if row[field]
+        )
+        merged[key] = row
 
 
 async def fetch_user_watchlist_history(user: dict, user_id: str) -> tuple[dict, set, set, set, set]:
-    """Fetches and normalizes watchlist history across all connected trackers (MAL, AniList, Simkl).
-
-    Returns:
-        tuple of (merged_shows, watched_mal_ids, watched_anilist_ids, watched_kitsu_ids, watched_titles)
-    """
-    # 1. Fetch watched history from track managers
-    MAL_PAGE_SIZE = 1000
-    MAL_FETCH_CAP = 3000
-    mal_items = []
+    """Return normalized tracker history and the four watched filters."""
+    rows = []
+    merged = HistoryShows()
+    language = (user.get("title_language") or "english").lower()
     if user.get("mal_access_token") and user.get("mal_enabled", True):
         try:
-            offset = 0
-            seen_mal_ids = set()
-            while offset < MAL_FETCH_CAP:
-                try:
-                    res = await mal_api.get_user_anime_list(user["mal_access_token"], limit=MAL_PAGE_SIZE, offset=offset)
-                except Exception as page_err:
-                    logger.warning("MAL page fetch failed at offset %d for user %s: %s", offset, user_id, page_err)
-                    break
+            async for item in _mal_history(user, merged):
+                rows.append(_mal_show(item, language))
+        except Exception as error:
+            merged.complete = False
+            logger.warning("MAL recommendation history incomplete: %s", type(error).__name__)
 
-                items = res.get("data", [])
-                if not items:
-                    break
-
-                new_items = []
-                for itm in items:
-                    nid = str((itm.get("node") or {}).get("id") or "")
-                    if nid and nid in seen_mal_ids:
-                        continue
-                    if nid:
-                        seen_mal_ids.add(nid)
-                    new_items.append(itm)
-
-                mal_items.extend(new_items)
-                if len(items) < MAL_PAGE_SIZE or not res.get("paging", {}).get("next"):
-                    break
-                offset += len(items)
-                if offset >= MAL_FETCH_CAP:
-                    logger.warning(
-                        "MAL user %s has reached the %d fetch cap; recommendations fetch truncated.",
-                        user_id,
-                        MAL_FETCH_CAP,
-                    )
-        except Exception as e:
-            logger.warning("Failed to fetch MAL user list: %s", e)
-
-    anilist_items = []
     if user.get("anilist_token") and user.get("anilist_enabled", True):
         try:
-            anilist_uid = user.get("anilist_id")
-            if anilist_uid:
-                anilist_uid = int(anilist_uid)
-            else:
-                viewer = await anilist_api.get_viewer(user["anilist_token"])
-                anilist_uid = int(viewer["id"])
-                user["anilist_id"] = str(anilist_uid)
-                update_user_fields(str(user.get("uid") or user_id), {"anilist_id": user["anilist_id"]})
-            collection = await anilist_api.get_user_anime_list(user["anilist_token"], user_id=anilist_uid)
-            for user_list in collection.get("lists", []):
-                anilist_items.extend(user_list.get("entries", []))
-        except anilist_api.AnilistTokenInvalidError as e:
-            logger.warning("AniList token invalid during recommendations update for user %s: %s", user_id, e)
+            token = user["anilist_token"]
+            aid = user.get("anilist_id")
+            if not aid:
+                aid = (await anilist_api.get_viewer(token))["id"]
+                update_user_fields(user_id, {"anilist_id": str(aid)})
+            collection = await anilist_api.get_user_anime_list(token, user_id=int(aid))
+            lists = collection.get("lists")
+            merged.complete &= isinstance(lists, list) and not collection.get("hasNextChunk", False)
+            entries = [entry for group in (lists or []) for entry in (group.get("entries") or []) if entry]
+            rows.extend(_anilist_show(entry, language) for entry in entries)
+        except anilist_api.AnilistRecommendationDeferred:
+            raise
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code == 429:
+                raise anilist_api.AnilistRecommendationDeferred("AniList list rate limited") from error
+            merged.complete = False
+            logger.warning("AniList recommendation history incomplete: HTTP %d", error.response.status_code)
+        except anilist_api.AnilistTokenInvalidError:
+            merged.complete = False
             handle_invalid_anilist_token(user_id)
-        except Exception as e:
-            logger.warning("Failed to fetch AniList user list: %s", e)
+        except Exception as error:
+            merged.complete = False
+            logger.warning("AniList recommendation history incomplete: %s", type(error).__name__)
 
-    simkl_items = []
     if user.get("simkl_access_token") and user.get("simkl_enabled", True):
         try:
-            simkl_items = await call_with_simkl_token(
+            items = await call_with_simkl_token(
                 user_id, simkl_api.get_user_anime_list, count_strikes=False, token_hint=user["simkl_access_token"]
             )
-        except Exception as e:
-            logger.warning("Failed to fetch Simkl user list for recommendations: %s", e)
+            rows.extend(_simkl_show(item) for item in items if isinstance(item, dict))
+        except Exception as error:
+            merged.complete = False
+            logger.warning("Simkl recommendation history incomplete: %s", type(error).__name__)
 
-    # 2. Extract unique shows and filter watched lists
-    merged_shows = {}
-    title_lang = (user.get("title_language", "english") or "english").lower() if user else "english"
-
-    for item in mal_items:
-        node = item.get("node", {})
-        alt_titles = node.get("alternative_titles") or {}
-        if title_lang == "english":
-            title = alt_titles.get("en") or node.get("title") or "Unknown Title"
-        elif title_lang == "japanese":
-            title = alt_titles.get("ja") or node.get("title") or "Unknown Title"
+    if user.get("kitsu_enabled", True) and user.get("kitsu_link_id") and user.get("kitsu_user_id"):
+        grant = get_kitsu_grant(user, {"link_id": 1, "token_expired": 1})
+        if not grant or grant.get("token_expired"):
+            merged.complete = False
         else:
-            title = node.get("title") or alt_titles.get("en") or "Unknown Title"
-
-        all_titles = set()
-        if node.get("title"):
-            all_titles.add(node["title"])
-        if alt_titles.get("en"):
-            all_titles.add(alt_titles["en"])
-        if alt_titles.get("ja"):
-            all_titles.add(alt_titles["ja"])
-        synonyms = alt_titles.get("synonyms")
-        if isinstance(synonyms, list):
-            for syn in synonyms:
-                if syn:
-                    all_titles.add(syn)
-
-        mal_id = str(node.get("id"))
-        list_status = node.get("my_list_status", {})
-        status = normalize_user_status(list_status.get("status"))
-        rating = list_status.get("score", 0) or 0
-        genres = [g.get("name") for g in node.get("genres", []) if g.get("name")]
-
-        merged_shows[mal_id] = {
-            "title": title,
-            "all_titles": list(all_titles),
-            "mal_id": mal_id,
-            "anilist_id": None,
-            "kitsu_id": None,
-            "simkl_id": None,
-            "status": status,
-            "rating": rating,
-            "genres": genres,
-        }
-
-    al_scores = [entry.get("score", 0) for entry in anilist_items if (entry.get("score") or 0) > 0]
-    is_anilist_5_point = bool(al_scores) and max(al_scores) <= 5
-
-    for entry in anilist_items:
-        media = entry.get("media", {})
-        t_obj = media.get("title") or {}
-        if title_lang == "english":
-            title = t_obj.get("english") or t_obj.get("userPreferred") or t_obj.get("romaji") or "Unknown Title"
-        elif title_lang == "japanese":
-            title = t_obj.get("native") or t_obj.get("userPreferred") or t_obj.get("romaji") or "Unknown Title"
-        else:
-            title = t_obj.get("romaji") or t_obj.get("userPreferred") or t_obj.get("english") or "Unknown Title"
-
-        all_titles = set()
-        for t_key in ["romaji", "english", "native", "userPreferred"]:
-            t_val = t_obj.get(t_key)
-            if t_val:
-                all_titles.add(t_val)
-        for syn in media.get("synonyms") or []:
-            if syn:
-                all_titles.add(syn)
-
-        anilist_id = str(media.get("id"))
-        mal_id = str(media.get("idMal")) if media.get("idMal") else None
-        status = normalize_user_status(entry.get("status"))
-        rating = entry.get("score", 0) or 0
-        if is_anilist_5_point and rating > 0:
-            rating = int(round(rating * 2))
-        elif rating > 10:
-            rating = int(rating / 10)
-        genres = media.get("genres", []) or []
-
-        key = mal_id if mal_id else f"al_{anilist_id}"
-        if key not in merged_shows:
-            merged_shows[key] = {
-                "title": title,
-                "all_titles": list(all_titles),
-                "mal_id": mal_id,
-                "anilist_id": anilist_id,
-                "kitsu_id": None,
-                "simkl_id": None,
-                "status": status,
-                "rating": rating,
-                "genres": genres,
-            }
-        else:
-            merged_shows[key]["anilist_id"] = anilist_id
-            merged_shows[key]["rating"] = max(merged_shows[key].get("rating") or 0, rating)
-
-            old_titles = set(merged_shows[key].get("all_titles") or [])
-            old_titles.update(all_titles)
-            merged_shows[key]["all_titles"] = list(old_titles)
-
-            old_status = merged_shows[key]["status"]
-            if old_status == "planning" and status != "planning":
-                merged_shows[key]["status"] = status
-            elif old_status != "completed" and status == "completed":
-                merged_shows[key]["status"] = "completed"
-
-            old_genres = merged_shows[key].get("genres", [])
-            for g in genres:
-                if g not in old_genres:
-                    old_genres.append(g)
-            merged_shows[key]["genres"] = old_genres
-
-    for item in simkl_items:
-        if "show" in item and isinstance(item["show"], dict):
-            show_obj = item["show"]
-        elif "anime" in item and isinstance(item["anime"], dict):
-            show_obj = item["anime"]
-        else:
-            show_obj = item
-
-        show_ids = show_obj.get("ids") or {}
-        simkl_id = str(show_ids.get("simkl") or "")
-        mal_id = str(show_ids.get("mal") or "") or None
-        anilist_id = str(show_ids.get("anilist") or "") or None
-        kitsu_id = str(show_ids.get("kitsu") or "") or None
-
-        title = show_obj.get("title") or ""
-        all_titles = set()
-        if title:
-            all_titles.add(title)
-        for s_t in [show_obj.get("title_romaji"), show_obj.get("title_en"), show_obj.get("english_title")]:
-            if s_t:
-                all_titles.add(s_t)
-
-        status = normalize_user_status(item.get("list"))
-        rating = item.get("user_rating", 0) or 0
-        genres = show_obj.get("genres", []) or []
-
-        matched_key = None
-        if mal_id and mal_id in merged_shows:
-            matched_key = mal_id
-        elif anilist_id and f"al_{anilist_id}" in merged_shows:
-            matched_key = f"al_{anilist_id}"
-
-        if matched_key:
-            merged_shows[matched_key]["simkl_id"] = simkl_id
-            if kitsu_id:
-                merged_shows[matched_key]["kitsu_id"] = kitsu_id
-            merged_shows[matched_key]["rating"] = max(merged_shows[matched_key].get("rating") or 0, rating)
-
-            old_titles = set(merged_shows[matched_key].get("all_titles") or [])
-            old_titles.update(all_titles)
-            merged_shows[matched_key]["all_titles"] = list(old_titles)
-
-            old_status = merged_shows[matched_key]["status"]
-            if old_status == "planning" and status != "planning":
-                merged_shows[matched_key]["status"] = status
-            elif old_status != "completed" and status == "completed":
-                merged_shows[matched_key]["status"] = "completed"
-
-            old_genres = merged_shows[matched_key].get("genres", [])
-            for g in genres:
-                if g not in old_genres:
-                    old_genres.append(g)
-            merged_shows[matched_key]["genres"] = old_genres
-        else:
-            key = (
-                mal_id
-                if mal_id
-                else (f"al_{anilist_id}" if anilist_id else (f"kitsu_{kitsu_id}" if kitsu_id else f"simkl_{simkl_id}"))
-            )
-            merged_shows[key] = {
-                "title": title,
-                "all_titles": list(all_titles),
-                "mal_id": mal_id,
-                "anilist_id": anilist_id,
-                "kitsu_id": kitsu_id,
-                "simkl_id": simkl_id,
-                "status": status,
-                "rating": rating,
-                "genres": genres,
-            }
-
-    # Watched sets for filtering (all watchlist entries, including plan to watch)
-    watched_mal_ids = set()
-    watched_anilist_ids = set()
-    watched_kitsu_ids = set()
-    watched_titles = set()
-
-    for show in merged_shows.values():
-        if show.get("mal_id"):
-            watched_mal_ids.add(str(show["mal_id"]))
-        if show.get("anilist_id"):
-            watched_anilist_ids.add(str(show["anilist_id"]))
-        if show.get("kitsu_id"):
-            watched_kitsu_ids.add(str(show["kitsu_id"]))
-        for t in show.get("all_titles") or ([show["title"]] if show.get("title") else []):
-            if t:
-                watched_titles.add(t.lower().strip())
-                norm_t = normalize_title(t)
-                if norm_t:
-                    watched_titles.add(norm_t)
-
-    # Bulk-resolve IDs from fribb_mappings and id_cache
-    raw_mal_ids = list(watched_mal_ids)
-    raw_al_ids = list(watched_anilist_ids)
-    raw_kitsu_ids = list(watched_kitsu_ids)
-    if raw_mal_ids or raw_al_ids or raw_kitsu_ids:
-        fribb_query = []
-        if raw_mal_ids:
-            fribb_query.append({"mal_id": {"$in": raw_mal_ids}})
-        if raw_al_ids:
-            fribb_query.append({"anilist_id": {"$in": raw_al_ids}})
-        if raw_kitsu_ids:
-            kitsu_int_ids = []
-            for k in raw_kitsu_ids:
-                try:
-                    kitsu_int_ids.append(int(k))
-                except Exception:
-                    pass
-            fribb_query.append({"kitsu_id": {"$in": raw_kitsu_ids + kitsu_int_ids}})
-        if fribb_query:
             try:
-                for doc in db.fribb_mappings.find({"$or": fribb_query}):
-                    m_id = doc.get("mal_id")
-                    a_id = doc.get("anilist_id")
-                    k_id = doc.get("kitsu_id")
-                    if m_id:
-                        watched_mal_ids.add(str(m_id))
-                    if a_id:
-                        watched_anilist_ids.add(str(a_id))
-                    if k_id:
-                        watched_kitsu_ids.add(str(k_id))
-            except Exception as e:
-                logger.warning("Failed to bulk query fribb_mappings for ID resolving: %s", e)
+                library = await call_with_kitsu_token(
+                    user_id,
+                    lambda token: kitsu_api.get_library(token, str(user["kitsu_user_id"])),
+                    link_id=grant["link_id"],
+                    count_strikes=False,
+                )
+                if get_kitsu_grant(user, {"link_id": 1}):
+                    rows.extend(_kitsu_show(entry, language) for entry in library.entries)
+                    merged.complete &= library.complete
+                else:
+                    merged.complete = False
+            except Exception as error:
+                merged.complete = False
+                logger.warning("Kitsu recommendation history incomplete: %s", type(error).__name__)
 
-        cache_query = []
-        if raw_mal_ids:
-            cache_query.append({"mal_id": {"$in": raw_mal_ids}})
-        if raw_al_ids:
-            cache_query.append({"anilist_id": {"$in": raw_al_ids}})
-        if raw_kitsu_ids:
-            cache_query.append({"kitsu_id": {"$in": raw_kitsu_ids}})
-        if cache_query:
-            try:
-                for doc in db.get_collection("id_cache").find({"$or": cache_query}):
-                    m_id = doc.get("mal_id")
-                    a_id = doc.get("anilist_id")
-                    k_id = doc.get("kitsu_id")
-                    if m_id:
-                        watched_mal_ids.add(str(m_id))
-                    if a_id:
-                        watched_anilist_ids.add(str(a_id))
-                    if k_id:
-                        watched_kitsu_ids.add(str(k_id))
-            except Exception as e:
-                logger.warning("Failed to bulk query id_cache for ID resolving: %s", e)
-
-    return merged_shows, watched_mal_ids, watched_anilist_ids, watched_kitsu_ids, watched_titles
+    _merge_rows(rows, merged)
+    watched = [{show[field] for show in merged.values() if show.get(field)} for field in ID_FIELDS[:3]]
+    titles = {
+        spelling
+        for show in merged.values()
+        for title in show["all_titles"]
+        for spelling in (title.lower().strip(), normalize_title(title))
+        if spelling
+    }
+    return merged, *watched, titles

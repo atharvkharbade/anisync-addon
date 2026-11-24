@@ -1,4 +1,12 @@
 from app.services.db.kitsu_grants import KITSU_CATALOGS, get_kitsu_grant
+from app.services.recommendations.slots import (
+    SLOT_IDS,
+    STATIC_REC_IDS,
+    normalize_slot_settings,
+    read_or_assign_slots,
+    slot_title,
+    visible_slot_ids,
+)
 
 CATALOGS = [
     {
@@ -149,12 +157,10 @@ CATALOGS = [
         "name": "Inspired by your Favorites",
         "extra": [{"name": "skip"}],
     },
-    {
-        "type": "anime",
-        "id": "anisync_liked",
-        "name": "More from your Watchlist",
-        "extra": [{"name": "skip"}],
-    },
+    *[
+        {"type": "anime", "id": slot, "name": f"Recommendation Slot {index}", "extra": [{"name": "skip"}]}
+        for index, slot in enumerate(SLOT_IDS, 1)
+    ],
     {
         "type": "anime",
         "id": "anisync_spotlight",
@@ -220,7 +226,7 @@ CATALOGS = [
     },
 ]
 
-REC_CATALOG_IDS = ["anisync_rec", "anisync_loved", "anisync_liked"]
+REC_CATALOG_IDS = (*STATIC_REC_IDS, *SLOT_IDS)
 
 DISCOVERY_CATALOG_IDS = [
     "anisync_spotlight",
@@ -245,7 +251,7 @@ def get_configured_catalog(cat: dict, catalog_configs: dict, catalog_shapes: dic
 
     # Custom title override
     title = cat_cfg.get("title") or catalog_titles.get(cat_id)
-    if title and str(title).strip():
+    if cat_id not in SLOT_IDS and title and str(title).strip():
         c["name"] = str(title).strip()
 
     # Placement: "discover_only" hides row from Home board while keeping in Discover (Nuvio & Stremio)
@@ -307,6 +313,12 @@ def filter_user_catalogs(user: dict) -> list[dict]:
     kitsu_grant = get_kitsu_grant(user, {"token_expired": 1}) if enable_catalogs else None
     kitsu_enabled = bool(kitsu_grant and not kitsu_grant.get("token_expired") and user.get("kitsu_enabled", True))
     combine_enabled = user.get("combine_watchlists", False)
+    slot_map = {}
+    active_slots = ()
+    if enable_recommendations:
+        user = normalize_slot_settings(user)
+        active_slots = visible_slot_ids(user)
+        slot_map = read_or_assign_slots(user)
     user_catalogs = user.get("catalogs")
     if user_catalogs is not None:
         user_catalogs = [c if c != "anime_tracker_search" else "anisync_search" for c in user_catalogs]
@@ -317,6 +329,17 @@ def filter_user_catalogs(user: dict) -> list[dict]:
     catalog_placements = user.get("catalog_placements", {}) or {}
 
     def _configure(cat):
+        cat_id = cat["id"]
+        if cat_id in SLOT_IDS:
+            row = slot_map.get(cat_id) or {}
+            if cat_id not in active_slots or not row.get("items") or row.get("invalid"):
+                return None
+            if user.get("hide_nsfw", True) and row.get("is_adult"):
+                return None
+            title = slot_title(row, (user.get("title_language") or "english").lower())
+            if not title:
+                return None
+            cat = {**cat, "name": f"Because you {row['verb']} {title}"}
         return get_configured_catalog(cat, catalog_configs, catalog_shapes, catalog_titles, catalog_placements)
 
     active_catalogs = []
@@ -353,7 +376,7 @@ def filter_user_catalogs(user: dict) -> list[dict]:
                             continue
 
                     configured_cat = _configure(cat)
-                    if configured_cat not in active_catalogs:
+                    if configured_cat is not None and configured_cat not in active_catalogs:
                         active_catalogs.append(configured_cat)
 
         # 2. Append any other CATALOGS that were not explicitly in the sorted user_catalogs (e.g. search catalogs)
@@ -392,7 +415,7 @@ def filter_user_catalogs(user: dict) -> list[dict]:
                     continue
 
             configured_cat = _configure(cat)
-            if configured_cat not in active_catalogs:
+            if configured_cat is not None and configured_cat not in active_catalogs:
                 active_catalogs.append(configured_cat)
     else:
         # Fallback to default catalog order if user has not customized them
@@ -424,7 +447,7 @@ def filter_user_catalogs(user: dict) -> list[dict]:
                     continue
 
             configured_cat = _configure(cat)
-            if configured_cat not in active_catalogs:
+            if configured_cat is not None and configured_cat not in active_catalogs:
                 active_catalogs.append(configured_cat)
 
     return active_catalogs

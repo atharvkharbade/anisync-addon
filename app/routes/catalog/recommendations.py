@@ -16,37 +16,84 @@ from app.services.recommendations import (
     get_popular_fallbacks,
     trigger_recommendation_update_background,
 )
+from app.services.recommendations.filters import matches_filters
+from app.services.recommendations.pipeline.top_picks import diverse_top_picks, eligible_fallbacks
+from app.services.recommendations.slots import (
+    LEGACY_LIKED_ID,
+    SLOT_IDS,
+    normalize_slot_settings,
+    slot_count,
+    union_slot_items,
+    visible_slot_ids,
+)
 
 
 async def handle_recommendations_catalog(user, user_id, catalog_type, catalog_id, filters, extras=""):
+    private = catalog_id in (*SLOT_IDS, LEGACY_LIKED_ID)
     is_preview = bool(request.args.get("preview") or request.args.get("limit"))
-    if not is_preview and not user.get("enable_recommendations", False):
-        return await respond_with({"metas": []})
+    enabled = user.get("enable_recommendations", False) and not user.get("is_guest")
 
-    cache = get_cached_recommendations(user_id)
+    async def respond(metas):
+        if private:
+            response = await respond_with({"metas": metas})
+            response.headers["Cache-Control"] = "private, no-store"
+            return response
+        if not metas:
+            return await respond_with({"metas": []})
+        return await respond_with({"metas": metas}, max_age=3600, stale_while_revalidate=7200)
 
-    # Trigger background update if cache is missing or stale
-    trigger_recommendation_update_background(user_id)
+    if not enabled and (private or not is_preview):
+        return await respond([])
+    if catalog_id in SLOT_IDS and catalog_id not in SLOT_IDS[:slot_count(user.get("rec_item_slots"))]:
+        return await respond([])
 
-    if not cache:
-        # Return popular anime as temporary fallback while background generates recommendations
-        fallbacks = get_popular_fallbacks()
-        if catalog_id == "anisync_rec":
-            metas = fallbacks[:15]
-        elif catalog_id == "anisync_loved":
-            metas = fallbacks[15:30]
-        else:
-            metas = fallbacks[30:45]
-    else:
-        if catalog_id == "anisync_rec":
-            metas = cache.get("rec_items", [])
-        elif catalog_id == "anisync_loved":
-            metas = cache.get("loved_items", [])
+    cache = get_cached_recommendations(user_id) or {}
+    alias_union = False
+    if enabled:
+        trigger_recommendation_update_background(user_id)
+
+    if catalog_id in SLOT_IDS:
+        row = (cache.get("slot_map") or {}).get(catalog_id) or {}
+        if not row or (user.get("hide_nsfw", True) and row.get("is_adult")):
+            return await respond([])
+        user = normalize_slot_settings(user)
+        metas = [item for item in row.get("items") or [] if matches_filters(item, user)]
+    elif catalog_id == LEGACY_LIKED_ID:
+        slot_map = cache.get("slot_map") or {}
+        if cache.get("slots_ever_assigned") or slot_map:
+            alias_union = True
+            user = normalize_slot_settings(user)
+            rows = []
+            for slot in visible_slot_ids(user):
+                row = slot_map.get(slot) or {}
+                if user.get("hide_nsfw", True) and row.get("is_adult"):
+                    continue
+                items = [item for item in row.get("items") or [] if matches_filters(item, user)]
+                rows.append(await apply_catalog_dub_filter(items, user, slot))
+            metas = union_slot_items(rows)
         else:
             metas = cache.get("liked_items", [])
+    elif catalog_id in {"anisync_rec", "anisync_loved"}:
+        field, start = ("rec_items", 0) if catalog_id == "anisync_rec" else ("loved_items", 15)
+        if field in cache:
+            metas = [item for item in cache[field] if matches_filters(item, user)]
+        elif is_preview and not enabled:
+            metas = get_popular_fallbacks()[start:start + 15]
+        elif user.get("recommendations_filter_watched", True):
+            # Until the first snapshot, there is no watched history to filter against.
+            metas = []
+        else:
+            fallback = eligible_fallbacks(get_popular_fallbacks(), user)
+            metas = diverse_top_picks([], fallback, limit=15) if start == 0 else (fallback[start:] + fallback[:start])[:15]
+    else:
+        return await respond([])
 
     # Filter to only dubbed anime if user has enabled dubbed for this catalog
-    metas = await apply_catalog_dub_filter(metas, user, catalog_id)
+    count = len(metas)
+    if not alias_union:
+        metas = await apply_catalog_dub_filter(metas, user, catalog_id)
+    if enabled and catalog_id == "anisync_rec" and len(metas) != count:
+        metas = diverse_top_picks(metas, [])
 
     # Apply Custom Sorting for Recommendation Catalogs if enabled
     is_custom_sort, sort_by, sort_order = get_catalog_sorting(user, catalog_id, None, url_filters=filters)
@@ -71,8 +118,4 @@ async def handle_recommendations_catalog(user, user_id, catalog_type, catalog_id
 
     metas = metas[offset : offset + page_limit]
     formatted_metas = await format_catalog_metas_async(metas, user, catalog_type, catalog_id)
-    return await respond_with(
-        {"metas": formatted_metas},
-        max_age=3600,
-        stale_while_revalidate=7200,
-    )
+    return await respond(formatted_metas)

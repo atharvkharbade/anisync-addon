@@ -1,267 +1,180 @@
-import asyncio
+"""Discovery and ranking for the generic Top Picks and Favorites rows."""
 
-from app.lib.meta_providers import get_al_cover, get_effective_meta_providers
-from app.services.db import get_cached_ids_by_mal_bulk
-from app.services.recommendations.fetchers import (
-    get_anilist_recommendations_bulk,
-    get_mal_recommendations_for_id,
-)
-from app.services.recommendations.utils import clean_html, is_proper_anime
+from collections import Counter
+from datetime import datetime
+from json import dumps
+
+from app.services.recommendations.filters import matches_filters
+from app.services.recommendations.profile import Vector, profile_score, top_features
+from app.services.recommendations.shared_cache import FEATURE_FIELDS, get_discovery
+from app.services.recommendations.slots import union_slot_items
+
+SEASONS = ("WINTER", "SPRING", "SUMMER", "FALL")
+ROW_LIMIT = 30
+SEASONAL_LIMIT = 5
+PRIOR_SCORE = 70
+PRIOR_POPULARITY = 5000
 
 
-async def generate_top_picks(
-    user: dict,
-    user_id: str,
-    top_picks_seeds: list[dict],
-    filter_watched: bool,
-    watched_mal_ids: set[str],
-    watched_anilist_ids: set[str],
-    watched_titles: set[str],
-    rec_language: str,
-    rec_popularity: str,
-    rec_year_min: int,
-    rec_year_max: int,
-    rec_excluded_movie_genres: list[str],
-    rec_excluded_series_genres: list[str],
-    title_lang: str,
+def seasons(now: datetime) -> tuple[tuple[int, str], tuple[int, str]]:
+    quarter = (now.month - 1) // 3
+    return (now.year, SEASONS[quarter]), (now.year - (quarter == 0), SEASONS[quarter - 1])
+
+
+async def discover_top_picks(profile: Vector, now: datetime, *, hide_nsfw: bool) -> tuple[list[dict], list[dict]]:
+    discovered = []
+    for feature, filter_name, count in (("genre", "genre_in", 2), ("tag", "tag_in", 2)):
+        values = top_features(profile, feature, count)
+        if not values:
+            continue
+        query = f"""
+            query ($values: [String], $adult: Boolean) {{
+                Page(perPage: 18) {{
+                    media(type: ANIME, {filter_name}: $values, isAdult: $adult, sort: POPULARITY_DESC) {{
+                        {FEATURE_FIELDS}
+                    }}
+                }}
+            }}
+        """
+        discovered.extend(
+            await get_discovery(
+                dumps((feature, sorted(values), hide_nsfw)),
+                query,
+                {"values": values, "adult": False if hide_nsfw else None},
+                (("Page", "media"),),
+            )
+        )
+    studio = top_features(profile, "studio", 1)
+    if studio:
+        query = f"""
+            query ($id: Int) {{
+                Studio(id: $id) {{
+                    media(perPage: 18, isMain: true, sort: POPULARITY_DESC) {{
+                        nodes {{ {FEATURE_FIELDS} }}
+                    }}
+                }}
+            }}
+        """
+        discovered.extend(
+            await get_discovery(
+                f"studio:{studio[0]}",
+                query,
+                {"id": int(studio[0])},
+                (("Studio", "media", "nodes"),),
+            )
+        )
+    if not profile:
+        return discovered, []
+
+    (year, season), (last_year, last_season) = seasons(now)
+    query = f"""
+        query ($year: Int, $season: MediaSeason, $lastYear: Int, $lastSeason: MediaSeason, $adult: Boolean) {{
+            current: Page(perPage: 12) {{
+                media(type: ANIME, season: $season, seasonYear: $year, isAdult: $adult, sort: POPULARITY_DESC) {{
+                    {FEATURE_FIELDS}
+                }}
+            }}
+            last: Page(perPage: 12) {{
+                media(type: ANIME, season: $lastSeason, seasonYear: $lastYear, isAdult: $adult, sort: POPULARITY_DESC) {{
+                    {FEATURE_FIELDS}
+                }}
+            }}
+        }}
+    """
+    recent = await get_discovery(
+        f"season:{year}:{season}:{hide_nsfw}",
+        query,
+        {
+            "year": year,
+            "season": season,
+            "lastYear": last_year,
+            "lastSeason": last_season,
+            "adult": False if hide_nsfw else None,
+        },
+        (("current", "media"), ("last", "media")),
+    )
+    return discovered, recent
+
+
+def bayesian_score(media: dict) -> float:
+    score = media.get("averageScore")
+    if not score:
+        return PRIOR_SCORE / 100
+    popularity = media.get("popularity") or 0
+    return (popularity * score + PRIOR_POPULARITY * PRIOR_SCORE) / (popularity + PRIOR_POPULARITY) / 100
+
+
+def rank_top_picks(
+    rows: list[list[dict]],
+    discovered: list[dict],
+    features: dict[int, dict],
+    profile: Vector,
 ) -> list[dict]:
-    """
-    Generates community-recommended Top Picks by querying AniList and MAL recommendation APIs
-    against the user's top seed anime, applying content, duration, year, and popularity filters.
-    """
-    rec_candidates = {}
+    ids = {item["id"] for item in discovered if item.get("seasonal")}
+    unique = union_slot_items([*rows, discovered])
+    ranked = []
+    for item in unique:
+        media = features.get(int(item.get("anilist_id") or 0), {})
+        score = 0.7 * profile_score(profile, media) + 0.3 * bayesian_score(media)
+        ranked.append((score, {**item, "seasonal": bool(item.get("seasonal") or item["id"] in ids)}))
+    return [item for _, item in sorted(ranked, key=lambda pair: -pair[0])]
 
-    # 1. AniList Bulk query for top picks seeds
-    al_ids = [int(s["anilist_id"]) for s in top_picks_seeds if s.get("anilist_id")]
-    al_recs = []
-    anilist_id_to_title = {str(s["anilist_id"]): s["title"] for s in top_picks_seeds if s.get("anilist_id")}
-    if al_ids and user.get("anilist_token") and user.get("anilist_enabled", True):
-        al_recs = await get_anilist_recommendations_bulk(user["anilist_token"], al_ids)
 
-    for rec in al_recs:
-        media = rec.get("mediaRecommendation")
-        if not media:
+def rank_favorites(rows: list[list[dict]], features: dict[int, dict], profile: Vector) -> list[dict]:
+    return sorted(
+        union_slot_items(rows),
+        key=lambda item: -profile_score(profile, features.get(int(item.get("anilist_id") or 0), {})),
+    )
+
+
+def diverse_top_picks(primary: list[dict], padding: list[dict], *, limit: int = ROW_LIMIT) -> list[dict]:
+    """Enforce caps on the returned row, including when the row stays short."""
+    items = union_slot_items([primary, padding])
+    positions = {item["id"]: index for index, item in enumerate(items)}
+    seasonal_ids = {item["id"] for item in items if item.get("seasonal")}
+    ranked_seasonal = [item for item in items if item["id"] in seasonal_ids]
+    others = [item for item in items if item["id"] not in seasonal_ids]
+    genre_count = Counter()
+    franchises = Counter()
+    studios = Counter()
+    selected = []
+    seasonal_count = 0
+    seasonal_limit = min(SEASONAL_LIMIT, max(1, int(0.15 * limit + 0.5)))
+    for item in [*ranked_seasonal, *others]:
+        is_seasonal = item["id"] in seasonal_ids
+        if is_seasonal and seasonal_count >= seasonal_limit:
             continue
-
-        if media.get("status") == "NOT_YET_RELEASED":
+        genre = (item.get("genres") or [None])[0]
+        franchise = item.get("franchise")
+        animation_studios = set(item.get("studios", []))
+        if (
+            (genre and genre_count[genre] >= limit // 2)
+            or (franchise is not None and franchises[franchise] >= 2)
+            or any(studios[studio] >= 3 for studio in animation_studios)
+        ):
             continue
+        selected.append(item)
+        seasonal_count += is_seasonal
+        genre_count[genre] += 1
+        if franchise is not None:
+            franchises[franchise] += 1
+        studios.update(animation_studios)
+        if len(selected) == limit:
+            break
 
-        # Exclude OVA, SPECIAL, MUSIC, TV_SHORT and short durations (<= 5 minutes)
-        m_format = media.get("format")
-        duration = media.get("duration")
-        if m_format in ["OVA", "SPECIAL", "MUSIC", "TV_SHORT"]:
-            continue
-        if duration is not None and duration <= 5:
-            continue
+    selected.sort(key=lambda item: positions[item["id"]])
+    dominant = next((genre for genre, count in genre_count.items() if genre and count * 2 > len(selected)), None)
+    if dominant:
+        excess = 2 * genre_count[dominant] - len(selected)
+        for index in range(len(selected) - 1, -1, -1):
+            item = selected[index]
+            if (item.get("genres") or [None])[0] == dominant:
+                selected.pop(index)
+                excess -= 1
+                if not excess:
+                    break
+    return selected
 
-        seed_media = rec.get("media") or {}
-        seed_aid = str(seed_media.get("id")) if seed_media.get("id") else None
-        seed_title = anilist_id_to_title.get(seed_aid) if seed_aid else None
 
-        aid = str(media.get("id"))
-        mid = str(media.get("idMal")) if media.get("idMal") else None
-
-        if filter_watched:
-            if aid in watched_anilist_ids or (mid and mid in watched_mal_ids):
-                continue
-
-        year = (media.get("startDate") or {}).get("year")
-        if year and (year < rec_year_min or year > rec_year_max):
-            continue
-
-        item_type = "movie" if m_format == "MOVIE" else "series"
-
-        genres = media.get("genres", []) or []
-        excluded_genres = rec_excluded_movie_genres if item_type == "movie" else rec_excluded_series_genres
-        if any(g in excluded_genres for g in genres):
-            continue
-
-        pop_score = media.get("popularity") or 0
-        avg_score = media.get("averageScore") or 0
-        if rec_popularity == "mainstream":
-            if pop_score < 25000:
-                continue
-        elif rec_popularity == "gems":
-            if pop_score >= 25000 or avg_score < 73:
-                continue
-
-        title_pref = media.get("title", {})
-        if rec_language == "ja":
-            title = title_pref.get("romaji") or title_pref.get("userPreferred") or title_pref.get("english")
-        else:
-            title = title_pref.get("english") or title_pref.get("userPreferred") or title_pref.get("romaji")
-
-        if filter_watched and title.lower() in watched_titles:
-            continue
-
-        if not is_proper_anime(title):
-            continue
-
-        poster = (media.get("coverImage") or {}).get("large") or (media.get("coverImage") or {}).get("medium") or ""
-        syn = clean_html(media.get("description") or "")
-
-        key = f"mal:{mid}" if mid else f"anilist:{aid}"
-        score_val = round((avg_score / 10.0 if avg_score > 10 else float(avg_score)), 1) if avg_score else 0.0
-        year_val = int(year or 0)
-        episodes_val = int(media.get("episodes") or 0)
-
-        if key not in rec_candidates:
-            rec_candidates[key] = {
-                "id": key,
-                "type": item_type,
-                "name": title,
-                "poster": poster,
-                "poster_al": poster,
-                "anilist_id": aid,
-                "mal_id": mid,
-                "score": score_val,
-                "year": year_val,
-                "episodes": episodes_val,
-                "popularity": pop_score or 0,
-                "rec_votes": rec.get("rating", 1),
-                "description": "AniList Community Recommendation.",
-                "synopsis": syn,
-                "inspired_by_titles": [seed_title] if seed_title else [],
-            }
-        else:
-            rec_candidates[key]["rec_votes"] += rec.get("rating", 1)
-            if not rec_candidates[key].get("score") and score_val:
-                rec_candidates[key]["score"] = score_val
-            if not rec_candidates[key].get("year") and year_val:
-                rec_candidates[key]["year"] = year_val
-            if not rec_candidates[key].get("episodes") and episodes_val:
-                rec_candidates[key]["episodes"] = episodes_val
-            if syn and not rec_candidates[key].get("synopsis"):
-                rec_candidates[key]["synopsis"] = syn
-            if seed_title and seed_title not in rec_candidates[key]["inspired_by_titles"]:
-                rec_candidates[key]["inspired_by_titles"].append(seed_title)
-
-    # 2. MAL recommendations query for top 5 MAL shows
-    mal_seed_shows = [s for s in top_picks_seeds if s.get("mal_id")][:5]
-    if mal_seed_shows and user.get("mal_access_token") and user.get("mal_enabled", True):
-        tasks = [get_mal_recommendations_for_id(user["mal_access_token"], s["mal_id"]) for s in mal_seed_shows]
-        mal_recs_lists = await asyncio.gather(*tasks)
-
-        genre_mal_ids = [
-            str(r.get("node", {}).get("id"))
-            for sublist in mal_recs_lists
-            for r in sublist
-            if r.get("node", {}).get("id")
-        ]
-        genre_id_cache_map = get_cached_ids_by_mal_bulk(genre_mal_ids)
-
-        for s, rec_list in zip(mal_seed_shows, mal_recs_lists):
-            seed_title = s["title"]
-            for rec in rec_list:
-                node = rec.get("node", {})
-                mid = str(node.get("id"))
-                alt_titles = node.get("alternative_titles") or {}
-                if title_lang == "english":
-                    title = alt_titles.get("en") or node.get("title") or "Unknown Title"
-                elif title_lang == "japanese":
-                    title = alt_titles.get("ja") or node.get("title") or "Unknown Title"
-                else:
-                    title = node.get("title") or alt_titles.get("en") or "Unknown Title"
-
-                if node.get("status") == "not_yet_aired":
-                    continue
-
-                syn = clean_html(node.get("synopsis") or "")
-                m_type = node.get("media_type")
-                duration = node.get("average_episode_duration")
-                if m_type in ["ova", "special", "music"] or not is_proper_anime(title, syn):
-                    continue
-                if duration is not None and duration <= 300:
-                    continue
-
-                if filter_watched:
-                    if mid in watched_mal_ids:
-                        continue
-                    if title.lower() in watched_titles:
-                        continue
-
-                year = (node.get("start_season") or {}).get("year")
-                if year and (year < rec_year_min or year > rec_year_max):
-                    continue
-
-                item_type = "movie" if m_type == "movie" else "series"
-
-                genres = [g.get("name") for g in node.get("genres", []) if g.get("name")]
-                excluded_genres = rec_excluded_movie_genres if item_type == "movie" else rec_excluded_series_genres
-                if any(g in excluded_genres for g in genres):
-                    continue
-
-                pop_rank = node.get("popularity")
-                mean_score = node.get("mean")
-                if rec_popularity == "mainstream":
-                    if pop_rank and pop_rank > 1200:
-                        continue
-                elif rec_popularity == "gems":
-                    if (pop_rank and pop_rank <= 1200) or (mean_score and mean_score < 7.3):
-                        continue
-
-                poster = (
-                    (node.get("main_picture") or {}).get("large")
-                    or (node.get("main_picture") or {}).get("medium")
-                    or ""
-                )
-
-                c_doc = genre_id_cache_map.get(str(mid))
-                aid = str(c_doc["anilist_id"]) if c_doc and c_doc.get("anilist_id") else None
-
-                al_poster = get_al_cover(aid)
-                rec_poster_pref = get_effective_meta_providers(user).get("poster", "kitsu")
-                chosen_poster = al_poster if (rec_poster_pref == "anilist" and al_poster) else poster
-
-                mal_score_val = round(float(mean_score), 1) if mean_score else 0.0
-                mal_year_val = int(year or 0)
-                mal_episodes_val = int(node.get("num_episodes") or 0)
-                mal_pop_val = int(pop_rank or 0)
-
-                key = f"mal:{mid}"
-                if key not in rec_candidates:
-                    rec_candidates[key] = {
-                        "id": key,
-                        "type": item_type,
-                        "name": title,
-                        "poster": chosen_poster,
-                        "poster_mal": poster,
-                        "poster_al": al_poster or poster,
-                        "mal_id": str(mid),
-                        "anilist_id": aid,
-                        "score": mal_score_val,
-                        "year": mal_year_val,
-                        "episodes": mal_episodes_val,
-                        "popularity": mal_pop_val,
-                        "rec_votes": rec.get("num_recommendations", 1),
-                        "description": "MAL Community Recommendation.",
-                        "synopsis": syn,
-                        "inspired_by_titles": [seed_title],
-                    }
-                else:
-                    rec_candidates[key]["rec_votes"] += rec.get("num_recommendations", 1)
-                    if not rec_candidates[key].get("score") and mal_score_val:
-                        rec_candidates[key]["score"] = mal_score_val
-                    if not rec_candidates[key].get("year") and mal_year_val:
-                        rec_candidates[key]["year"] = mal_year_val
-                    if not rec_candidates[key].get("episodes") and mal_episodes_val:
-                        rec_candidates[key]["episodes"] = mal_episodes_val
-                    if syn and not rec_candidates[key].get("synopsis"):
-                        rec_candidates[key]["synopsis"] = syn
-                    if seed_title not in rec_candidates[key]["inspired_by_titles"]:
-                        rec_candidates[key]["inspired_by_titles"].append(seed_title)
-
-    top_picks = sorted(rec_candidates.values(), key=lambda x: x.get("rec_votes", 0), reverse=True)
-    for tp in top_picks:
-        tp.pop("rec_votes", None)
-        if not tp.get("score") and tp.get("average_score"):
-            tp["score"] = tp["average_score"]
-        syn = tp.get("synopsis") or ""
-        inspired_by = tp.get("inspired_by_titles", [])
-        if inspired_by:
-            desc = f"Inspired by your history: {', '.join(inspired_by)}."
-        else:
-            desc = tp.get("description") or "Community Recommendation."
-        tp["description"] = f"{desc}  \n\n{syn}" if syn else desc
-
-    return top_picks
+def eligible_fallbacks(items: list[dict], user: dict, watched: tuple[set, set, set, set] | None = None) -> list[dict]:
+    return [item for item in items if matches_filters(item, user, watched, strict_metadata=True)]

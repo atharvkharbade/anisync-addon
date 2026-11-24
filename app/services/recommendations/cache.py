@@ -1,28 +1,110 @@
 import asyncio
-import logging
 import re
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+from json import dumps
+from random import uniform
+from time import monotonic
+
+import httpx
+from pymongo.errors import PyMongoError
 
 from app.api import anilist as anilist_api
+from app.lib.log import get_logger
 from app.services.db import db, get_user
+from app.services.db.write_leases import claim_write_lease, release_write_lease
+from app.services.recommendations.shared_cache import AniListBudget
 from app.services.recommendations.utils import is_proper_anime
 
-logger = logging.getLogger(__name__)
+logger = get_logger("recs")
 
 recommendations_cache_collection = db.get_collection("recommendations_cache")
 popular_fallbacks_collection = db.get_collection("popular_fallbacks")
 
-currently_updating_users = set()
 POPULAR_FALLBACKS = []
+DESCRIPTION_SCHEMA_VERSION = 1
+CACHE_SCHEMA_VERSION = 3
+LEGACY_DESCRIPTION_SEPARATOR = "  \n\n"
+_NESTED_LEGACY_REASON = re.compile(
+    r"(?:Popular trending anime you might enjoy\.|Popular community recommendation\.|"
+    r"Popular [^\n.!?]+ collection\.|Franchise sequel, prequel, or spin-off\.)"
+)
 _background_tasks: set[asyncio.Task] = set()
+_pending: dict[str, bool] = {}
+POPULAR_POOL_ID = "recommendation_pool"
+REBUILD_LEASE_SECONDS = 600
+FRESH_FOR = timedelta(hours=24)
+REBUILD_PREFERENCES = (
+    "title_language", "hide_nsfw", "rec_language", "rec_year_min", "rec_year_max", "rec_popularity",
+    "rec_excluded_movie_genres", "rec_excluded_series_genres", "recommendations_filter_watched",
+    "rec_sorting_order", "enable_ai_recommendations", "ai_provider", "anilist_enabled", "mal_enabled",
+    "simkl_enabled", "kitsu_enabled", "kitsu_link_id", "mal_id", "simkl_id",
+)
 
 
 def get_cached_recommendations(user_id: str) -> dict | None:
-    return recommendations_cache_collection.find_one({"uid": user_id})
+    cache = recommendations_cache_collection.find_one({"uid": user_id})
+    if not cache or not any(key in cache for key in ("rec_items", "loved_items", "liked_items", "slot_map")):
+        return None
+    if (cache.get("schema_version") or 0) < DESCRIPTION_SCHEMA_VERSION:
+        return {
+            **cache,
+            **{
+                key: [sanitize_legacy_description(item) for item in items]
+                for key, items in cache.items()
+                if key.endswith("_items") and isinstance(items, list)
+            },
+        }
+    return cache
+
+
+def sanitize_legacy_description(item: dict) -> dict:
+    if item.get("synopsis"):
+        return {**item, "description": item["synopsis"]}
+    description = (item.get("description") or "").partition(LEGACY_DESCRIPTION_SEPARATOR)[2]
+    if _NESTED_LEGACY_REASON.fullmatch(description):
+        description = ""
+    return {**item, "description": description}
+
+
+def recommendation_signature(user: dict) -> str:
+    from app.services.recommendations.slots import visible_slot_ids
+    preferences = {key: user.get(key) for key in REBUILD_PREFERENCES}
+    preferences["visible_slots"] = visible_slot_ids(user)
+    preferences["linked"] = [
+        bool(user.get(key)) for key in ("mal_access_token", "anilist_token", "simkl_access_token", "gemini_api_key", "deepseek_api_key")
+    ]
+    return sha256(dumps(preferences, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def is_fresh(cache: dict | None, *, schema_version: int = CACHE_SCHEMA_VERSION, signature: str | None = None) -> bool:
+    if not cache or (cache.get("schema_version") or 0) < schema_version:
+        return False
+    if signature is not None and cache.get("settings_signature") != signature:
+        return False
+    last_updated = cache.get("last_updated")
+    return bool(last_updated and datetime.now(UTC) - last_updated.replace(tzinfo=UTC) < FRESH_FOR)
+
+
+def publish_recommendations(
+    uid: str, owner: str, fields: dict, *, conditions: dict | None = None, remove_fields: tuple[str, ...] = (),
+) -> bool:
+    now = datetime.now(UTC)
+    update = {"$set": {**fields, "last_updated": now, "expires_at": now + timedelta(days=30)}}
+    if remove_fields:
+        update["$unset"] = dict.fromkeys(remove_fields, "")
+    result = recommendations_cache_collection.update_one(
+        {"uid": uid, "lease_owner": owner, "lease_until": {"$gt": now}, **(conditions or {})}, update,
+    )
+    return bool(result.matched_count)
 
 
 def get_popular_fallbacks() -> list[dict]:
     """Retrieve fallback list from database cache, or fallback to the static list if empty."""
     try:
+        snapshot = popular_fallbacks_collection.find_one({"_id": POPULAR_POOL_ID})
+        if snapshot is not None:
+            return snapshot["items"]
         cached = list(popular_fallbacks_collection.find({}, {"_id": 0}))
         if cached and len(cached) >= 15:
             return cached
@@ -35,7 +117,7 @@ async def update_popular_fallbacks_cache():
     """Fetch the top 80 most popular anime from AniList and cache them in MongoDB."""
     query = """
     query {
-      Page(page: 1, perPage: 80) {
+      Page(page: 1, perPage: 50) {
         media(type: ANIME, sort: POPULARITY_DESC, isAdult: false) {
           id
           idMal
@@ -44,6 +126,8 @@ async def update_popular_fallbacks_cache():
           duration
           episodes
           averageScore
+          genres
+          isAdult
           popularity
           startDate {
             year
@@ -63,7 +147,7 @@ async def update_popular_fallbacks_cache():
     }
     """
     try:
-        logger.info("Updating popular fallbacks cache from AniList...")
+        logger.debug("Updating popular fallbacks cache from AniList...")
         res = await anilist_api._gql(None, query)
         data = res.get("data", {}).get("Page", {}).get("media", [])
         if data:
@@ -106,13 +190,20 @@ async def update_popular_fallbacks_cache():
                     "episodes": int(media.get("episodes") or 0),
                     "popularity": int(media.get("popularity") or 0),
                     "description": desc,
+                    "genres": media.get("genres"),
+                    "is_adult": media.get("isAdult") is True,
+                    "adult_known": isinstance(media.get("isAdult"), bool),
+                    "format": m_format,
+                    "duration": duration,
+                    "status": media.get("status"),
                 })
             if new_items:
-                popular_fallbacks_collection.delete_many({})
-                popular_fallbacks_collection.insert_many(new_items)
-                logger.info("Successfully cached %d popular fallbacks from AniList.", len(new_items))
+                _save_popular_pool(new_items)
+                logger.debug("Successfully cached %d popular fallbacks from AniList.", len(new_items))
                 return
         logger.warning("AniList returned empty data for popular fallbacks, attempting Jikan fallback...")
+    except anilist_api.AnilistRecommendationDeferred:
+        raise
     except Exception as e:
         logger.error("Failed to update popular fallbacks cache from AniList: %s, trying Jikan...", e)
 
@@ -140,62 +231,140 @@ async def update_popular_fallbacks_cache():
                     aid = str(c_doc["anilist_id"]) if c_doc and c_doc.get("anilist_id") else None
                     new_items.append({
                         "id": f"mal:{mal_id}",
-                        "type": "series",
+                        "type": "movie" if item.get("type") == "Movie" else "series",
                         "name": name,
                         "poster": poster,
                         "poster_mal": poster,
                         "mal_id": str(mal_id),
                         "anilist_id": aid,
                         "score": round(float(item.get("score") or 0.0), 1),
-                        "year": int(item.get("year") or 0),
+                        "year": int(item.get("year") or ((item.get("aired") or {}).get("prop") or {}).get("from", {}).get("year") or 0),
                         "episodes": int(item.get("episodes") or 0),
                         "popularity": int(item.get("popularity") or 0),
                         "description": desc,
+                        "genres": [genre["name"] for genre in item.get("genres", []) if genre.get("name")],
+                        "is_adult": (item.get("rating") or "").startswith("Rx"),
+                        "adult_known": bool(item.get("rating")),
+                        "popularity_source": "mal",
+                        "format": (item.get("type") or "").upper(),
+                        "status": "NOT_YET_RELEASED" if (item.get("status") or "").casefold() == "not yet aired" else None,
                     })
             if new_items:
-                popular_fallbacks_collection.delete_many({})
-                popular_fallbacks_collection.insert_many(new_items)
-                logger.info("Successfully cached %d popular fallbacks from Jikan API.", len(new_items))
+                _save_popular_pool(new_items)
+                logger.debug("Successfully cached %d popular fallbacks from Jikan API.", len(new_items))
     except Exception as ex:
         logger.error("Failed to update popular fallbacks from Jikan fallback: %s", ex)
 
 
+def _save_popular_pool(items: list[dict]) -> None:
+    popular_fallbacks_collection.replace_one(
+        {"_id": POPULAR_POOL_ID},
+        {"_id": POPULAR_POOL_ID, "items": items, "updated_at": datetime.now(UTC)},
+        upsert=True,
+    )
+
+
+async def _refresh_popular_fallbacks() -> None:
+    key = "recommendations:popular_fallbacks"
+    owner = claim_write_lease(key, duration=REBUILD_LEASE_SECONDS)
+    if owner is None:
+        return
+    budget_token = anilist_api.recommendation_attempt_budget.set(AniListBudget())
+    try:
+        cutoff = datetime.now(UTC) - FRESH_FOR
+        if not popular_fallbacks_collection.find_one({"_id": POPULAR_POOL_ID, "updated_at": {"$gt": cutoff}}):
+            await update_popular_fallbacks_cache()
+    finally:
+        anilist_api.recommendation_attempt_budget.reset(budget_token)
+        release_write_lease(key, owner)
+
+
 async def popular_fallbacks_loop():
-    """Background loop to update popular fallbacks once every 24 hours."""
-    await asyncio.sleep(5)  # Wait for app startup
+    """Refresh the shared fallback pool when its last successful update is a day old."""
+    await asyncio.sleep(5 + uniform(0, 15))
     while True:
         try:
-            await update_popular_fallbacks_cache()
-        except Exception as e:
-            logger.error("Error in popular fallbacks loop: %s", e)
-        await asyncio.sleep(24 * 3600)
+            await _refresh_popular_fallbacks()
+        except anilist_api.AnilistRecommendationDeferred:
+            logger.debug("Popular fallback refresh deferred")
+        except Exception:
+            logger.exception("Error in popular fallbacks loop")
+        await asyncio.sleep(3600)
 
 
 def trigger_popular_fallbacks_update_background():
-    """Start the background popular fallbacks updater task."""
     task = asyncio.create_task(popular_fallbacks_loop())
     _background_tasks.add(task)
     task.add_done_callback(_background_tasks.discard)
 
 
 async def update_recommendations_cache(user_id: str, force: bool = False):
-    if user_id in currently_updating_users:
+    user = get_user(user_id, provision_guest=False)
+    if not user or user.get("is_guest") or not user.get("enable_recommendations", False):
         return
-    currently_updating_users.add(user_id)
+    uid = str(user["uid"])
+    collection = recommendations_cache_collection
+    uid_ref = uid[:4] if len(uid) > 4 else "…"
+    try:
+        owner = claim_write_lease(uid, duration=REBUILD_LEASE_SECONDS, collection=collection, key_field="uid")
+    except PyMongoError:
+        logger.warning("Recommendation lease unavailable uid_ref=%s", uid_ref)
+        return
+    if owner is None:
+        return
+
+    budget = AniListBudget()
+    budget_token = anilist_api.recommendation_attempt_budget.set(budget)
+    started_at = monotonic()
+    counts = {}
+    outcome = None
     try:
         from app.services.recommendations.engine import _update_recommendations_cache_impl
 
-        await _update_recommendations_cache_impl(user_id, force)
-    except Exception as e:
-        logger.exception("Error updating recommendations for user %s: %s", user_id, e)
+        counts = await _update_recommendations_cache_impl(uid, force, lease_owner=owner)
+        if counts is not None:
+            outcome = "published" if counts else "superseded"
+    except (anilist_api.AnilistRecommendationDeferred, httpx.HTTPError):
+        outcome = "deferred"
+    except Exception:
+        outcome = "failed"
+        logger.exception("Unexpected recommendation rebuild failure")
     finally:
-        currently_updating_users.discard(user_id)
+        anilist_api.recommendation_attempt_budget.reset(budget_token)
+        try:
+            release_write_lease(uid, owner, collection=collection, key_field="uid")
+        except PyMongoError:
+            logger.warning("Recommendation lease release failed uid_ref=%s", uid_ref)
+        if outcome:
+            logger.info(
+                "Rebuild %s uid_ref=%s duration_ms=%d AniList_attempts=%d cache_hits=%d/%d row_counts=%s",
+                outcome, uid_ref, (monotonic() - started_at) * 1000, budget.attempts, budget.hits, budget.lookups, counts,
+            )
+
+
+async def _update_after_jitter(uid: str) -> None:
+    try:
+        await asyncio.sleep(uniform(0, 15))
+        await update_recommendations_cache(uid, force=_pending[uid])
+    finally:
+        _pending.pop(uid, None)
 
 
 def trigger_recommendation_update_background(user_id: str, force: bool = False):
-    user = get_user(user_id)
-    if not user or not user.get("enable_recommendations", False):
+    user = get_user(user_id, provision_guest=False)
+    if not user or user.get("is_guest") or not user.get("enable_recommendations", False):
         return
-    task = asyncio.create_task(update_recommendations_cache(user_id, force=force))
+    uid = str(user["uid"])
+    if uid in _pending:
+        _pending[uid] |= force
+        return
+    if not force:
+        cached = recommendations_cache_collection.find_one(
+            {"uid": uid}, {"last_updated": 1, "schema_version": 1, "settings_signature": 1},
+        )
+        if is_fresh(cached, signature=recommendation_signature(user)):
+            return
+    _pending[uid] = force
+    task = asyncio.create_task(_update_after_jitter(uid))
     _background_tasks.add(task)
     task.add_done_callback(_background_tasks.discard)

@@ -14,6 +14,13 @@ from app.services.db import store_user as _db_store_user
 from app.services.db.events import clear_user_events
 from app.services.db.kitsu_grants import KITSU_CATALOGS, KITSU_PROFILE_FIELDS, get_kitsu_grant
 from app.services.progress_sync import tracking_threshold
+from app.services.recommendations.slots import (
+    LEGACY_LIKED_ID,
+    SLOT_IDS,
+    expand_slot_ids,
+    normalize_slot_settings,
+    slot_count,
+)
 
 from .validation import check_gemini_api_key_valid
 
@@ -94,7 +101,7 @@ POSSIBLE_CATS = [
     "comb_dropped",
     "anisync_rec",
     "anisync_loved",
-    "anisync_liked",
+    *SLOT_IDS,
     "anisync_spotlight",
     "anisync_schedule",
     "anisync_seasonal",
@@ -199,10 +206,23 @@ async def handle_configure_form(user: dict, form) -> dict | None:
     if "meta_airing_provider" in form:
         user["meta_airing_provider"] = form.get("meta_airing_provider", "anilist").lower()
 
+    if "rec_item_slots" in form and not user.get("is_guest"):
+        user["rec_item_slots"] = slot_count(form.get("rec_item_slots"))
+
     # Save visible catalogs selection list in custom sorted order
     if "sorted_catalogs" in form:
         sorted_input = form.get("sorted_catalogs") or ""
-        sorted_ids = [x.strip() for x in sorted_input.split(",") if x.strip()]
+        raw_order = [x.strip() for x in sorted_input.split(",") if x.strip()]
+        sorted_ids = expand_slot_ids(raw_order, SLOT_IDS)
+        legacy_enabled = LEGACY_LIKED_ID in raw_order and bool(form.get("cat_anisync_liked"))
+        user.update(normalize_slot_settings(user, for_configure=True))
+
+        def checked(cat):
+            if cat in SLOT_IDS and cat not in raw_order:
+                if LEGACY_LIKED_ID in raw_order:
+                    return legacy_enabled
+                return cat in (user.get("catalogs") or [])
+            return bool(form.get(f"cat_{cat}"))
 
         possible_cats = POSSIBLE_CATS if edit_kitsu else [cat for cat in POSSIBLE_CATS if cat not in KITSU_CATALOGS]
         old_order = user.get("catalogs_order") or []
@@ -218,11 +238,11 @@ async def handle_configure_form(user: dict, form) -> dict | None:
                     user["catalogs_order"].insert(position, cat)
 
         for cat in sorted_ids:
-            if cat in possible_cats and form.get(f"cat_{cat}"):
+            if cat in possible_cats and checked(cat):
                 enabled_list.append(cat)
 
         for cat in possible_cats:
-            if cat not in enabled_list and form.get(f"cat_{cat}"):
+            if cat not in enabled_list and checked(cat):
                 enabled_list.append(cat)
 
         if not edit_kitsu:
@@ -250,7 +270,9 @@ async def handle_configure_form(user: dict, form) -> dict | None:
 
                         if "shape" in cfg and cfg["shape"] in ["poster", "landscape"]:
                             catalog_configs[cat_id]["shape"] = cfg["shape"]
-                        if "title" in cfg:
+                        if cat_id in SLOT_IDS:
+                            catalog_configs[cat_id].pop("title", None)
+                        elif "title" in cfg:
                             title_val = str(cfg["title"]).strip()
                             if title_val:
                                 catalog_configs[cat_id]["title"] = title_val
@@ -300,6 +322,7 @@ async def handle_configure_form(user: dict, form) -> dict | None:
                     catalog_configs[cat]["shape"] = val
 
         user["catalog_configs"] = catalog_configs
+        user["rec_slots_migrated"] = True
 
     if "enable_recommendations" in form:
         user["enable_recommendations"] = form.get("enable_recommendations") == "true"

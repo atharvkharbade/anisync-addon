@@ -49,6 +49,7 @@ from app.routes.utils import is_valid_user_id, rate_limit, respond_with
 
 # CRITICAL: Expose get_user and store_user for mock patches in tests (e.g. test_dubbed_catalogs)
 from app.services.db import get_user, store_user
+from app.services.recommendations.slots import REC_ROUTE_IDS
 
 catalog_bp = Blueprint("catalog", __name__)
 
@@ -140,7 +141,7 @@ async def handle_catalog(user_id: str, catalog_type: str, catalog_id: str, extra
         return await handle_search_catalog(user, user_id, catalog_type, catalog_id, filters, extras)
 
     # 3. Recommendations Catalogs
-    if catalog_id in ["anisync_rec", "anisync_loved", "anisync_liked"]:
+    if catalog_id in REC_ROUTE_IDS:
         return await handle_recommendations_catalog(user, canonical_uid, catalog_type, catalog_id, filters, extras)
 
     # 4. Combined Watchlists
