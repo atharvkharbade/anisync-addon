@@ -1,10 +1,10 @@
 import asyncio
 import datetime
-import logging
 import random
 
 from quart import request
 
+from app.lib.log import get_logger
 from app.routes.catalog.formatting import format_catalog_metas_async
 from app.routes.catalog.sorting import (
     apply_catalog_dub_filter,
@@ -18,6 +18,8 @@ from app.services.db import db
 
 from .builder import update_discovery_catalogs_cache
 
+logger = get_logger("catalog")
+
 
 async def discovery_catalogs_loop():
     """Background loop to periodically pre-fetch and update discovery catalogs cache."""
@@ -25,11 +27,11 @@ async def discovery_catalogs_loop():
     await asyncio.sleep(5)
     while True:
         try:
-            logging.info("Pre-fetching discovery catalogs cache...")
+            logger.info("Pre-fetching discovery catalogs cache...")
             await update_discovery_catalogs_cache()
-            logging.info("Discovery catalogs cache successfully updated.")
+            logger.info("Discovery catalogs cache successfully updated.")
         except Exception as e:
-            logging.error("Error in discovery catalogs pre-fetch loop: %s", e)
+            logger.error("Error in discovery catalogs pre-fetch loop: %s", type(e).__name__)
         # Sleep for 12 hours (matching 12h cache TTL) minus a 5-minute buffer
         await asyncio.sleep(12 * 3600 - 300)
 
@@ -44,7 +46,7 @@ async def fribb_mappings_loop():
 
             await ensure_fribb_mappings(get_client())
         except Exception as e:
-            logging.error("Error in fribb mappings refresh loop: %s", e)
+            logger.error("Error in fribb mappings refresh loop: %s", type(e).__name__)
         # Check every 6 h: ensure_fribb_mappings only downloads once the data is over 24 h old.
         # Sleeping exactly 24 h would land just inside that window and stretch refreshes to ~48 h.
         await asyncio.sleep(6 * 3600)
@@ -101,7 +103,7 @@ async def handle_discovery_catalog(user, user_id, catalog_type, catalog_id, filt
         else:
             cached = base_cached
     except Exception as e:
-        logging.error("Failed to query discovery_catalogs_cache: %s", e)
+        logger.error("Failed to query discovery_catalogs_cache: %s", type(e).__name__)
 
     metas = []
     cached_exp = cached.get("expires_at") if cached else None
@@ -119,7 +121,7 @@ async def handle_discovery_catalog(user, user_id, catalog_type, catalog_id, filt
             all_metas = await update_discovery_catalogs_cache()
             metas = all_metas.get(cache_key) or all_metas.get(catalog_id, [])
         except Exception as e:
-            logging.error("Failed to update discovery catalogs from AniList: %s", e)
+            logger.error("Failed to update discovery catalogs from AniList: %s", type(e).__name__)
             metas = []
 
     # Filter to only dubbed anime if user has enabled dubbed for this catalog or globally

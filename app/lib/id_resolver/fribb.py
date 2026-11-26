@@ -1,11 +1,13 @@
-import logging
 from datetime import UTC, datetime, timedelta
 
 import httpx
 
+from app.lib.log import get_logger
 from app.services.db import db
 
 from .constants import FRIBB_API
+
+logger = get_logger("idmap")
 
 
 def clean_id(val) -> str | None:
@@ -39,7 +41,7 @@ async def ensure_fribb_mappings(client: httpx.AsyncClient):
         if meta and (now - meta["timestamp"]) < timedelta(hours=24):
             return
     except Exception as e:
-        logging.error("Failed to query Fribb metadata: %s", e)
+        logger.error("Failed to query Fribb metadata: %s", type(e).__name__)
 
     # Acquire distributed lock in MongoDB to prevent multi-worker races
     try:
@@ -61,10 +63,10 @@ async def ensure_fribb_mappings(client: httpx.AsyncClient):
                             break
                     if db.fribb_mappings.count_documents({}) > 0:
                         return
-                logging.info("Another worker is currently rebuilding Fribb mappings. Skipping.")
+                logger.info("Another worker is currently rebuilding Fribb mappings. Skipping.")
                 return
             else:
-                logging.warning("Stale Fribb rebuild lock detected. Removing it.")
+                logger.warning("Stale Fribb rebuild lock detected. Removing it.")
                 db.fribb_meta.delete_one({"key": "rebuild_lock"})
 
         # Atomically acquire rebuild lock
@@ -86,10 +88,10 @@ async def ensure_fribb_mappings(client: httpx.AsyncClient):
                         break
                 if db.fribb_mappings.count_documents({}) > 0:
                     return
-            logging.info("Another worker acquired the Fribb rebuild lock. Skipping.")
+            logger.info("Another worker acquired the Fribb rebuild lock. Skipping.")
             return
     except Exception as e:
-        logging.error("Failed to acquire Fribb rebuild lock: %s", e)
+        logger.error("Failed to acquire Fribb rebuild lock: %s", type(e).__name__)
         return
 
     try:
@@ -101,7 +103,7 @@ async def ensure_fribb_mappings(client: httpx.AsyncClient):
         except Exception:
             pass
 
-        logging.info("Updating local Fribb mappings database cache...")
+        logger.info("Updating local Fribb mappings database cache...")
         try:
             resp = await client.get(FRIBB_API, timeout=15)
             resp.raise_for_status()
@@ -155,11 +157,11 @@ async def ensure_fribb_mappings(client: httpx.AsyncClient):
                 db.fribb_meta.update_one(
                     {"key": "last_updated"}, {"$set": {"timestamp": datetime.now(UTC).replace(tzinfo=None)}}, upsert=True
                 )
-                logging.info("Successfully updated Fribb mappings with %d entries.", len(docs))
+                logger.info("Successfully updated Fribb mappings with %d entries.", len(docs))
         except Exception as e:
-            logging.error("Failed to update Fribb mappings cache: %s", e)
+            logger.error("Failed to update Fribb mappings cache: %s", type(e).__name__)
     finally:
         try:
             db.fribb_meta.delete_one({"key": "rebuild_lock"})
         except Exception as e:
-            logging.error("Failed to release Fribb rebuild lock: %s", e)
+            logger.error("Failed to release Fribb rebuild lock: %s", type(e).__name__)

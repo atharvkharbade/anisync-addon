@@ -1,27 +1,31 @@
 import datetime
-import logging
 import time
 import urllib.parse
+
 from quart import request
 
-from config import Config
 from app.api import anilist as anilist_api
-from app.services.db import store_user, handle_invalid_anilist_token
+from app.lib.catalog_defaults import new_episode_badge_enabled
+from app.lib.id_resolver import bulk_resolve_to_kitsu
+from app.lib.log import get_logger
 from app.routes.catalog.formatting import format_catalog_metas_async, get_anilist_title
-from app.routes.utils import respond_with
 from app.routes.catalog.sorting import (
     apply_catalog_dub_filter,
+    extract_item_metadata_fields,
     get_catalog_sorting,
     is_catalog_shuffle_enabled,
     resolve_title_lang,
     sort_watchlist_items,
-    extract_item_metadata_fields,
 )
-from app.lib.id_resolver import bulk_resolve_to_kitsu
 from app.routes.catalog.watchlist.common import (
     get_cached_anilist_user_anime_list,
     schedule_watchlist_kitsu_resolution,
 )
+from app.routes.utils import respond_with
+from app.services.db import handle_invalid_anilist_token
+from config import Config
+
+logger = get_logger("catalog")
 
 
 async def handle_anilist_catalog(user, user_id, catalog_type, catalog_id, filters, extras=""):
@@ -41,11 +45,11 @@ async def handle_anilist_catalog(user, user_id, catalog_type, catalog_id, filter
 
             update_user_fields(user.get("uid") or user_id, {"anilist_id": str(anilist_uid)})
         except anilist_api.AnilistTokenInvalidError as e:
-            logging.warning("AniList token invalid during viewer retrieval for user %s: %s", user_id, e)
+            logger.warning("AniList token invalid during viewer retrieval: %s", type(e).__name__)
             handle_invalid_anilist_token(user_id)
             return await respond_with({"metas": []})
         except Exception as e:
-            logging.error("Failed to retrieve AniList viewer ID: %s", e)
+            logger.warning("Failed to retrieve AniList viewer ID: %s", type(e).__name__)
             return await respond_with({"metas": []})
 
     anilist_status = catalog_id.split("anilist_")[1].upper()
@@ -91,7 +95,7 @@ async def handle_anilist_catalog(user, user_id, catalog_type, catalog_id, filter
             entries.extend(user_list.get("entries", []))
 
         current_time = int(time.time())
-        enable_new_ep_badge = user.get("enable_new_episodes_badge", user.get("sort_by_new_episodes", True))
+        enable_new_ep_badge = new_episode_badge_enabled(user)
         sort_by_new_ep = user.get("sort_by_new_episodes", False)
 
         # Compute per-entry flags (with time-gating)
@@ -294,10 +298,10 @@ async def handle_anilist_catalog(user, user_id, catalog_type, catalog_id, filter
                     }
                 )
             except Exception as item_err:
-                logging.warning("Skipping malformed AniList item in status %s: %s", anilist_status, item_err)
+                logger.debug("Skipping malformed AniList item in status %s: %s", anilist_status, type(item_err).__name__)
                 continue
     except Exception as e:
-        logging.error("AniList catalog load failed for status %s: %s", anilist_status, e)
+        logger.warning("AniList catalog load failed for status %s: %s", anilist_status, type(e).__name__)
 
     metas = await apply_catalog_dub_filter(metas, user, catalog_id)
 

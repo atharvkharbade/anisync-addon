@@ -1,9 +1,12 @@
 import asyncio
-import logging
 from typing import Any, Dict, List, Optional
 
+from app.lib.log import get_logger
 from app.services.http import get_client
 from config import Config
+
+logger = get_logger("catalog")
+
 
 JIKAN_PRIMARY_URL = getattr(Config, "JIKAN_PRIMARY_URL", "https://jikanfortheweebs.midnightignite.me/v4")
 JIKAN_FALLBACK_URL = getattr(Config, "JIKAN_FALLBACK_URL", "https://api.jikan.moe/v4")
@@ -64,39 +67,20 @@ async def _jikan_request(endpoint: str, params: Optional[Dict[str, Any]] = None)
                         items = data_json.get("data")
                         is_catalog_query = clean_endpoint.startswith("top") or clean_endpoint.startswith("seasons")
                         if isinstance(items, list) and is_catalog_query and len(items) < 15 and idx < len(endpoints) - 1:
-                            logging.warning(
-                                "Jikan endpoint %s returned sparse catalog data list (%s items) for %s, trying next fallback...",
-                                base_url,
-                                len(items),
-                                full_url,
-                            )
+                            logger.debug("Jikan endpoint %s returned sparse catalog data list (%s items), trying next fallback...", base_url, len(items))
                             continue
                         return data_json
                     elif idx < len(endpoints) - 1:
-                        logging.warning(
-                            "Jikan endpoint %s returned empty data list for %s, trying next fallback...",
-                            base_url,
-                            full_url,
-                        )
+                        logger.debug("Jikan endpoint %s returned empty data list, trying next fallback...", base_url)
                         continue
                     return data_json
                 elif resp.status_code == 404:
-                    logging.warning("Jikan endpoint %s returned 404 for %s", base_url, full_url)
+                    logger.debug("Jikan endpoint %s returned 404", base_url)
                     return None
                 else:
-                    logging.warning(
-                        "Jikan endpoint %s returned status %s for %s, trying next fallback...",
-                        base_url,
-                        resp.status_code,
-                        full_url,
-                    )
+                    logger.debug("Jikan endpoint %s returned status %s, trying next fallback...", base_url, resp.status_code)
             except Exception as e:
-                logging.warning(
-                    "Jikan endpoint %s exception for %s: %s, trying next fallback...",
-                    base_url,
-                    full_url,
-                    e,
-                )
+                logger.debug("Jikan endpoint %s exception: %s, trying next fallback...", base_url, type(e).__name__)
 
     return None
 

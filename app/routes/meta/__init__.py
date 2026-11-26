@@ -1,11 +1,11 @@
 import asyncio
-import logging
 import time
 import urllib.parse
 
 from quart import Blueprint
 
 from app.lib.id_resolver import resolve, resolve_anilist_to_kitsu, resolve_mal_to_kitsu, resolve_simkl_to_kitsu
+from app.lib.log import get_logger
 from app.lib.meta_providers import get_effective_meta_providers
 from app.routes.utils import is_valid_user_id, rate_limit, respond_with
 from app.services.db import get_user
@@ -29,6 +29,9 @@ from .headers import (
     lookup_kitsu_status,
 )
 from .stremio import is_root_tvdb_entry, map_kitsu_to_stremio
+
+logger = get_logger("meta")
+
 
 meta_bp = Blueprint("meta", __name__)
 
@@ -67,7 +70,7 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
 
     user = get_user(user_id, for_manifest=True)
     if not user:
-        logging.warning("Meta request: Unknown user_id=%s", user_id)
+        logger.warning("Meta request: Unknown user")
         return await respond_with({"meta": {}})
 
     deadline = time.monotonic() + 2.8
@@ -112,11 +115,11 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             if len(kitsu_id) > 12 or not kitsu_id.isdigit():
                 return await respond_with({"meta": {}})
     except TimeoutError:
-        logging.warning("Timed out resolving Kitsu ID for meta_id=%s", meta_id)
+        logger.warning("Timed out resolving Kitsu ID for meta_id=%s", meta_id)
         kitsu_id = None
 
     if not kitsu_id:
-        logging.warning("Could not map meta_id=%s to Kitsu ID", meta_id)
+        logger.warning("Could not map meta_id=%s to Kitsu ID", meta_id)
         return await respond_with({"meta": {}})
 
     async def fetch_mapped_metadata():
@@ -124,7 +127,7 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
         try:
             resolved_mal, resolved_anilist = await _shielded(resolve(kitsu_id), _budget(1.5))
         except TimeoutError:
-            logging.warning("Timed out resolving mapped IDs for kitsu_id=%s", kitsu_id)
+            logger.warning("Timed out resolving mapped IDs for kitsu_id=%s", kitsu_id)
             resolved_mal, resolved_anilist = None, None
             partial = True
         mapped_mal = mal_id or resolved_mal
@@ -139,7 +142,7 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             except TimeoutError:
                 partial = True
             except Exception:
-                logging.debug("Unable to fetch AniZip metadata for kitsu_id=%s", kitsu_id, exc_info=True)
+                logger.debug("Unable to fetch AniZip metadata for kitsu_id=%s", kitsu_id, exc_info=True)
         return mapped_mal, mapped_anilist, anizp_data, partial
 
     allow_nsfw = kitsu_login_enabled() and not (user.get("hide_nsfw", True) if user else True)
@@ -152,7 +155,7 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             return_exceptions=True,
         )
         if isinstance(kitsu_result, TimeoutError):
-            logging.warning("Timed out fetching Kitsu metadata for kitsu_id=%s", kitsu_id)
+            logger.warning("Timed out fetching Kitsu metadata for kitsu_id=%s", kitsu_id)
         kitsu_data = kitsu_result if not isinstance(kitsu_result, Exception) else {}
         if isinstance(mapped_result, Exception):
             anizp_data = {}
@@ -320,31 +323,31 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             degraded = True
 
         if isinstance(cinemeta_res, Exception):
-            logging.warning("Failed to fetch Cinemeta metadata in handle_meta: %s", cinemeta_res)
+            logger.warning("Failed to fetch Cinemeta metadata in handle_meta: %s", type(cinemeta_res).__name__)
             cinemeta_data = {}
         else:
             cinemeta_data = cinemeta_res or {}
 
         if isinstance(fanart_res, Exception):
-            logging.warning("Failed to fetch Fanart.tv metadata in handle_meta: %s", fanart_res)
+            logger.warning("Failed to fetch Fanart.tv metadata in handle_meta: %s", type(fanart_res).__name__)
             fanart_data = {}
         else:
             fanart_data = fanart_res or {}
 
         if isinstance(tvdb_art_res, Exception):
-            logging.warning("Failed to fetch TheTVDB metadata in handle_meta: %s", tvdb_art_res)
+            logger.warning("Failed to fetch TheTVDB metadata in handle_meta: %s", type(tvdb_art_res).__name__)
             tvdb_data = []
         else:
             tvdb_data = tvdb_art_res or []
 
         if isinstance(overrides_res, Exception):
-            logging.warning("Failed to fetch provider overrides in handle_meta: %s", overrides_res)
+            logger.warning("Failed to fetch provider overrides in handle_meta: %s", type(overrides_res).__name__)
             mal_data_override, al_data_override = None, None
         else:
             mal_data_override, al_data_override = overrides_res
 
         if isinstance(tvdb_trans_res, Exception):
-            logging.warning("Failed to fetch TheTVDB translation in handle_meta: %s", tvdb_trans_res)
+            logger.warning("Failed to fetch TheTVDB translation in handle_meta: %s", type(tvdb_trans_res).__name__)
             tvdb_translation = {}
         else:
             tvdb_translation = tvdb_trans_res if isinstance(tvdb_trans_res, dict) else {}
@@ -358,13 +361,13 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             tvdb_translation = {}
 
         if isinstance(tvdb_posters_res, Exception):
-            logging.warning("Failed to fetch TheTVDB posters in handle_meta: %s", tvdb_posters_res)
+            logger.warning("Failed to fetch TheTVDB posters in handle_meta: %s", type(tvdb_posters_res).__name__)
             tvdb_posters = {}
         else:
             tvdb_posters = tvdb_posters_res if isinstance(tvdb_posters_res, dict) else {}
 
         if isinstance(tvdb_eps_res, Exception):
-            logging.warning("Failed to fetch TheTVDB episodes in handle_meta: %s", tvdb_eps_res)
+            logger.warning("Failed to fetch TheTVDB episodes in handle_meta: %s", type(tvdb_eps_res).__name__)
             tvdb_episodes = []
         else:
             tvdb_episodes = tvdb_eps_res if isinstance(tvdb_eps_res, list) else []
@@ -472,8 +475,8 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
 
         unescape_meta_text(meta)
         return await respond_with({"meta": meta}, max_age=cache_max_age, stale_while_revalidate=cache_stale)
-    except Exception as e:
-        logging.error("Failed to handle meta for %s: %s", meta_id, e)
+    except Exception:
+        logger.exception("Could not build metadata")
         return await respond_with({"meta": {}})
 
 

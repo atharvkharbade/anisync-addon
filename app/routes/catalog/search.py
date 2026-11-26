@@ -1,10 +1,10 @@
 import datetime
-import logging
 import random
 import re
 
 from app.lib.id_resolver import kitsu_id_from_kitsu_mappings
 from app.lib.id_resolver.resolvers import gather_within
+from app.lib.log import get_logger
 from app.routes.catalog.formatting import format_catalog_metas_async, get_anilist_title, get_kitsu_title
 from app.routes.catalog.sorting.dubs import apply_catalog_dub_filter
 from app.routes.catalog.sorting.preferences import get_catalog_sorting, is_catalog_shuffle_enabled, resolve_title_lang
@@ -12,6 +12,8 @@ from app.routes.catalog.sorting.sorter import sort_watchlist_items
 from app.routes.utils import respond_with
 from app.services.http import get_client
 from config import Config, kitsu_login_enabled
+
+logger = get_logger("catalog")
 
 
 async def _process_search_metas(raw_metas, user, catalog_id, filters):
@@ -66,7 +68,7 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
                     pass
                 cached = None
     except Exception as e:
-        logging.error("Failed to query kitsu_search_cache: %s", e)
+        logger.error("Failed to query kitsu_search_cache: %s", type(e).__name__)
         cached = None
 
     metas = []
@@ -163,7 +165,7 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
                     }
                 )
     except Exception as e:
-        logging.error("Kitsu search query failed: %s", e)
+        logger.error("Kitsu search query failed: %s", type(e).__name__)
 
     # 2. Smart Fallback / Enrichment: If Kitsu returned few results (< 5) and search query is specific (>= 3 chars)
     if len(metas) < 5 and len(search_query.strip()) >= 3:
@@ -283,7 +285,7 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
                                 if doc.get("anilist_id"):
                                     kitsu_map[f"al:{doc['anilist_id']}"] = str(k_id)
                     except Exception as ex:
-                        logging.error("Failed batch fribb lookup for search fallback: %s", ex)
+                        logger.error("Failed batch fribb lookup for search fallback: %s", type(ex).__name__)
 
                     # Fallback to id_cache for any unresolved
                     try:
@@ -296,7 +298,7 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
                                 if doc.get("anilist_id"):
                                     kitsu_map.setdefault(f"al:{doc['anilist_id']}", str(k_id))
                     except Exception as ex:
-                        logging.error("Failed batch id_cache lookup for search fallback: %s", ex)
+                        logger.error("Failed batch id_cache lookup for search fallback: %s", type(ex).__name__)
 
                 # Resolve up to 8 unmapped items via Kitsu mappings endpoint bounded by 2.5s budget
                 unmapped_search_items = []
@@ -333,7 +335,7 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
                                     if m_id:
                                         kitsu_map[f"mal:{m_id}"] = kid
                     except Exception as ex:
-                        logging.warning("Failed Kitsu mappings resolution for search fallback: %s", ex)
+                        logger.warning("Failed Kitsu mappings resolution for search fallback: %s", type(ex).__name__)
 
                 existing_ids = {m["id"] for m in metas}
                 fallback_metas = []
@@ -405,7 +407,7 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
                 # Prepend exact search matches from AniList if Kitsu missed them
                 metas = fallback_metas + metas
         except Exception as e:
-            logging.error("AniList search fallback failed: %s", e)
+            logger.error("AniList search fallback failed: %s", type(e).__name__)
 
     # 3. Write non-empty results to search cache
     if metas:
@@ -424,10 +426,10 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
                 upsert=True,
             )
         except Exception as e:
-            logging.error("Failed to write kitsu_search_cache: %s", e)
+            logger.error("Failed to write kitsu_search_cache: %s", type(e).__name__)
 
     elif cached:
-        logging.warning("Search returned 0 results, returning expired cache for query '%s'", search_query)
+        logger.warning("Search returned 0 results, returning expired cache for query '%s'", search_query)
         processed_metas = await _process_search_metas(cached["metas"], user, catalog_id, filters)
         formatted_metas = await format_catalog_metas_async(processed_metas, user, catalog_type, catalog_id)
         return await respond_with(

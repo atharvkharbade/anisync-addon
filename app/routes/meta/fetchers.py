@@ -1,10 +1,13 @@
 import asyncio
 import datetime
-import logging
 import re
 
+from app.lib.log import get_logger
 from app.services.http import get_client
 from config import Config, kitsu_login_enabled
+
+logger = get_logger("meta")
+
 
 TIMEOUT = 10
 
@@ -141,7 +144,7 @@ def resolve_external_ids(
                         except Exception:
                             pass
             except Exception as e:
-                logging.warning("Failed to query fribb_mappings for kitsu_id=%s: %s", clean_kitsu, e)
+                logger.warning("Failed to query fribb_mappings for kitsu_id=%s: %s", clean_kitsu, type(e).__name__)
 
     return imdb_id, tvdb_id, resolved_simkl, is_movie
 
@@ -161,7 +164,7 @@ async def fetch_anizp_metadata(anilist_id: str = None, mal_id: str = None) -> di
         if cached and exp and exp > now:
             return cached.get("data", {})
     except Exception as e:
-        logging.error("Failed to read anizp_meta_cache for %s: %s", cache_key, e)
+        logger.error("Failed to read anizp_meta_cache for %s: %s", cache_key, type(e).__name__)
 
     url = "https://api.ani.zip/mappings"
     params = {}
@@ -206,7 +209,7 @@ async def fetch_anizp_metadata(anilist_id: str = None, mal_id: str = None) -> di
                         upsert=True,
                     )
             except Exception as ex:
-                logging.error("Failed to write anizp_meta_cache for %s: %s", cache_key, ex)
+                logger.error("Failed to write anizp_meta_cache for %s: %s", cache_key, type(ex).__name__)
             return data
         elif resp.status_code == 404:
             # Cache miss for 24 hours so we don't spam ani.zip on every catalog load
@@ -227,10 +230,10 @@ async def fetch_anizp_metadata(anilist_id: str = None, mal_id: str = None) -> di
                     upsert=True,
                 )
             except Exception as ex:
-                logging.error("Failed to write negative anizp_meta_cache for %s: %s", cache_key, ex)
+                logger.error("Failed to write negative anizp_meta_cache for %s: %s", cache_key, type(ex).__name__)
             return {}
     except Exception as e:
-        logging.warning("Failed to fetch rich metadata from ani.zip: %s", e)
+        logger.warning("Failed to fetch rich metadata from ani.zip: %s", type(e).__name__)
     return {}
 
 
@@ -255,7 +258,7 @@ async def fetch_cinemeta_metadata(imdb_id: str, media_type: str, is_releasing: b
             if purge is None or now < purge:
                 stale_data = cached.get("data")
     except Exception as e:
-        logging.error("Failed to read cinemeta_meta_cache for %s: %s", imdb_id, e)
+        logger.error("Failed to read cinemeta_meta_cache for %s: %s", imdb_id, type(e).__name__)
 
     key = ("cinemeta", str(media_type), str(imdb_id))
     url = f"https://v3-cinemeta.strem.io/meta/{media_type}/{imdb_id}.json"
@@ -287,14 +290,14 @@ async def fetch_cinemeta_metadata(imdb_id: str, media_type: str, is_releasing: b
                         upsert=True,
                     )
                 except Exception as ex:
-                    logging.error("Failed to write cinemeta_meta_cache for %s: %s", imdb_id, ex)
+                    logger.error("Failed to write cinemeta_meta_cache for %s: %s", imdb_id, type(ex).__name__)
                 return data
             if resp.status_code == 429 or resp.status_code >= 500:
-                logging.warning("Cinemeta returned %s for %s/%s, falling back to stale cache if present", resp.status_code, media_type, imdb_id)
+                logger.warning("Cinemeta returned %s for %s/%s, falling back to stale cache if present", resp.status_code, media_type, imdb_id)
                 if stale_data is not None:
                     return stale_data
         except Exception as e:
-            logging.warning("Failed to fetch metadata from Cinemeta: %s", e)
+            logger.warning("Failed to fetch metadata from Cinemeta: %s", type(e).__name__)
             if stale_data is not None:
                 return stale_data
         return {}
@@ -341,7 +344,7 @@ async def fetch_kitsu_meta(kitsu_id: str, allow_nsfw: bool = False) -> dict:
             if purge is None or now < purge:
                 stale_data = cached.get("data")
     except Exception as e:
-        logging.error("Failed to read kitsu_meta_cache for %s: %s", kitsu_id, e)
+        logger.error("Failed to read kitsu_meta_cache for %s: %s", kitsu_id, type(e).__name__)
 
     key = ("kitsu", str(kitsu_id), "nsfw" if allow_nsfw else "anon")
     url = f"{Config.KITSU_API_BASE}/anime/{kitsu_id}"
@@ -403,21 +406,21 @@ async def fetch_kitsu_meta(kitsu_id: str, allow_nsfw: bool = False) -> dict:
                         upsert=True,
                     )
                 except Exception as ex:
-                    logging.error("Failed to write kitsu_meta_cache for %s: %s", kitsu_id, ex)
+                    logger.error("Failed to write kitsu_meta_cache for %s: %s", kitsu_id, type(ex).__name__)
 
                 if is_nsfw_entry and not allow_nsfw:
                     return {}
                 return data
 
             if resp.status_code == 429 or resp.status_code >= 500:
-                logging.warning("Kitsu API returned %s for id %s, falling back to stale cache if present", resp.status_code, kitsu_id)
+                logger.warning("Kitsu API returned %s for id %s, falling back to stale cache if present", resp.status_code, kitsu_id)
                 if stale_data is not None:
                     return stale_data
                 return {}
-            logging.error("Kitsu API returned status %s for id %s", resp.status_code, kitsu_id)
+            logger.error("Kitsu API returned status %s for id %s", resp.status_code, kitsu_id)
             return {}
         except Exception as e:
-            logging.error("Failed to fetch Kitsu meta for %s: %s", kitsu_id, e)
+            logger.error("Failed to fetch Kitsu meta for %s: %s", kitsu_id, type(e).__name__)
             if stale_data is not None:
                 return stale_data
             return {}
@@ -458,7 +461,7 @@ async def fetch_provider_overrides(
 
             return await asyncio.wait_for(get_anime_by_id(mal_id), timeout=3.0)
         except Exception as e:
-            logging.warning("Failed to fetch MAL metadata for mal_id=%s: %s", mal_id, e)
+            logger.warning("Failed to fetch MAL metadata for mal_id=%s: %s", mal_id, type(e).__name__)
             return None
 
     async def _fetch_al() -> dict | None:
@@ -468,7 +471,7 @@ async def fetch_provider_overrides(
             token = user.get("anilist_token", "") if user else ""
             return await asyncio.wait_for(get_media_status(token, int(anilist_id)), timeout=3.0)
         except Exception as e:
-            logging.warning("Failed to fetch AniList metadata for anilist_id=%s: %s", anilist_id, e)
+            logger.warning("Failed to fetch AniList metadata for anilist_id=%s: %s", anilist_id, type(e).__name__)
             return None
 
     if need_mal and need_al:

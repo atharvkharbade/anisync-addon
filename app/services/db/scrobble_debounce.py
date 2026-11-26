@@ -1,11 +1,15 @@
-import logging
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from secrets import token_hex
 
 from pymongo.errors import DuplicateKeyError, PyMongoError
 
+from app.lib.log import get_logger
+
 from .connection import db
+
+logger = get_logger("sync")
+
 
 _collection = db.get_collection("scrobble_debounce")
 _DEBOUNCE_WINDOW = timedelta(seconds=5)
@@ -33,7 +37,7 @@ def claim_scrobble(uid: str, content_id: str, episode: int) -> str | None:
         except DuplicateKeyError:
             return None
     except PyMongoError as error:
-        logging.warning("Scrobble debounce unavailable: %s", type(error).__name__)
+        logger.warning("Scrobble debounce unavailable: %s", type(error).__name__)
     return owner
 
 
@@ -41,4 +45,4 @@ def release_scrobble(uid: str, content_id: str, episode: int, owner: str) -> Non
     try:
         _collection.delete_one({"canonical_uid": uid, "content_id": content_id, "episode": episode, "owner": owner})
     except PyMongoError as error:
-        logging.warning("Could not release scrobble debounce claim: %s", type(error).__name__)
+        logger.warning("Could not release scrobble debounce claim: %s", type(error).__name__)

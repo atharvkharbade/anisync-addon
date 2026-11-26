@@ -81,7 +81,7 @@ class PersistentAsyncClient(httpx.AsyncClient):
     async def _real_close(self):
         try:
             await super().aclose()
-            logging.info("Released shared persistent connection pool.")
+            _logger.info("Released shared persistent connection pool.")
         except Exception:
             _logger.exception("Failed to cleanly close shared connection pool")
 
@@ -156,9 +156,9 @@ def init_client():
                     readable_mounts[str(k)] = "Proxy"
                 else:
                     readable_mounts[str(k)] = "Direct"
-            logging.info("Initialized shared persistent connection pool with proxy routing: %s", readable_mounts)
+            _logger.info("Initialized shared persistent connection pool with proxy routing: %s", readable_mounts)
         else:
-            logging.info("Initialized shared persistent connection pool (Direct Connection).")
+            _logger.info("Initialized shared persistent connection pool (Direct Connection).")
 
 
 def get_client() -> httpx.AsyncClient:

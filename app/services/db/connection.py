@@ -1,11 +1,14 @@
-import logging
 from datetime import UTC, datetime, timedelta
 
 from pymongo.errors import OperationFailure
 from pymongo.synchronous.collection import Collection
 
+from app.lib.log import get_logger
 from app.services.mongo import client as client
 from app.services.mongo import db as db
+
+logger = get_logger("http")
+
 
 PURGE_RETENTION_DAYS = 30
 META_TTL_MIGRATION_COLLECTIONS = (
@@ -165,8 +168,8 @@ def init_indexes():
         db.get_collection("event_jobs").create_index([("state", 1), ("claim_until", 1), ("due_at", 1)])
         db.get_collection("tracker_write_leases").create_index("expires_at", expireAfterSeconds=0)
 
-    except Exception as e:
-        logging.error("Failed to initialize database indexes: %s", e)
+    except Exception:
+        logger.exception("Failed to initialize database indexes")
 
 
 init_indexes()

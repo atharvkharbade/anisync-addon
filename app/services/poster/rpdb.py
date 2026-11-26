@@ -1,8 +1,10 @@
 import asyncio
-import logging
 from urllib.parse import urlencode
 
+from app.lib.log import get_logger
 from app.services.http import get_client
+
+logger = get_logger("meta")
 
 
 async def validate_rpdb_api_key(api_key: str) -> bool:
@@ -17,7 +19,7 @@ async def validate_rpdb_api_key(api_key: str) -> bool:
         resp = await client.get(url, timeout=8)
         return resp.status_code == 200
     except Exception as e:
-        logging.error("Failed to validate RPDB API key: %s", type(e).__name__)
+        logger.warning("Failed to validate RPDB API key: %s", type(e).__name__)
         return False
 
 
@@ -26,25 +28,20 @@ def check_rpdb_key_validity_background(user_id: str, rpdb_key: str):
     Validate the RPDB key in the background and update the user's validation status.
     """
     async def task():
-        from datetime import datetime
+        from datetime import UTC, datetime
 
-        from app.services.db import get_user
+        from app.services.db import get_user, update_user_fields
 
         is_valid = await validate_rpdb_api_key(rpdb_key)
 
         user = get_user(user_id)
         if user and user.get("rpdb_api_key") == rpdb_key:
-            from datetime import UTC
-
-            from app.services.db import update_user_fields
-
             last_checked = datetime.now(UTC).replace(tzinfo=None)
-            user["rpdb_key_valid"] = is_valid
-            user["rpdb_key_last_checked"] = last_checked
-            update_user_fields(user.get("uid") or user_id, {
-                "rpdb_key_valid": is_valid,
-                "rpdb_key_last_checked": last_checked,
-            })
+            update_user_fields(
+                user.get("uid") or user_id,
+                {"rpdb_key_valid": is_valid, "rpdb_key_last_checked": last_checked},
+                expected={"rpdb_api_key": rpdb_key},
+            )
 
     try:
         loop = asyncio.get_running_loop()

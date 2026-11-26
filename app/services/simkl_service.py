@@ -1,8 +1,8 @@
 import asyncio
-import logging
 from enum import Enum
 
 from app.api import simkl as simkl_api
+from app.lib.log import get_logger
 from app.services.simkl_auth import call_with_simkl_token
 from app.services.simkl_membership import (
     SimklMembershipBusyError,
@@ -12,7 +12,7 @@ from app.services.simkl_membership import (
 from app.services.simkl_writes import SimklWriteBusyError, simkl_write_lease
 from app.services.sync_result import TrackerResult
 
-logger = logging.getLogger("anisync")
+logger = get_logger("sync")
 
 
 class UpdateStatus(Enum):
@@ -68,14 +68,14 @@ async def sync_simkl_result(
     """Sync watch progress for a movie or show episode to Simkl."""
     user_id = user.get("uid")
     if user.get("simkl_token_expired"):
-        logger.debug("Skipping Simkl sync for user %s: token is expired", user_id)
+        logger.debug("Skipping Simkl sync: token is expired")
         return TrackerResult.from_status(UpdateStatus.FAIL, reason="token expired", skipped=True)
 
     from app.api.simkl import SimklTokenInvalidError
 
     token = user.get("simkl_access_token", "")
     if not token:
-        logger.warning("Simkl token not found for user %s", user_id)
+        logger.warning("Simkl token not found")
         return TrackerResult.from_status(UpdateStatus.FAIL, reason="not connected", skipped=True)
 
     # If sync_unlisted is False, we check if the show exists in the user's Simkl watchlist.
@@ -98,9 +98,9 @@ async def sync_simkl_result(
             return TrackerResult.from_status(UpdateStatus.FAIL, reason="watchlist check in progress", skipped=True)
         except Exception as e:
             if isinstance(e, SimklTokenInvalidError):
-                logger.warning("Simkl token invalid during watchlist check for user %s: %s", user_id, e)
+                logger.warning("Simkl token invalid during watchlist check: %s", type(e).__name__)
                 return TrackerResult.from_status(UpdateStatus.FAIL, reason="token rejected")
-            logger.error("Failed to check Simkl watchlist: %s", e)
+            logger.error("Failed to check Simkl watchlist: %s", type(e).__name__)
             return TrackerResult.from_status(UpdateStatus.FAIL, reason=f"error {type(e).__name__}")
 
     try:
@@ -178,8 +178,8 @@ async def sync_simkl_result(
         return TrackerResult("skipped", "busy")
     except Exception as e:
         if isinstance(e, SimklTokenInvalidError):
-            logger.warning("Simkl token invalid during sync_history for user %s: %s", user_id, e)
+            logger.warning("Simkl token invalid during sync_history: %s", type(e).__name__)
             return TrackerResult.from_status(UpdateStatus.FAIL, reason="token rejected")
-        logger.error("Failed to sync Simkl: %s", e)
+        logger.error("Failed to sync Simkl: %s", type(e).__name__)
         return TrackerResult.from_status(UpdateStatus.FAIL, reason=f"error {type(e).__name__}")
 

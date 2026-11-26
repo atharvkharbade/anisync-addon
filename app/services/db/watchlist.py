@@ -1,8 +1,11 @@
-import logging
 from datetime import UTC, datetime, timedelta
+
+from app.lib.log import get_logger
 
 from .connection import db
 from .kitsu_grants import get_kitsu_grant, invalidate_kitsu_cache
+
+logger = get_logger("catalog")
 
 
 def _resolve_user_cache_uids(user_id: str) -> list[str]:
@@ -20,7 +23,7 @@ def _resolve_user_cache_uids(user_id: str) -> list[str]:
             if user.get("manifest_token"):
                 uids.add(str(user["manifest_token"]))
     except Exception as e:
-        logging.warning("Error resolving user cache uids for %s: %s", user_id, e)
+        logger.warning("Error resolving user cache uids: %s", type(e).__name__)
     return list(uids)
 
 
@@ -32,9 +35,9 @@ def invalidate_user_watchlist_cache(user_id: str):
             return
         db.get_collection("user_watchlist_cache").delete_many({"uid": {"$in": uids}})
         db.get_collection("user_anime_status_cache").delete_many({"uid": {"$in": uids}})
-        logging.info("Invalidated user watchlist cache")
+        logger.info("Invalidated user watchlist cache")
     except Exception as e:
-        logging.error("Failed to invalidate watchlist cache for user %s: %s", user_id, e)
+        logger.error("Failed to invalidate watchlist cache: %s", type(e).__name__)
 
 
 def _resolve_canonical_tracker_data(tracker_entries: list[dict]) -> dict:
@@ -325,7 +328,7 @@ def get_user_anime_meta_status(
             return _resolve_canonical_tracker_data(tracker_entries)
 
     except Exception as e:
-        logging.error("Failed to query anime meta status for user %s: %s", user_id, e)
+        logger.error("Failed to query anime meta status: %s", type(e).__name__)
 
     return None
 
@@ -387,7 +390,7 @@ def save_user_anime_meta_status(
     try:
         meta_col.update_one(query_filter, {"$set": doc}, upsert=True)
     except Exception as e:
-        logging.error("Failed to save user_anime_status_cache for %s: %s", user_id, e)
+        logger.error("Failed to save user_anime_status_cache: %s", type(e).__name__)
 
 
 def update_user_watchlist_cache_progress(
@@ -496,25 +499,13 @@ def update_user_watchlist_cache_progress(
             if status == "watching":
                 if updated:
                     cache_col.update_one({"_id": doc["_id"]}, {"$set": {"data": data}})
-                    logging.debug(
-                        "Updated watching watchlist cache in-place for user %s, tracker %s, show %s to ep %s",
-                        user_id,
-                        tracker,
-                        mal_str or anilist_str or simkl_str,
-                        episode,
-                    )
+                    logger.debug("Updated watching watchlist cache in-place, tracker %s, show %s to ep %s", tracker, mal_str or anilist_str or simkl_str, episode)
             else:
                 # If an item was found in a non-watching list (e.g. plan_to_watch, on_hold, dropped),
                 # it has transitioned to watching. Invalidate this cache document so it refetches clean.
                 if item_found:
                     cache_col.delete_one({"_id": doc["_id"]})
-                    logging.debug(
-                        "Show %s transitioned to watching; invalidated stale %s cache for user %s, tracker %s.",
-                        mal_str or anilist_str or simkl_str,
-                        status,
-                        user_id,
-                        tracker,
-                    )
+                    logger.debug("Show %s transitioned to watching; invalidated stale %s cache, tracker %s.", mal_str or anilist_str or simkl_str, status, tracker)
 
         # Also update single-item on-demand cache if present
         meta_subquery = []
@@ -535,4 +526,4 @@ def update_user_watchlist_cache_progress(
             )
 
     except Exception as e:
-        logging.error("Failed to update watchlist cache progress for user %s: %s", user_id, e)
+        logger.error("Failed to update watchlist cache progress: %s", type(e).__name__)

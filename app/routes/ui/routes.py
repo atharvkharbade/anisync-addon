@@ -1,5 +1,4 @@
 import asyncio
-import logging
 import secrets
 import sys
 from contextlib import ExitStack
@@ -9,19 +8,23 @@ from quart import flash, make_response, redirect, request, session, url_for
 
 from app.api import nuvio
 from app.lib.addon_url import manifest_url as build_manifest_url
+from app.lib.catalog_defaults import DISCOVERY_CATALOG_IDS, new_episode_badge_enabled
+from app.lib.log import get_logger
 from app.lib.simkl_credentials import simkl_version_for_token
 from app.routes.utils import rate_limit
 from app.services.db import get_user as _db_get_user
 from app.services.db import get_user_by_manifest_token as _db_get_user_by_manifest_token
-from app.services.db import store_user as _db_store_user
 from app.services.db.kitsu_grants import get_kitsu_grant
 from app.services.db.playback_grants import PROVIDERS, clear_accounts, grants, has_login, lock_accounts, owns_account
+from app.services.db.users import insert_user
 from app.services.simkl_auth import schedule_simkl_revocation
 from app.services.simkl_membership import SIMKL_MEMBERSHIP_COLLECTION
 from config import Config
 
 from .blueprint import ANIME_GENRES, _render, ui_bp
 from .config_form import handle_configure_form
+
+logger = get_logger("http")
 
 
 def get_user(uid):
@@ -36,13 +39,6 @@ def get_user_by_manifest_token(token: str):
     if ui_mod and hasattr(ui_mod, "get_user_by_manifest_token"):
         return ui_mod.get_user_by_manifest_token(token)
     return _db_get_user_by_manifest_token(token)
-
-
-def store_user(user):
-    ui_mod = sys.modules.get("app.routes.ui")
-    if ui_mod and hasattr(ui_mod, "store_user"):
-        return ui_mod.store_user(user)
-    return _db_store_user(user)
 
 
 def _get_sync_task():
@@ -99,21 +95,14 @@ async def guest_login():
         "meta_backdrop_provider": "cinemeta",
         "meta_artwork_provider": "anilist",
         "meta_airing_provider": "anilist",
-        "catalogs": [
-            "anisync_search",
-            "anisync_spotlight",
-            "anisync_schedule",
-            "anisync_seasonal",
-            "anisync_trending",
-            "anisync_top_airing",
-            "anisync_highest_rated",
-            "anisync_most_popular",
-        ],
+        "catalogs": ["anisync_search", *DISCOVERY_CATALOG_IDS],
         "enable_dubbed_catalogs": False,
         "dubbed_language": "english",
         "created_at": datetime.now(UTC).replace(tzinfo=None),
     }
-    store_user(guest_user)
+    if not insert_user(guest_user):
+        await flash("Could not create a guest session. Please try again.", "danger")
+        return redirect(url_for("ui.index"))
     session["user"] = {"uid": guest_uid, "username": "Guest User", "is_guest": True}
     session.pop("playback_auth", None)
     session["is_new_user"] = True
@@ -206,15 +195,15 @@ async def configure(user_id: str = ""):
     if not user.get("is_guest") and (not last_sync or (now_check - last_sync) > timedelta(days=7)):
         asyncio.create_task(_get_sync_task()(uid))
 
-    token_or_uid = user.get("manifest_token") or uid
-    manifest_url = build_manifest_url(user)
-    manifest_magnet = f"stremio://{Config.REDIRECT_URL}/{token_or_uid}/manifest.json"
-
     if request.method == "POST":
         form = await request.form
         json_res = await handle_configure_form(user, form)
         if json_res:
             return json_res
+
+    token_or_uid = user.get("manifest_token") or uid
+    manifest_url = build_manifest_url(user)
+    manifest_magnet = f"stremio://{Config.REDIRECT_URL}/{token_or_uid}/manifest.json"
 
     from app.lib.languages import SUPPORTED_METADATA_LANGUAGES, normalize_metadata_language
     from app.services.dub_service import SUPPORTED_DUB_LANGUAGES
@@ -245,11 +234,12 @@ async def configure(user_id: str = ""):
             playback_grants = {provider: grants(provider).find_one({"_id": uid}, fields) for provider in PROVIDERS}
             playback_owner = owns_account(user, session.get("playback_auth"))
         except Exception as error:
-            logging.warning("Could not read playback connection status: %s", type(error).__name__)
+            logger.warning("Could not read playback connection status: %s", type(error).__name__)
     resp = await make_response(
         await _render(
             "configure.html",
             user=normalize_slot_settings(user, for_configure=True),
+            new_episode_badge_enabled=new_episode_badge_enabled(user),
             kitsu_connected=kitsu_grant is not None,
             kitsu_expired=bool(kitsu_grant and kitsu_grant.get("token_expired")),
             playback_grants=playback_grants,
@@ -350,7 +340,7 @@ async def delete_account():
             )
             refresh_tokens = {grant.get("simkl_refresh_token") for grant in grants}
         except Exception as error:
-            logging.warning("Could not read Simkl grants for revocation: %s", type(error).__name__)
+            logger.warning("Could not read Simkl grants for revocation: %s", type(error).__name__)
         with ExitStack() as locks:
             lock_accounts(locks, canonical_uids, db)
             if user_doc and has_login(uid, database=db) and not owns_account(user_doc, session.get("playback_auth")):
@@ -378,8 +368,8 @@ async def delete_account():
         session.clear()
         session["account_deleted"] = True
         await flash("User records deleted successfully.", "success")
-    except Exception as e:
-        logging.error("Failed to delete account for uid=%s: %s", uid, e)
+    except Exception:
+        logger.exception("Failed to delete account")
         await flash("Failed to delete user records. Please try again.", "danger")
 
     return redirect(url_for("ui.index"))

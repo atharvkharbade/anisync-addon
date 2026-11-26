@@ -1,5 +1,4 @@
 import asyncio
-import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
@@ -218,7 +217,7 @@ async def sync_episode(
                                 except (ValueError, TypeError):
                                     pass
             except Exception as e:
-                logging.debug("Could not resolve season from AniZip for Simkl: %s", e)
+                _logger.debug("Could not resolve season from AniZip for Simkl: %s", type(e).__name__)
 
         simkl_options = {}
         if before_write:

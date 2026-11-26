@@ -1,5 +1,4 @@
 import asyncio
-import logging
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -7,10 +6,11 @@ import httpx
 from pymongo.errors import DuplicateKeyError
 
 from app.api import kitsu as kitsu_api
+from app.lib.log import get_logger
 from app.services.http import get_client
 from config import Config, kitsu_login_enabled
 
-logger = logging.getLogger(__name__)
+logger = get_logger("auth")
 
 # Note on Step 6 (what stays anonymous):
 

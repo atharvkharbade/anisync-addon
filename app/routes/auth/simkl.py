@@ -10,9 +10,9 @@ from app.api import simkl as simkl_api
 from app.lib.log import get_logger
 from app.lib.simkl_credentials import SIMKL_V2_GRANT_FIELDS, simkl_credentials
 from app.routes.auth.blueprint import auth_bp
-from app.routes.auth.helpers import resolve_or_create_user
+from app.routes.auth.helpers import resolve_or_create_user, save_tracker_connection
 from app.routes.utils import rate_limit
-from app.services.db import find_user_by_simkl_id, get_user, invalidate_user_watchlist_cache, store_user
+from app.services.db import find_user_by_simkl_id, get_user, invalidate_user_watchlist_cache
 from app.services.db.kitsu_grants import get_kitsu_grant
 from app.services.db.playback_grants import has_login
 from app.services.simkl_auth import schedule_simkl_revocation
@@ -96,6 +96,7 @@ async def simkl_callback():
         simkl_avatar = user_info.get("user", {}).get("avatar") or ""
 
         uid, user = resolve_or_create_user(session, simkl_id, find_user_by_simkl_id)
+        original = user.copy()
 
         user.pop("is_guest", None)
         user["enable_catalogs"] = True
@@ -127,8 +128,7 @@ async def simkl_callback():
             user.pop("simkl_last_auth_error_at", None)
             user.pop("simkl_consecutive_auth_errors", None)
         user.update(grant_fields)
-        # TODO(phase-6): Replace the full-document save with field updates.
-        if not store_user(user):
+        if not save_tracker_connection("simkl", original, user):
             raise RuntimeError("Simkl account save failed")
         if previous_refresh_token != grant_fields.get("simkl_refresh_token"):
             schedule_simkl_revocation(previous_refresh_token)
@@ -171,6 +171,7 @@ async def disconnect_simkl():
 
     user = get_user(user_session["uid"])
     if user:
+        original = user.copy()
         user.pop("simkl_access_token", None)
         user.pop("simkl_username", None)
         user.pop("simkl_avatar", None)
@@ -186,8 +187,7 @@ async def disconnect_simkl():
         else:
             user.pop("picture", None)
 
-        # TODO(phase-6): Replace the full-document save with field updates.
-        if not store_user(user):
+        if not save_tracker_connection("simkl", original, user):
             await flash("Failed to disconnect from Simkl.", "danger")
             return redirect(url_for("ui.configure"))
 

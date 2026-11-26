@@ -1,15 +1,17 @@
 import asyncio
 import datetime
-import logging
 import re
 
 from app.api import anilist as anilist_api
 from app.lib.id_resolver import bulk_resolve_to_kitsu, kitsu_id_from_kitsu_mappings
 from app.lib.id_resolver.resolvers import gather_within
+from app.lib.log import get_logger
 from app.services.db import db
 
 from .constants import build_anilist_discovery_query
 from .fetchers import fetch_supplemental_discovery_data
+
+logger = get_logger("catalog")
 
 
 async def update_discovery_catalogs_cache() -> dict:
@@ -40,7 +42,7 @@ async def update_discovery_catalogs_cache() -> dict:
         res = await anilist_api._gql(None, query)
         data = res.get("data") or {}
     except Exception as e:
-        logging.warning("AniList GraphQL discovery fetch failed (%s), relying on supplemental data...", e)
+        logger.warning("AniList GraphQL discovery fetch failed (%s), relying on supplemental data...", type(e).__name__)
 
     # Fetch Jikan and Kitsu discovery lists in parallel
     supp = await fetch_supplemental_discovery_data()
@@ -137,7 +139,7 @@ async def update_discovery_catalogs_cache() -> dict:
                             f_site = "mal" if s == "anilist" else "anilist"
                             kitsu_mappings[f"{f_site}:{f_eid}"] = k_id
         except Exception as e:
-            logging.warning("Discovery Kitsu mappings batch resolution timed out or failed: %s", e)
+            logger.warning("Discovery Kitsu mappings batch resolution timed out or failed: %s", type(e).__name__)
 
     result_metas = {}
 
@@ -352,7 +354,7 @@ async def update_discovery_catalogs_cache() -> dict:
                     {"$set": {"expires_at": expires_at}},
                 )
                 if res.matched_count > 0:
-                    logging.info("Preserved existing healthy discovery cache for %s while extending expiry", cat_key)
+                    logger.info("Preserved existing healthy discovery cache for %s while extending expiry", cat_key)
                     continue
 
             discovery_col.update_one(
@@ -367,7 +369,7 @@ async def update_discovery_catalogs_cache() -> dict:
                 upsert=True,
             )
         except Exception as ex:
-            logging.error("Failed to write to discovery_catalogs_cache for %s: %s", cat_key, ex)
+            logger.error("Failed to write to discovery_catalogs_cache for %s: %s", cat_key, type(ex).__name__)
 
     # Pre-warm AniZip clearlogo and fanart cache for top discovery items
     try:
@@ -387,6 +389,6 @@ async def update_discovery_catalogs_cache() -> dict:
         if unique_discovery:
             asyncio.create_task(bg_warm_anizip(list(unique_discovery.values())[:60]))
     except Exception as e:
-        logging.warning("Failed to dispatch AniZip prewarm for discovery catalogs: %s", e)
+        logger.warning("Failed to dispatch AniZip prewarm for discovery catalogs: %s", type(e).__name__)
 
     return result_metas

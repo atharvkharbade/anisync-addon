@@ -1,9 +1,12 @@
 import asyncio
-import logging
 from datetime import UTC, datetime, timedelta
 
-from config import Config
+from app.lib.log import get_logger
 from app.services.http import get_client
+from config import Config
+
+logger = get_logger("meta")
+
 
 PURGE_RETENTION_DAYS = 30
 _INFLIGHT_TIMEOUT_SECONDS = 10.5
@@ -73,7 +76,7 @@ async def _fetch_fanart_remote(
         # Fanart.tv rejects the whole request (401) when the personal client-key is invalid,
         # even if the project key is fine: retry with the project key alone
         if resp.status_code == 401 and server_key and user_key:
-            logging.warning("Fanart.tv rejected the personal client key; retrying with the project key only")
+            logger.warning("Fanart.tv rejected the personal client key; retrying with the project key only")
             resp = await client.get(url, headers={"api-key": server_key}, timeout=5.0)
 
         if resp.status_code == 200:
@@ -90,18 +93,18 @@ async def _fetch_fanart_remote(
             try:
                 _upsert_fanart_cache(col, normalized_kind, str_id, data, has_art, ttl)
             except Exception as ex:
-                logging.warning("Failed to update fanart_meta_cache for %s/%s: %s", normalized_kind, str_id, ex)
+                logger.warning("Failed to update fanart_meta_cache for %s/%s: %s", normalized_kind, str_id, type(ex).__name__)
             return data
 
         if resp.status_code == 404:
             try:
                 _upsert_fanart_cache(col, normalized_kind, str_id, {}, False, timedelta(days=1))
             except Exception as ex:
-                logging.warning("Failed to update 404 fanart_meta_cache for %s/%s: %s", normalized_kind, str_id, ex)
+                logger.warning("Failed to update 404 fanart_meta_cache for %s/%s: %s", normalized_kind, str_id, type(ex).__name__)
             return {}
 
         if resp.status_code in (429, 500, 502, 503, 504):
-            logging.warning(
+            logger.warning(
                 "Fanart.tv returned %s for %s/%s, falling back to stale cache if present",
                 resp.status_code,
                 normalized_kind,
@@ -110,7 +113,7 @@ async def _fetch_fanart_remote(
             return None
 
     except Exception as e:
-        logging.warning("Failed to fetch metadata from Fanart.tv (%s/%s): %s", normalized_kind, str_id, e)
+        logger.warning("Failed to fetch metadata from Fanart.tv (%s/%s): %s", normalized_kind, str_id, type(e).__name__)
         return None
 
     return {}
@@ -226,7 +229,7 @@ async def fetch_fanart(kind: str, ext_id: str | int | None, client_key: str | No
                     _get_or_start_fanart_task(inflight_key, col, normalized_kind, str_id, server_key, user_key)
                 return stale_data
     except Exception as e:
-        logging.warning("Error reading fanart_meta_cache for %s/%s: %s", normalized_kind, str_id, e)
+        logger.warning("Error reading fanart_meta_cache for %s/%s: %s", normalized_kind, str_id, type(e).__name__)
 
     if not has_keys:
         return stale_data if stale_data is not None else {}
@@ -235,7 +238,7 @@ async def fetch_fanart(kind: str, ext_id: str | int | None, client_key: str | No
     try:
         result = await asyncio.wait_for(asyncio.shield(task), timeout=_INFLIGHT_TIMEOUT_SECONDS)
     except TimeoutError:
-        logging.warning("Timed out waiting for Fanart.tv (%s/%s), falling back to stale cache if present", normalized_kind, str_id)
+        logger.warning("Timed out waiting for Fanart.tv (%s/%s), falling back to stale cache if present", normalized_kind, str_id)
         return stale_data if stale_data is not None else {}
 
     if result is None:

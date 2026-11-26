@@ -1,9 +1,11 @@
-import logging
 from datetime import date
 from enum import Enum
 
 from app.api import mal as mal_api
+from app.lib.log import get_logger
 from app.services.sync_result import TrackerResult
+
+logger = get_logger("sync")
 
 
 class UpdateStatus(Enum):
@@ -72,7 +74,7 @@ async def sync_mal_result(
 ) -> TrackerResult:
     user_id = user.get("uid")
     if user.get("mal_token_expired"):
-        logging.debug("Skipping MAL sync for user %s: token is expired", user_id)
+        logger.debug("Skipping MAL sync: token is expired")
         return TrackerResult.from_status(UpdateStatus.FAIL, reason="token expired", skipped=True)
 
     from app.api.mal import MalTokenInvalidError
@@ -80,7 +82,7 @@ async def sync_mal_result(
 
     token = await get_or_refresh_mal_token(user_id)
     if not token:
-        logging.warning("MAL sync skipped: No valid token available for user %s", user_id)
+        logger.warning("MAL sync skipped: No valid token available")
         return TrackerResult.from_status(UpdateStatus.FAIL, reason="no usable token", skipped=True)
 
     try:
@@ -88,10 +90,10 @@ async def sync_mal_result(
         reset_mal_error_counter(user_id)
     except Exception as e:
         if isinstance(e, MalTokenInvalidError):
-            logging.warning("MAL token invalid during get_anime_details for user %s: %s", user_id, e)
+            logger.warning("MAL token invalid during get_anime_details: %s", type(e).__name__)
             handle_invalid_mal_token(user_id)
             return TrackerResult.from_status(UpdateStatus.FAIL, reason="token rejected")
-        logging.error("MAL get_anime_details failed: %s", type(e).__name__)
+        logger.warning("MAL get_anime_details failed: %s", type(e).__name__)
         return TrackerResult.from_status(UpdateStatus.FAIL, reason=f"error {type(e).__name__}")
 
     title = anime.get("title")
@@ -102,7 +104,7 @@ async def sync_mal_result(
     is_rewatching = list_status.get("is_rewatching", False) if list_status else False
     num_times_rewatched = list_status.get("num_times_rewatched", 0) if list_status else 0
 
-    logging.debug(
+    logger.debug(
         "MAL sync: id=%s ep=%d watched=%d status=%s total=%d is_rewatching=%s rewatch_count=%d",
         mal_id,
         episode,
@@ -124,7 +126,7 @@ async def sync_mal_result(
         is_rewatching=is_rewatching, allow_rewatch=allow_rewatch,
     )
     if not new_status:
-        logging.debug("MAL no update needed: ep=%d already watched=%d", episode, watched_episodes)
+        logger.debug("MAL no update needed: ep=%d already watched=%d", episode, watched_episodes)
         return TrackerResult.from_status(UpdateStatus.NULL, title=title)
 
     start_date, finish_date = _watch_dates(list_status, episode, total_episodes)
@@ -153,13 +155,13 @@ async def sync_mal_result(
             num_times_rewatched=send_num_times_rewatched,
         )
         reset_mal_error_counter(user_id)
-        logging.debug("MAL updated: id=%s ep=%d status=%s", mal_id, episode, new_status)
+        logger.debug("MAL updated: id=%s ep=%d status=%s", mal_id, episode, new_status)
         return TrackerResult.from_status(UpdateStatus.OK, title=title)
     except Exception as e:
         if isinstance(e, MalTokenInvalidError):
-            logging.warning("MAL token invalid during update_watch_status for user %s: %s", user_id, e)
+            logger.warning("MAL token invalid during update_watch_status: %s", type(e).__name__)
             handle_invalid_mal_token(user_id)
             return TrackerResult.from_status(UpdateStatus.FAIL, reason="token rejected")
-        logging.error("MAL update_watch_status failed: %s", type(e).__name__)
+        logger.warning("MAL update_watch_status failed: %s", type(e).__name__)
         return TrackerResult.from_status(UpdateStatus.FAIL, reason=f"error {type(e).__name__}", title=title)
 

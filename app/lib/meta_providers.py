@@ -4,6 +4,11 @@ import contextvars
 from app.lib.languages import normalize_metadata_language
 
 # Event loop to schedule background warm-ups on when the enrichment runs in a worker thread (asyncio.to_thread).
+from app.lib.log import get_logger
+
+logger = get_logger("meta")
+
+
 BG_LOOP: contextvars.ContextVar = contextvars.ContextVar("anisync_bg_loop", default=None)
 _bg_tasks: set = set()
 
@@ -198,8 +203,6 @@ def enrich_catalog_metas_artwork(metas: list[dict], user: dict | None = None) ->
     if not metas:
         return
 
-    import logging
-
     from app.services.db import db
 
     effective = get_effective_meta_providers(user)
@@ -323,7 +326,7 @@ def enrich_catalog_metas_artwork(metas: list[dict], user: dict | None = None) ->
                 for key_tuple in keys_to_update:
                     id_map[key_tuple] = existing_entry
         except Exception as e:
-            logging.error("enrich_catalog_metas_artwork: ID lookup failed: %s", e)
+            logger.error("enrich_catalog_metas_artwork: ID lookup failed: %s", type(e).__name__)
 
     # Propagate resolved IDs
     for item_info in extracted_items:
@@ -366,7 +369,7 @@ def enrich_catalog_metas_artwork(metas: list[dict], user: dict | None = None) ->
                 if doc.get("key") and doc.get("data") is not None:
                     anizp_by_key[doc["key"]] = doc["data"]
         except Exception as e:
-            logging.error("enrich_catalog_metas_artwork: anizp_meta_cache query failed: %s", e)
+            logger.error("enrich_catalog_metas_artwork: anizp_meta_cache query failed: %s", type(e).__name__)
 
     fanart_by_key = {}
     missing_for_fanart = []
@@ -403,7 +406,7 @@ def enrich_catalog_metas_artwork(metas: list[dict], user: dict | None = None) ->
                     if k_kind and k_ext:
                         fanart_by_key[f"{k_kind}_{k_ext}"] = doc.get("data") or {}
             except Exception as e:
-                logging.error("enrich_catalog_metas_artwork: fanart_meta_cache query failed: %s", e)
+                logger.error("enrich_catalog_metas_artwork: fanart_meta_cache query failed: %s", type(e).__name__)
 
     tvdb_by_key = {}
     missing_for_tvdb = []
@@ -440,7 +443,7 @@ def enrich_catalog_metas_artwork(metas: list[dict], user: dict | None = None) ->
                     if k_kind and k_ext:
                         tvdb_by_key[f"{k_kind}_{k_ext}"] = doc.get("data") if doc.get("data") is not None else []
             except Exception as e:
-                logging.error("enrich_catalog_metas_artwork: tvdb_meta_cache query failed: %s", e)
+                logger.error("enrich_catalog_metas_artwork: tvdb_meta_cache query failed: %s", type(e).__name__)
 
     cinemeta_by_imdb = {}
     if known_imdb:
@@ -450,7 +453,7 @@ def enrich_catalog_metas_artwork(metas: list[dict], user: dict | None = None) ->
                 if doc.get("imdb_id") and doc.get("data"):
                     cinemeta_by_imdb[doc["imdb_id"]] = doc["data"]
         except Exception as e:
-            logging.error("enrich_catalog_metas_artwork: cinemeta_meta_cache query failed: %s", e)
+            logger.error("enrich_catalog_metas_artwork: cinemeta_meta_cache query failed: %s", type(e).__name__)
 
     kitsu_by_id = {}
     if known_kitsu:
@@ -460,7 +463,7 @@ def enrich_catalog_metas_artwork(metas: list[dict], user: dict | None = None) ->
                 if doc.get("kitsu_id") and doc.get("data"):
                     kitsu_by_id[doc["kitsu_id"]] = doc["data"]
         except Exception as e:
-            logging.error("enrich_catalog_metas_artwork: kitsu_meta_cache query failed: %s", e)
+            logger.error("enrich_catalog_metas_artwork: kitsu_meta_cache query failed: %s", type(e).__name__)
 
     # 4. Resolve Background and Logo for each item
     for item_info in extracted_items:

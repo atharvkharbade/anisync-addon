@@ -1,11 +1,12 @@
 import datetime
-import logging
 import time
 import urllib.parse
 
 from quart import request
 
 from app.api.simkl import normalize_simkl_status
+from app.lib.catalog_defaults import new_episode_badge_enabled
+from app.lib.log import get_logger
 from app.routes.catalog.formatting import (
     format_catalog_metas_async,
     get_simkl_display_title,
@@ -27,6 +28,8 @@ from .common import (
     get_cached_simkl_user_anime_list,
     schedule_watchlist_kitsu_resolution,
 )
+
+logger = get_logger("catalog")
 
 
 async def handle_simkl_catalog(user, user_id, catalog_type, catalog_id, filters, extras=""):
@@ -68,7 +71,7 @@ async def handle_simkl_catalog(user, user_id, catalog_type, catalog_id, filters,
 
         # Fetch AniList next-airing-episode data in bulk ONLY for airing shows
         bulk_details = {}
-        enable_new_ep_badge = user.get("enable_new_episodes_badge", user.get("sort_by_new_episodes", True))
+        enable_new_ep_badge = new_episode_badge_enabled(user)
         sort_by_new_ep = user.get("sort_by_new_episodes", False)
         needs_bulk = (simkl_status in ["watching", "plantowatch"] and data_items) and (
             (enable_new_ep_badge or sort_by_new_ep) or (custom_sort_enabled and sort_by in ["airing_date", "score"])
@@ -447,10 +450,10 @@ async def handle_simkl_catalog(user, user_id, catalog_type, catalog_id, filters,
                     }
                 )
             except Exception as item_err:
-                logging.warning("Skipping malformed simkl item in status %s: %s", simkl_status, item_err)
+                logger.debug("Skipping malformed simkl item in status %s: %s", simkl_status, type(item_err).__name__)
                 continue
     except Exception as e:
-        logging.error("Simkl catalog load failed for status %s: %s", simkl_status, e)
+        logger.warning("Simkl catalog load failed for status %s: %s", simkl_status, type(e).__name__)
 
     metas = await apply_catalog_dub_filter(metas, user, catalog_id)
 

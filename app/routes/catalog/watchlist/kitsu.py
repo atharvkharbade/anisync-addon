@@ -19,18 +19,28 @@ from app.services.db import db, get_user
 from app.services.db.kitsu_grants import KITSU_CATALOGS, get_kitsu_grant
 from app.services.kitsu_user_auth import call_with_kitsu_token
 
-logger = get_logger("http")
+logger = get_logger("catalog")
 _SORT_CATEGORY = {"current": "watching", "planned": "planning"}
 
 
-def _active_link(user: dict) -> str | None:
+def active_kitsu_link(user: dict) -> str | None:
     if not user.get("kitsu_enabled", True):
         return None
     grant = get_kitsu_grant(user, {"link_id": 1, "token_expired": 1})
     return grant["link_id"] if grant and not grant.get("token_expired") else None
 
 
-async def _get_cached_library(user: dict, link_id: str, status: str) -> list[dict]:
+def kitsu_link_is_current(uid: str, link_id: str) -> bool:
+    try:
+        user = get_user(uid, provision_guest=False)
+        return bool(user and str(user["uid"]) == uid and user.get("enable_catalogs", True)
+                    and active_kitsu_link(user) == link_id)
+    except Exception as error:
+        logger.warning("Could not verify the Kitsu watchlist link: %s", type(error).__name__)
+        return False
+
+
+async def get_cached_kitsu_library(user: dict, link_id: str, status: str) -> api.LibraryResult:
     uid = str(user["uid"])
     cache = db.get_collection("user_watchlist_cache")
     key = {"uid": uid, "tracker": "kitsu", "status": status, "kitsu_link_id": link_id}
@@ -39,7 +49,7 @@ async def _get_cached_library(user: dict, link_id: str, status: str) -> list[dic
     try:
         cached = cache.find_one({"_id": cache_id, **key, "expires_at": {"$gt": now}})
         if cached:
-            return cached["data"]
+            return api.LibraryResult(cached["data"], complete=True)
     except Exception as error:
         logger.warning("Could not read Kitsu watchlist cache: %s", type(error).__name__)
 
@@ -48,8 +58,8 @@ async def _get_cached_library(user: dict, link_id: str, status: str) -> list[dic
         lambda token: api.get_library(token, str(user["kitsu_user_id"]), status),
         link_id=link_id,
     )
-    if _active_link(get_user(uid) or {}) != link_id:
-        return []
+    if not kitsu_link_is_current(uid, link_id):
+        return api.LibraryResult([], complete=False)
     if library.complete:
         try:
             cache.update_one(
@@ -66,7 +76,7 @@ async def _get_cached_library(user: dict, link_id: str, status: str) -> list[dic
             )
         except Exception as error:
             logger.warning("Could not cache Kitsu watchlist: %s", type(error).__name__)
-    return library.entries
+    return library
 
 
 async def handle_kitsu_catalog(user, user_id, catalog_type, catalog_id, filters, extras=""):
@@ -77,7 +87,7 @@ async def handle_kitsu_catalog(user, user_id, catalog_type, catalog_id, filters,
 
     if catalog_id not in KITSU_CATALOGS or not user.get("enable_catalogs", True):
         return await respond([])
-    link_id = _active_link(user)
+    link_id = active_kitsu_link(user)
     if link_id is None:
         return await respond([])
 
@@ -92,13 +102,13 @@ async def handle_kitsu_catalog(user, user_id, catalog_type, catalog_id, filters,
         limit = 40
 
     try:
-        entries = await _get_cached_library(user, link_id, status)
+        library = await get_cached_kitsu_library(user, link_id, status)
     except Exception as error:
         logger.warning("Kitsu catalog load failed: %s", type(error).__name__)
         return await respond([])
 
     title_lang = resolve_title_lang(user)
-    entries = [entry for entry in entries if entry.get("anime") and entry.get("kitsu_id")]
+    entries = [entry for entry in library.entries if entry.get("anime") and entry.get("kitsu_id")]
     entries.sort(key=lambda entry: entry["kitsu_id"])
     custom, sort_by, order = get_catalog_sorting(
         user, catalog_id, _SORT_CATEGORY.get(status, status), url_filters=filters
@@ -136,4 +146,4 @@ async def handle_kitsu_catalog(user, user_id, catalog_type, catalog_id, filters,
         )
     metas = await apply_catalog_dub_filter(metas, user, catalog_id)
     metas = await format_catalog_metas_async(metas, user, catalog_type, catalog_id)
-    return await respond(metas)
+    return await respond(metas if kitsu_link_is_current(str(user["uid"]), link_id) else [])

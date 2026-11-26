@@ -1,10 +1,12 @@
 import asyncio
 import json as _json
-import logging
 import urllib.request
 
 from app.api.jikan import get_airing_schedule, get_season_now, get_top_anime
+from app.lib.log import get_logger
 from config import Config
+
+logger = get_logger("catalog")
 
 
 def _fetch_kitsu_sync(query_str: str) -> list:
@@ -26,7 +28,7 @@ def _fetch_kitsu_sync(query_str: str) -> list:
             if isinstance(data, dict):
                 return data.get("data") or []
     except Exception as ex:
-        logging.warning("Kitsu discovery fetch error (%s): %s", query_str, ex)
+        logger.warning("Kitsu discovery fetch error (%s): %s", query_str, type(ex).__name__)
     return []
 
 
@@ -90,7 +92,7 @@ async def fetch_supplemental_discovery_data() -> dict:
             return_exceptions=True,
         )
     except Exception as ex:
-        logging.warning("Error fetching supplemental discovery data: %s", ex)
+        logger.warning("Error fetching supplemental discovery data: %s", type(ex).__name__)
         jikan_pop = []
         jikan_airing = []
         jikan_top = []

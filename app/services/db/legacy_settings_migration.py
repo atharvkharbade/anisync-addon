@@ -1,13 +1,16 @@
 import copy
-import logging
 from datetime import UTC, datetime, timedelta
 
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
+from app.lib.log import get_logger
 from app.routes.catalog.sorting.preferences import get_allowed_sorts_for_catalog
 from app.services.db import db
 from app.services.recommendations.slots import REC_ROUTE_IDS, SLOT_IDS
+
+logger = get_logger("catalog")
+
 
 MIGRATION_ID = "v1_6_legacy_settings"
 
@@ -281,11 +284,11 @@ def run_legacy_settings_migration():
     try:
         mig_col.create_index("id", unique=True)
     except Exception as e:
-        logging.warning("Could not ensure unique index on migrations: %s", e)
+        logger.warning("Could not ensure unique index on migrations: %s", type(e).__name__)
 
     doc = mig_col.find_one({"id": MIGRATION_ID})
     if doc and doc.get("status") == "done":
-        logging.info("Migration %s already completed, skipping.", MIGRATION_ID)
+        logger.info("Migration %s already completed, skipping.", MIGRATION_ID)
         return
 
     now = datetime.now(UTC).replace(tzinfo=None)
@@ -306,10 +309,10 @@ def run_legacy_settings_migration():
             return_document=ReturnDocument.AFTER,
         )
         if not claim:
-            logging.info("Migration %s is currently running or already completed elsewhere.", MIGRATION_ID)
+            logger.info("Migration %s is currently running or already completed elsewhere.", MIGRATION_ID)
             return
 
-    logging.info("Starting legacy settings migration %s...", MIGRATION_ID)
+    logger.info("Starting legacy settings migration %s...", MIGRATION_ID)
     total_scanned = 0
     migrated_count = 0
     error_count = 0
@@ -335,7 +338,7 @@ def run_legacy_settings_migration():
                         migrated_count += 1
                 except Exception as user_err:
                     error_count += 1
-                    logging.error("Failed to migrate settings for user %s: %s", uid, user_err)
+                    logger.error("Failed to migrate settings: %s", type(user_err).__name__)
         finally:
             cursor.close()
 
@@ -351,7 +354,7 @@ def run_legacy_settings_migration():
                     }
                 },
             )
-            logging.info(
+            logger.info(
                 "Completed migration %s: scanned=%d, migrated=%d",
                 MIGRATION_ID,
                 total_scanned,
@@ -363,7 +366,7 @@ def run_legacy_settings_migration():
                 {"$set": {"status": "partial", "error_count": error_count, "total_scanned": total_scanned,
                           "migrated_count": migrated_count}},
             )
-            logging.error(
+            logger.error(
                 "Migration %s finished with %d errors (scanned=%d, migrated=%d)",
                 MIGRATION_ID,
                 error_count,
@@ -371,4 +374,4 @@ def run_legacy_settings_migration():
                 migrated_count,
             )
     except Exception as e:
-        logging.error("Fatal error during legacy settings migration %s: %s", MIGRATION_ID, e)
+        logger.error("Fatal error during legacy settings migration %s: %s", MIGRATION_ID, type(e).__name__)

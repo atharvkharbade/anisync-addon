@@ -1,7 +1,6 @@
-import logging
-
 from quart import Blueprint
 
+from app.lib.log import get_logger
 from app.routes.catalog.discovery import (
     DISCOVERY_CAT_IDS,
     discovery_catalogs_loop,
@@ -51,6 +50,9 @@ from app.routes.utils import is_valid_user_id, rate_limit, respond_with
 from app.services.db import get_user, store_user
 from app.services.recommendations.slots import REC_ROUTE_IDS
 
+logger = get_logger("catalog")
+
+
 catalog_bp = Blueprint("catalog", __name__)
 
 
@@ -95,7 +97,7 @@ async def handle_catalog(user_id: str, catalog_type: str, catalog_id: str, extra
         if sess_user and (sess_user.get("uid") == user_id or sess_user.get("manifest_token") == user_id):
             user = get_user(user_id, for_manifest=False)
         if not user:
-            logging.warning("Catalog request: Unknown user_id=%s", user_id)
+            logger.warning("Catalog request: Unknown user")
             return await respond_with({"metas": []})
 
     canonical_uid = user.get("uid") or user_id

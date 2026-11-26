@@ -1,6 +1,7 @@
-import logging
-
+from app.lib.log import get_logger
 from app.services.http import get_client
+
+logger = get_logger("meta")
 
 
 async def validate_top_poster_api_key(api_key: str) -> bool:
@@ -19,7 +20,7 @@ async def validate_top_poster_api_key(api_key: str) -> bool:
         resp_alt = await client.get(url_alt, timeout=8, follow_redirects=True)
         return resp_alt.status_code in [200, 301, 302, 307, 308]
     except Exception as e:
-        logging.error("Failed to validate TOP Posters API key: %s", type(e).__name__)
+        logger.warning("Failed to validate TOP Posters API key: %s", type(e).__name__)
         return False
 
 

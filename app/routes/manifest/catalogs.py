@@ -1,3 +1,4 @@
+from app.lib.catalog_defaults import DISCOVERY_CATALOG_IDS
 from app.services.db.kitsu_grants import KITSU_CATALOGS, get_kitsu_grant
 from app.services.recommendations.slots import (
     SLOT_IDS,
@@ -228,17 +229,6 @@ CATALOGS = [
 
 REC_CATALOG_IDS = (*STATIC_REC_IDS, *SLOT_IDS)
 
-DISCOVERY_CATALOG_IDS = [
-    "anisync_spotlight",
-    "anisync_schedule",
-    "anisync_seasonal",
-    "anisync_trending",
-    "anisync_top_airing",
-    "anisync_highest_rated",
-    "anisync_most_popular",
-]
-
-
 def get_configured_catalog(cat: dict, catalog_configs: dict, catalog_shapes: dict, catalog_titles: dict, catalog_placements: dict) -> dict:
     c = cat.copy()
     cat_id = c.get("id")
@@ -368,10 +358,10 @@ def filter_user_catalogs(user: dict) -> list[dict]:
                             continue
                         if cat_id.startswith("simkl_") and (combine_enabled or not simkl_enabled):
                             continue
-                        if cat_id in KITSU_CATALOGS and not kitsu_enabled:
+                        if cat_id in KITSU_CATALOGS and (combine_enabled or not kitsu_enabled):
                             continue
                         if cat_id.startswith("comb_") and (
-                            not combine_enabled or not (mal_enabled or anilist_enabled or simkl_enabled)
+                            not combine_enabled or not (mal_enabled or anilist_enabled or simkl_enabled or kitsu_enabled)
                         ):
                             continue
 
@@ -404,10 +394,10 @@ def filter_user_catalogs(user: dict) -> list[dict]:
                     continue
                 if cat_id.startswith("simkl_") and (combine_enabled or not simkl_enabled):
                     continue
-                if cat_id in KITSU_CATALOGS and not kitsu_enabled:
+                if cat_id in KITSU_CATALOGS and (combine_enabled or not kitsu_enabled):
                     continue
                 if cat_id.startswith("comb_") and (
-                    not combine_enabled or not (mal_enabled or anilist_enabled or simkl_enabled)
+                    not combine_enabled or not (mal_enabled or anilist_enabled or simkl_enabled or kitsu_enabled)
                 ):
                     continue
                 # Omit if the user explicitly unchecked it
@@ -439,10 +429,10 @@ def filter_user_catalogs(user: dict) -> list[dict]:
                     continue
                 if cat_id.startswith("simkl_") and (combine_enabled or not simkl_enabled):
                     continue
-                if cat_id in KITSU_CATALOGS and not kitsu_enabled:
+                if cat_id in KITSU_CATALOGS and (combine_enabled or not kitsu_enabled):
                     continue
                 if cat_id.startswith("comb_") and (
-                    not combine_enabled or not (mal_enabled or anilist_enabled or simkl_enabled)
+                    not combine_enabled or not (mal_enabled or anilist_enabled or simkl_enabled or kitsu_enabled)
                 ):
                     continue
 

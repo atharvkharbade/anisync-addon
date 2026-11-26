@@ -1,8 +1,10 @@
-import logging
 from enum import Enum
 
 from app.api import anilist as al_api
+from app.lib.log import get_logger
 from app.services.sync_result import TrackerResult
+
+logger = get_logger("sync")
 
 
 class UpdateStatus(Enum):
@@ -21,28 +23,28 @@ async def sync_anilist_result(
     user: dict, anilist_id: str, episode: int, sync_unlisted: bool, *, allow_rewatch=True, before_write=None
 ) -> TrackerResult:
     if user.get("anilist_token_expired"):
-        logging.debug("Skipping AniList sync for user %s: token is expired", user.get("uid"))
+        logger.debug("Skipping AniList sync: token is expired")
         return TrackerResult.from_status(UpdateStatus.FAIL, reason="token expired", skipped=True)
 
     from app.services.db import is_anilist_in_cooldown, reset_anilist_error_counter
     if is_anilist_in_cooldown(user):
-        logging.debug("Skipping AniList sync for user %s due to temporary auth error cooldown", user.get("uid"))
+        logger.debug("Skipping AniList sync due to temporary auth error cooldown")
         return TrackerResult.from_status(UpdateStatus.FAIL, reason="temporary auth cooldown", skipped=True)
 
     token = user.get("anilist_token", "")
     try:
         media = await al_api.get_media_status(token, int(anilist_id), use_cache=False)
     except al_api.AnilistTokenInvalidError as e:
-        logging.warning("AniList token invalid during get_media_status for user %s: %s", user.get("uid"), e)
+        logger.warning("AniList token invalid during get_media_status: %s", type(e).__name__)
         from app.services.db import handle_invalid_anilist_token
         handle_invalid_anilist_token(user.get("uid"))
         return TrackerResult.from_status(UpdateStatus.FAIL, reason="token rejected")
     except Exception as e:
-        logging.error("AniList get_media_status failed: %s", e)
+        logger.warning("AniList get_media_status failed: %s", type(e).__name__)
         return TrackerResult.from_status(UpdateStatus.FAIL, reason=f"error {type(e).__name__}")
 
     if not media:
-        logging.warning("AniList returned no media for anilist_id=%s (deleted or invalid)", anilist_id)
+        logger.warning("AniList returned no media for anilist_id=%s (deleted or invalid)", anilist_id)
         return TrackerResult.from_status(UpdateStatus.FAIL, reason="media not found")
 
     if user.get("anilist_consecutive_auth_errors", 0) > 0:
@@ -56,7 +58,7 @@ async def sync_anilist_result(
     progress = list_entry.get("progress", 0) if list_entry else 0
     repeat = list_entry.get("repeat", 0) if list_entry else 0
 
-    logging.debug(
+    logger.debug(
         "AniList sync: id=%s ep=%d progress=%d status=%s total=%d repeat=%d",
         anilist_id,
         episode,
@@ -81,7 +83,7 @@ async def sync_anilist_result(
     if not is_starting_rewatch:
         # No regression
         if episode <= progress:
-            logging.debug("AniList no update needed: ep=%d already at progress=%d", episode, progress)
+            logger.debug("AniList no update needed: ep=%d already at progress=%d", episode, progress)
             return TrackerResult.from_status(UpdateStatus.NULL, title=title)
 
     # Determine new status & repeat count
@@ -106,15 +108,15 @@ async def sync_anilist_result(
         if before_write:
             before_write(token)
         await al_api.save_entry(token, int(anilist_id), episode, new_status, repeat=send_repeat)
-        logging.debug("AniList updated: id=%s ep=%d status=%s repeat=%s", anilist_id, episode, new_status, send_repeat)
+        logger.debug("AniList updated: id=%s ep=%d status=%s repeat=%s", anilist_id, episode, new_status, send_repeat)
         if user.get("anilist_consecutive_auth_errors", 0) > 0:
             reset_anilist_error_counter(user.get("uid"))
         return TrackerResult.from_status(UpdateStatus.OK, title=title)
     except al_api.AnilistTokenInvalidError as e:
-        logging.warning("AniList token invalid during save_entry for user %s: %s", user.get("uid"), e)
+        logger.warning("AniList token invalid during save_entry: %s", type(e).__name__)
         from app.services.db import handle_invalid_anilist_token
         handle_invalid_anilist_token(user.get("uid"))
         return TrackerResult.from_status(UpdateStatus.FAIL, reason="token rejected")
     except Exception as e:
-        logging.error("AniList save_entry failed: %s", e)
+        logger.warning("AniList save_entry failed: %s", type(e).__name__)
         return TrackerResult.from_status(UpdateStatus.FAIL, reason=f"error {type(e).__name__}", title=title)

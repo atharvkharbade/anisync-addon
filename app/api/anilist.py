@@ -1,13 +1,16 @@
 import asyncio
-import logging
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
 import httpx
 
+from app.lib.log import get_logger
 from app.services.http import get_client
 from config import Config
+
+logger = get_logger("http")
+
 
 ANILIST_URL = Config.ANILIST_API_URL
 DEFAULT_TIMEOUT = 4.0
@@ -146,7 +149,7 @@ async def _gql(
                 if attempt == retries - 1:
                     resp.raise_for_status()
                 wait_time = min(raw_wait, 5.0)
-                logging.warning(
+                logger.debug(
                     "AniList 429 rate limit hit. Retrying in %s seconds (attempt %s/%s)...",
                     wait_time,
                     attempt + 1,
@@ -182,7 +185,7 @@ async def _gql(
             if attempt == retries - 1:
                 raise e
             sleep_time = backoffs[attempt] if attempt < len(backoffs) else 1.0
-            logging.warning("AniList query request error (attempt %s/%s): %s (retrying in %ss)", attempt + 1, retries, e, sleep_time)
+            logger.debug("AniList query request error (attempt %s/%s): %s (retrying in %ss)", attempt + 1, retries, type(e).__name__, sleep_time)
             await asyncio.sleep(sleep_time)
 
     raise httpx.RequestError("AniList query failed after retries")

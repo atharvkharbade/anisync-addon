@@ -1,11 +1,14 @@
 import asyncio
-import logging
 import time
 from collections import defaultdict
 
+from app.lib.log import get_logger
 from app.services import db as db_service
 
 # In-memory per-user rate limiting for on-demand tracker queries
+logger = get_logger("meta")
+
+
 _meta_fallback_rate_limits: dict[str, list[float]] = defaultdict(list)
 _FALLBACK_RATE_LIMIT = 10  # Max 10 on-demand tracker queries per 60 seconds per user
 
@@ -76,7 +79,7 @@ async def lookup_kitsu_status(user: dict, kitsu_id: str, *, use_rate_limit: bool
         if entry and entry.get("status") and save_kitsu_anime_status(user, kitsu_id, entry):
             return kitsu_entry_status(entry)
     except Exception as error:
-        logging.debug("On-demand Kitsu status lookup skipped: %s", type(error).__name__)
+        logger.debug("On-demand Kitsu status lookup skipped: %s", type(error).__name__)
     return None
 
 
@@ -138,10 +141,10 @@ async def build_user_status_header(
                     )
                     return _format_status_header({"status": st, "progress": prog, "total_episodes": total, "score": sc})
         except MalTokenInvalidError as e:
-            logging.warning("MAL token invalid during on-demand lookup for user %s: %s", canonical_uid, e)
+            logger.warning("MAL token invalid during on-demand lookup: %s", type(e).__name__)
             handle_invalid_mal_token(canonical_uid)
         except Exception as e:
-            logging.debug("On-demand MAL status lookup skipped for user %s, anime %s: %s", user_id, mal_id, e)
+            logger.debug("On-demand MAL status lookup skipped for anime %s: %s", mal_id, type(e).__name__)
 
     # --- AniList Check ---
     if anilist_id and user.get("anilist_enabled", True) and user.get("anilist_token"):
@@ -194,10 +197,10 @@ async def build_user_status_header(
                         )
                         return _format_status_header({"status": st, "progress": prog, "total_episodes": total, "score": sc})
         except AnilistTokenInvalidError as e:
-            logging.warning("AniList token invalid during on-demand lookup for user %s: %s", canonical_uid, e)
+            logger.warning("AniList token invalid during on-demand lookup: %s", type(e).__name__)
             handle_invalid_anilist_token(canonical_uid)
         except Exception as e:
-            logging.debug("On-demand AniList status lookup skipped for user %s, anime %s: %s", user_id, anilist_id, e)
+            logger.debug("On-demand AniList status lookup skipped for anime %s: %s", anilist_id, type(e).__name__)
 
     if kitsu_id:
         status_info = await lookup_kitsu_status(user, kitsu_id, use_rate_limit=False)
@@ -258,7 +261,7 @@ def build_filler_arc_header(
                 if isinstance(ep, int):
                     filler_eps_set.add(ep)
         except Exception as e:
-            logging.debug("Could not query jikan_cache for filler arc header: %s", e)
+            logger.debug("Could not query jikan_cache for filler arc header: %s", type(e).__name__)
 
     # 2. Check AniZip episodes if any provided
     if anizp_data:

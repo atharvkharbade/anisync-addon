@@ -7,6 +7,7 @@ from pymongo.errors import DuplicateKeyError
 from app.lib.log import get_logger
 
 from .connection import db, users_collection
+from .users import observed_user_fields
 
 logger = get_logger("auth")
 KITSU_CATALOGS = {
@@ -121,20 +122,28 @@ def _link_kitsu(user: dict, profile: dict, fields: dict, previous: dict | None) 
         "kitsu_enabled": True,
         "kitsu_sync_progress": True,
     }
-    # Record the initial defaults in the existing catalog order, including for users with default catalogs.
-    catalog_order = user.get("catalogs_order") or user.get("catalogs") or []
-    if not any(catalog_id in KITSU_CATALOGS for catalog_id in catalog_order):
-        profile_fields["catalogs_order"] = [*catalog_order, *KITSU_CATALOGS]
-        if user.get("catalogs") is not None:
-            profile_fields["catalogs"] = list(dict.fromkeys([*user["catalogs"], *KITSU_CATALOGS]))
-
     matched = False
     try:
-        matched = bool(
-            users_collection.update_one(
-                user_filter, {"$set": profile_fields, "$unset": {"last_sync.kitsu": ""}}
-            ).matched_count
-        )
+        current = user
+        for _ in range(3):
+            selector = dict(user_filter)
+            fields = dict(profile_fields)
+            # Guard first-link defaults against a configure save rebasing the catalog editor.
+            order = current.get("catalogs_order") or current.get("catalogs") or []
+            if not any(catalog_id in KITSU_CATALOGS for catalog_id in order):
+                selector.update(observed_user_fields(current, ("catalogs_order", "catalogs")))
+                fields["catalogs_order"] = [*order, *KITSU_CATALOGS]
+                if current.get("catalogs") is not None:
+                    fields["catalogs"] = list(dict.fromkeys([*current["catalogs"], *KITSU_CATALOGS]))
+            result = users_collection.update_one(
+                selector, {"$set": fields, "$unset": {"last_sync.kitsu": ""}}
+            )
+            if result.matched_count:
+                matched = True
+                break
+            current = users_collection.find_one(user_filter, {"catalogs_order": 1, "catalogs": 1})
+            if current is None:
+                break
         return matched
     finally:
         # A failed profile update must not leave an inaccessible grant behind. Restore only while

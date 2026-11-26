@@ -6,14 +6,13 @@ from quart import flash, make_response, redirect, render_template, request, sess
 from app.api import mal as mal_api
 from app.lib.log import get_logger
 from app.routes.auth.blueprint import auth_bp
-from app.routes.auth.helpers import resolve_or_create_user
+from app.routes.auth.helpers import resolve_or_create_user, save_tracker_connection
 from app.routes.utils import rate_limit
 from app.services.db import (
     find_user_by_mal_id,
     get_or_refresh_mal_token,
     get_user,
     invalidate_user_watchlist_cache,
-    store_user,
 )
 from app.services.db.kitsu_grants import get_kitsu_grant
 from app.services.db.playback_grants import has_login
@@ -66,6 +65,7 @@ async def mal_callback():
         mal_id = str(user_info["id"])
 
         uid, existing = resolve_or_create_user(session, mal_id, find_user_by_mal_id)
+        original = existing.copy()
 
         existing.pop("is_guest", None)
         existing["enable_catalogs"] = True
@@ -91,8 +91,8 @@ async def mal_callback():
         )
         existing.pop("mal_token_expired", None)
         existing.pop("mal_expired_at", None)
-        # TODO(phase-6): Replace the full-document save with field updates.
-        store_user(existing)
+        if not save_tracker_connection("mal", original, existing):
+            raise RuntimeError("MAL account save failed")
 
         await flash("Connected to MyAnimeList!", "success")
         return redirect(url_for("ui.configure"))
@@ -138,6 +138,7 @@ async def disconnect_mal():
 
     user = get_user(user_session["uid"])
     if user:
+        original = user.copy()
         user.pop("mal_access_token", None)
         user.pop("mal_refresh_token", None)
         user.pop("mal_expires_at", None)
@@ -147,20 +148,19 @@ async def disconnect_mal():
         user.pop("mal_expired_at", None)
 
         kitsu_linked = get_kitsu_grant(user, {"_id": 1}) is not None
-        if not user.get("anilist_token") and not user.get("simkl_access_token") and not kitsu_linked and not has_login(user_session["uid"]):
-            user.pop("picture", None)
-            session.pop("user", None)
-            # TODO(phase-6): Replace the full-document save with field updates.
-            store_user(user)
-            invalidate_user_watchlist_cache(user_session["uid"])
-            await flash("Disconnected from MyAnimeList and logged out.", "info")
-            return redirect(url_for("ui.index"))
-        else:
+        still_connected = user.get("anilist_token") or user.get("simkl_access_token") or kitsu_linked or has_login(user_session["uid"])
+        if still_connected:
             user["picture"] = user.get("anilist_picture") or user.get("simkl_avatar") or (user.get("kitsu_avatar") if kitsu_linked else "") or ""
-            # TODO(phase-6): Replace the full-document save with field updates.
-            store_user(user)
-            invalidate_user_watchlist_cache(user_session["uid"])
+        else:
+            user.pop("picture", None)
+
+        if not save_tracker_connection("mal", original, user):
+            await flash("Failed to disconnect from MyAnimeList.", "danger")
+            return redirect(url_for("ui.configure"))
+        invalidate_user_watchlist_cache(user_session["uid"])
+        if still_connected:
             await flash("Disconnected from MyAnimeList.", "info")
             return redirect(url_for("ui.configure"))
-
+        session.pop("user", None)
+        await flash("Disconnected from MyAnimeList and logged out.", "info")
     return redirect(url_for("ui.index"))

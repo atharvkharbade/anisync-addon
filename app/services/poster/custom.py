@@ -1,4 +1,6 @@
-import logging
+from app.lib.log import get_logger
+
+logger = get_logger("meta")
 
 
 def build_custom_poster_url(
@@ -59,5 +61,5 @@ def build_custom_poster_url(
 
         return url
     except Exception as e:
-        logging.error("Failed to evaluate custom poster pattern: %s", e)
+        logger.error("Failed to evaluate custom poster pattern: %s", type(e).__name__)
         return fallback_poster

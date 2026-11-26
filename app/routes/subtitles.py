@@ -1,9 +1,9 @@
 import asyncio
-import logging
 from dataclasses import asdict
 
 from quart import Blueprint
 
+from app.lib.log import get_logger
 from app.routes.utils import is_valid_user_id, rate_limit, respond_with
 from app.services.db import get_user
 from app.services.db.events import enqueue_fallback, utc_now
@@ -17,6 +17,9 @@ from app.services.progress_sync import (
     resolve_ids,
     sync_episode,
 )
+
+logger = get_logger("sync")
+
 
 subtitles_bp = Blueprint("subtitles", __name__)
 
@@ -34,7 +37,7 @@ async def handle_subtitles(user_id: str, content_type: str, content_id: str):
 
     user = get_user(user_id, for_manifest=True)
     if not user:
-        logging.warning("Unknown user_id=%s", user_id)
+        logger.warning("Unknown user")
         return await respond_with(empty)
 
     if user.get("tracking_events_enabled") is True:
@@ -47,13 +50,13 @@ async def handle_subtitles(user_id: str, content_type: str, content_id: str):
                     asdict(parsed), content_type, utc_now(),
                 )
             except Exception as error:
-                logging.warning("Could not queue subtitle fallback: %s", type(error).__name__)
+                logger.warning("Could not queue subtitle fallback: %s", type(error).__name__)
         return await respond_with(empty)
 
     key = (str(user["uid"]), clean_content_id(content_id), parsed.episode)
     owner = claim_scrobble(*key)
     if owner is None:
-        logging.debug("Debouncing duplicate subtitle scrobble")
+        logger.debug("Debouncing duplicate subtitle scrobble")
         return await respond_with(empty)
 
     if not any(progress_sync_enabled(user, tracker) for tracker in TRACKER_TOKENS):

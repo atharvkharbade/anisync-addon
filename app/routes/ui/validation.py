@@ -144,7 +144,6 @@ async def check_fanart_api_key_valid(api_key: str) -> tuple[bool, str]:
     if not api_key or not api_key.strip():
         return False, "Key cannot be empty"
 
-    import httpx
     clean_key = api_key.strip()
     try:
         from app.services.http import get_client

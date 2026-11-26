@@ -1,9 +1,13 @@
-import logging
 from datetime import UTC, datetime, timedelta
+
+from app.lib.log import get_logger
 
 from .connection import db, jikan_cache_collection
 
 # ── Jikan episode filler cache ────────────────────────────────────────────────
+
+logger = get_logger("catalog")
+
 
 JIKAN_CACHE_TTL_HOURS = 168
 
@@ -23,7 +27,7 @@ def get_jikan_filler_cache(mal_id: str, episode: int) -> bool | None:
             if age < timedelta(hours=JIKAN_CACHE_TTL_HOURS):
                 return bool(doc["filler"])
     except Exception as e:
-        logging.error("Jikan cache read error: %s", e)
+        logger.error("Jikan cache read error: %s", type(e).__name__)
     return None
 
 
@@ -43,7 +47,7 @@ def set_jikan_filler_cache(mal_id: str, episode: int, filler: bool):
             upsert=True,
         )
     except Exception as e:
-        logging.error("Jikan cache write error: %s", e)
+        logger.error("Jikan cache write error: %s", type(e).__name__)
 
 
 # ── AniList media cache ───────────────────────────────────────────────────────
@@ -74,7 +78,7 @@ def get_cached_anilist_media(anilist_id: int) -> dict | None:
 
         return media_data
     except Exception as e:
-        logging.error("Failed to read from anilist_meta_cache for anilist_id=%s: %s", anilist_id, e)
+        logger.error("Failed to read from anilist_meta_cache for anilist_id=%s: %s", anilist_id, type(e).__name__)
         return None
 
 
@@ -120,7 +124,7 @@ def cache_anilist_media(anilist_id: int, media_data: dict) -> None:
             upsert=True,
         )
     except Exception as e:
-        logging.error("Failed to write to anilist_meta_cache for anilist_id=%s: %s", anilist_id, e)
+        logger.error("Failed to write to anilist_meta_cache for anilist_id=%s: %s", anilist_id, type(e).__name__)
 
 
 def get_al_cover(aid: str | int | None) -> str:

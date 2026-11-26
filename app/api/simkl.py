@@ -1,4 +1,3 @@
-import logging
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
@@ -12,7 +11,7 @@ from config import Config
 BASE_URL = Config.SIMKL_API_URL
 TIMEOUT = 10
 
-logger = logging.getLogger("anisync")
+logger = get_logger("sync")
 auth_logger = get_logger("auth")
 
 
@@ -335,7 +334,7 @@ async def sync_history(
     except Exception as e:
         if raise_on_failure:
             raise
-        logger.error("Failed to sync watch history to Simkl: %s", e)
+        logger.error("Failed to sync watch history to Simkl: %s", type(e).__name__)
         return False
 
 
@@ -355,5 +354,5 @@ async def add_to_list(
     except (SimklTokenInvalidError, SimklScopeError):
         raise
     except Exception as e:
-        logger.error("Failed to update Simkl list status to %s: %s", status, e)
+        logger.error("Failed to update Simkl list status to %s: %s", status, type(e).__name__)
         return False

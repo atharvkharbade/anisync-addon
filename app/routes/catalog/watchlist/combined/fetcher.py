@@ -1,14 +1,27 @@
 import asyncio
-import logging
 
 from app.api import anilist as anilist_api
-from app.services.db import store_user
+from app.api.kitsu import LibraryResult
+from app.lib.log import get_logger
 
 from ..common import (
     get_cached_anilist_user_anime_list,
     get_cached_mal_user_anime_list,
     get_cached_simkl_user_anime_list,
 )
+from ..kitsu import get_cached_kitsu_library
+
+logger = get_logger("catalog")
+
+
+async def fetch_combined_kitsu_list(user, link_id, status) -> LibraryResult:
+    if not link_id or not status:
+        return LibraryResult([], complete=True)
+    try:
+        return await get_cached_kitsu_library(user, link_id, status)
+    except Exception as error:
+        logger.warning("Could not fetch combined Kitsu list for %s: %s", status, type(error).__name__)
+        return LibraryResult([], complete=False)
 
 
 async def fetch_combined_tracker_lists(
@@ -33,7 +46,7 @@ async def fetch_combined_tracker_lists(
                 if mal_token:
                     mal_entries = await get_cached_mal_user_anime_list(user_id, mal_token, mal_status)
             except Exception as ex:
-                logging.error("Combined: Failed to fetch MAL list for %s: %s", mal_status, ex)
+                logger.warning("Combined: Failed to fetch MAL list for %s: %s", mal_status, type(ex).__name__)
 
     async def fetch_al():
         nonlocal anilist_entries
@@ -62,12 +75,12 @@ async def fetch_combined_tracker_lists(
                     for user_list in lists:
                         anilist_entries.extend(user_list.get("entries", []))
             except anilist_api.AnilistTokenInvalidError as ex:
-                logging.warning("AniList token invalid during combined list fetch for user %s: %s", user_id, ex)
+                logger.warning("AniList token invalid during combined list fetch: %s", type(ex).__name__)
                 from app.services.db import handle_invalid_anilist_token
 
                 handle_invalid_anilist_token(user_id)
             except Exception as ex:
-                logging.error("Combined: Failed to fetch AniList list for %s: %s", al_status, ex)
+                logger.warning("Combined: Failed to fetch AniList list for %s: %s", al_status, type(ex).__name__)
 
     async def fetch_simkl():
         nonlocal simkl_entries
@@ -75,7 +88,7 @@ async def fetch_combined_tracker_lists(
             try:
                 simkl_entries = await get_cached_simkl_user_anime_list(user_id, user["simkl_access_token"], simkl_status)
             except Exception as ex:
-                logging.error("Combined: Failed to fetch Simkl list for %s: %s", simkl_status, ex)
+                logger.warning("Combined: Failed to fetch Simkl list for %s: %s", simkl_status, type(ex).__name__)
 
     await asyncio.gather(fetch_mal(), fetch_al(), fetch_simkl())
     return mal_entries, anilist_entries, simkl_entries

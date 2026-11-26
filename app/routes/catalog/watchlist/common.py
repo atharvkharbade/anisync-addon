@@ -1,12 +1,14 @@
 import asyncio
 import datetime
-import logging
 
 from app.api import anilist as anilist_api
 from app.api import mal as mal_api
 from app.api import simkl as simkl_api
 from app.lib.id_resolver import kitsu_id_from_kitsu_mappings
+from app.lib.log import get_logger
 from app.services.simkl_auth import call_with_simkl_token
+
+logger = get_logger("catalog")
 
 
 async def get_cached_mal_user_anime_list(user_id: str, token: str, status: str) -> list:
@@ -19,7 +21,7 @@ async def get_cached_mal_user_anime_list(user_id: str, token: str, status: str) 
         if cached and cached.get("fetched_at") and (now - cached.get("fetched_at")) < datetime.timedelta(minutes=15):
             return cached["data"]
     except Exception as e:
-        logging.error("Failed to query user_watchlist_cache (MAL): %s", e)
+        logger.error("Failed to query user_watchlist_cache (MAL): %s", type(e).__name__)
         cached = None
 
     try:
@@ -44,18 +46,18 @@ async def get_cached_mal_user_anime_list(user_id: str, token: str, status: str) 
                 upsert=True,
             )
         except Exception as e:
-            logging.error("Failed to write user_watchlist_cache (MAL): %s", e)
+            logger.error("Failed to write user_watchlist_cache (MAL): %s", type(e).__name__)
         return data_items
     except Exception as e:
         from app.api.mal import MalTokenInvalidError
 
         if isinstance(e, MalTokenInvalidError):
-            logging.warning("MAL token invalid during get_cached_mal_user_anime_list for user %s: %s", user_id, e)
+            logger.warning("MAL token invalid during get_cached_mal_user_anime_list: %s", type(e).__name__)
             from app.services.db import handle_invalid_mal_token
 
             handle_invalid_mal_token(user_id)
         if cached:
-            logging.warning("MAL API failed, returning expired cache for user %s: %s", user_id, e)
+            logger.warning("MAL API failed, returning expired cache: %s", type(e).__name__)
             return cached["data"]
         raise e
 
@@ -70,7 +72,7 @@ async def get_cached_anilist_user_anime_list(user_id: str, token: str, anilist_u
         if cached and cached.get("fetched_at") and (now - cached.get("fetched_at")) < datetime.timedelta(minutes=15):
             return cached["data"]
     except Exception as e:
-        logging.error("Failed to query user_watchlist_cache (AniList): %s", e)
+        logger.error("Failed to query user_watchlist_cache (AniList): %s", type(e).__name__)
         cached = None
 
     try:
@@ -91,7 +93,7 @@ async def get_cached_anilist_user_anime_list(user_id: str, token: str, anilist_u
                 upsert=True,
             )
         except Exception as e:
-            logging.error("Failed to write user_watchlist_cache (AniList): %s", e)
+            logger.error("Failed to write user_watchlist_cache (AniList): %s", type(e).__name__)
         return collection
     except anilist_api.AnilistTokenInvalidError as e:
         from app.services.db import handle_invalid_anilist_token
@@ -100,7 +102,7 @@ async def get_cached_anilist_user_anime_list(user_id: str, token: str, anilist_u
         raise e
     except Exception as e:
         if cached:
-            logging.warning("AniList API failed, returning expired cache for user %s: %s", user_id, e)
+            logger.warning("AniList API failed, returning expired cache: %s", type(e).__name__)
             return cached["data"]
         raise e
 
@@ -116,7 +118,7 @@ async def get_cached_simkl_user_anime_list(user_id: str, token: str, status: str
         if cached and cached.get("fetched_at") and (now - cached.get("fetched_at")) < datetime.timedelta(minutes=15):
             return simkl_api.normalize_anime_list(cached["data"])
     except Exception as e:
-        logging.error("Failed to query user_watchlist_cache (Simkl): %s", e)
+        logger.error("Failed to query user_watchlist_cache (Simkl): %s", type(e).__name__)
         cached = None
 
     try:
@@ -139,20 +141,22 @@ async def get_cached_simkl_user_anime_list(user_id: str, token: str, status: str
                 upsert=True,
             )
         except Exception as e:
-            logging.error("Failed to write user_watchlist_cache (Simkl): %s", e)
+            logger.error("Failed to write user_watchlist_cache (Simkl): %s", type(e).__name__)
         return collection
     except Exception as e:
         from app.api.simkl import SimklTokenInvalidError
 
         if isinstance(e, SimklTokenInvalidError):
-            logging.warning("Simkl token invalid during get_cached_simkl_user_anime_list for user %s: %s", user_id, e)
+            logger.warning("Simkl token invalid during get_cached_simkl_user_anime_list: %s", type(e).__name__)
         if cached:
-            logging.warning("Simkl API failed, returning expired cache for user %s: %s", user_id, e)
+            logger.warning("Simkl API failed, returning expired cache: %s", type(e).__name__)
             return simkl_api.normalize_anime_list(cached["data"])
         raise e
 
 
-async def fetch_anilist_details_in_bulk(mal_ids: list[str] | None = None, anilist_ids: list[str] | None = None) -> dict:
+async def fetch_anilist_details_in_bulk(
+    mal_ids: list[str] | None = None, anilist_ids: list[str] | None = None, *, namespaced: bool = False
+) -> dict:
     mal_ids = [str(m) for m in (mal_ids or []) if m]
     direct_al_ids = [str(a) for a in (anilist_ids or []) if a]
     if not mal_ids and not direct_al_ids:
@@ -165,7 +169,7 @@ async def fetch_anilist_details_in_bulk(mal_ids: list[str] | None = None, anilis
             cache_docs = list(id_cache_collection.find({"mal_id": {"$in": mal_ids}}))
             mal_to_anilist = {str(doc["mal_id"]): str(doc["anilist_id"]) for doc in cache_docs if doc.get("anilist_id")}
         except Exception as e:
-            logging.error("Failed to fetch id_cache in bulk: %s", e)
+            logger.error("Failed to fetch id_cache in bulk: %s", type(e).__name__)
             mal_to_anilist = {}
 
         # Resolve any uncached MAL IDs via local MongoDB fribb_mappings database (zero external network latency)
@@ -179,7 +183,7 @@ async def fetch_anilist_details_in_bulk(mal_ids: list[str] | None = None, anilis
                     if m_id and al_id:
                         mal_to_anilist[m_id] = al_id
             except Exception as e:
-                logging.error("Failed to query fribb_mappings for bulk AniList details: %s", e)
+                logger.error("Failed to query fribb_mappings for bulk AniList details: %s", type(e).__name__)
 
             # 3. HTTP Fallback for any remaining unmapped IDs (e.g. brand new / niche anime not yet in Fribb)
             remaining_mal_ids = [mid for mid in uncached_mal_ids if mid not in mal_to_anilist]
@@ -193,7 +197,7 @@ async def fetch_anilist_details_in_bulk(mal_ids: list[str] | None = None, anilis
                         try:
                             await resolve_mal_to_kitsu(mid)
                         except Exception as ex:
-                            logging.warning("Tier 3 fallback failed for MAL ID %s: %s", mid, ex)
+                            logger.warning("Tier 3 fallback failed for MAL ID %s: %s", mid, type(ex).__name__)
 
                 await asyncio.gather(*[resolve_with_sem(mid) for mid in remaining_mal_ids])
 
@@ -204,7 +208,7 @@ async def fetch_anilist_details_in_bulk(mal_ids: list[str] | None = None, anilis
                         if doc.get("mal_id") and doc.get("anilist_id"):
                             mal_to_anilist[str(doc["mal_id"])] = str(doc["anilist_id"])
                 except Exception as e:
-                    logging.error("Failed to re-query id_cache after Tier 3 resolution: %s", e)
+                    logger.error("Failed to re-query id_cache after Tier 3 resolution: %s", type(e).__name__)
 
     target_al_ids = set(direct_al_ids)
     target_al_ids.update(mal_to_anilist.values())
@@ -235,7 +239,7 @@ async def fetch_anilist_details_in_bulk(mal_ids: list[str] | None = None, anilis
                 "bannerImage": doc.get("bannerImage") or "",
             }
     except Exception as e:
-        logging.error("Failed to read from anilist_airing_cache: %s", e)
+        logger.error("Failed to read from anilist_airing_cache: %s", type(e).__name__)
 
     # 2. Determine which IDs need to be fetched
     uncached_anilist_ids = [aid for aid in target_al_ids if aid not in cached_details]
@@ -286,7 +290,7 @@ async def fetch_anilist_details_in_bulk(mal_ids: list[str] | None = None, anilis
                     res = await anilist_api._gql(None, query, {"ids": [int(x) for x in chunk_ids if x.isdigit()]})
                     return res.get("data", {}).get("Page", {}).get("media", [])
                 except Exception as e:
-                    logging.error("AniList chunk query failed: %s", e)
+                    logger.error("AniList chunk query failed: %s", type(e).__name__)
                 return []
 
             tasks = [fetch_chunk(c) for c in chunks]
@@ -344,20 +348,24 @@ async def fetch_anilist_details_in_bulk(mal_ids: list[str] | None = None, anilis
                         upsert=True,
                     )
                 except Exception as e:
-                    logging.error("Failed to update anilist_airing_cache: %s", e)
+                    logger.error("Failed to update anilist_airing_cache: %s", type(e).__name__)
 
                 cached_details[str(aid)] = media
         except Exception as e:
-            logging.error("Failed bulk AniList query: %s", e)
+            logger.error("Failed bulk AniList query: %s", type(e).__name__)
 
     # 3. Map back to MAL IDs and AniList IDs
     result_details = {}
     for mid, aid in mal_to_anilist.items():
         if aid in cached_details:
             result_details[str(mid)] = cached_details[aid]
+            if namespaced:
+                result_details[f"mal:{mid}"] = cached_details[aid]
     for aid in target_al_ids:
         if aid in cached_details:
             result_details[str(aid)] = cached_details[aid]
+            if namespaced:
+                result_details[f"anilist:{aid}"] = cached_details[aid]
     return result_details
 
 
@@ -395,7 +403,7 @@ def schedule_watchlist_kitsu_resolution(unresolved_items: list[tuple]):
 
                     attach_simkl_id(kid, simkl_id)
             except Exception as e:
-                logging.debug("Background kitsu resolution failed for %s:%s: %s", site, ext_id, e)
+                logger.debug("Background kitsu resolution failed for %s:%s: %s", site, ext_id, type(e).__name__)
 
     try:
         loop = asyncio.get_running_loop()

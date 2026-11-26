@@ -2,12 +2,31 @@ import secrets
 
 from app.services.db import db, get_user
 from app.services.db.playback_grants import owns_account, remember_tracker_authority
+from app.services.db.users import insert_user, observed_user_fields, update_user_fields
 
 _LOGIN_PROVIDERS = {
     "find_user_by_mal_id": "mal",
     "find_user_by_anilist_id": "anilist",
     "find_user_by_simkl_id": "simkl",
 }
+_GRANT_FIELDS = {
+    "mal": ("mal_access_token", "mal_refresh_token", "mal_expires_at"),
+    "anilist": ("anilist_token",),
+    "simkl": ("simkl_access_token", "simkl_refresh_token", "simkl_expires_at", "simkl_token_version"),
+}
+
+
+def save_tracker_connection(provider: str, original: dict, updated: dict) -> bool:
+    if not original.get("uid"):
+        return insert_user(updated)
+    fields = {key: value for key, value in updated.items() if key not in original or original[key] != value}
+    removed = list(original.keys() - updated.keys())
+    expected = observed_user_fields(original, _GRANT_FIELDS[provider])
+    if "_id" in original:
+        expected["_id"] = original["_id"]
+    if "picture" in fields or "picture" in removed:
+        expected.update(observed_user_fields(original, ("picture",)))
+    return update_user_fields(original["uid"], fields, removed, expected=expected)
 
 
 def resolve_or_create_user(session_obj, tracker_id: str, find_by_tracker_func) -> tuple[str, dict]:
@@ -26,7 +45,9 @@ def resolve_or_create_user(session_obj, tracker_id: str, find_by_tracker_func) -
 
     if user_session and user_session.get("uid") and not user_session["uid"].startswith("guest_"):
         uid = user_session["uid"]
-        user = get_user(uid) or {}
+        user = get_user(uid)
+        if user is None:
+            raise LookupError("The linked user no longer exists")
         if provider and user:
             if owns_account(user, session_obj.get("playback_auth")):
                 remember_tracker_authority(uid, user, trusted_link=(provider, tracker_id))

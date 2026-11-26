@@ -1,14 +1,14 @@
 import asyncio
-import logging
 import time
 from datetime import UTC, datetime, timedelta
 
 import httpx
 
+from app.lib.log import get_logger
 from app.services.db import db
 from app.services.http import get_client
 
-logger = logging.getLogger(__name__)
+logger = get_logger("catalog")
 
 SUPPORTED_DUB_LANGUAGES = {
     "english": "English",
@@ -37,7 +37,7 @@ try:
     db.get_collection("dubbed_cache").create_index("language", unique=True)
     db.get_collection("dubbed_cache").create_index("expires_at", expireAfterSeconds=0)
 except Exception as exc:
-    logger.warning("Could not ensure index on dubbed_cache: %s", exc)
+    logger.warning("Could not ensure index on dubbed_cache: %s", type(exc).__name__)
 
 
 def normalize_dub_language(language: str | None) -> str:
@@ -102,7 +102,7 @@ async def get_dubbed_mal_ids(language: str = "english", force_refresh: bool = Fa
                 _MEMORY_DUB_CACHE[lang] = (now_ts, id_set)
                 return id_set
     except Exception as exc:
-        logger.warning("Error reading dubbed_cache for %s: %s", lang, exc)
+        logger.warning("Error reading dubbed_cache for %s: %s", lang, type(exc).__name__)
 
     # 3. Fetch from MyDubList
     url = MYDUBLIST_URL_TEMPLATE.format(language=lang)
@@ -140,7 +140,7 @@ async def get_dubbed_mal_ids(language: str = "english", force_refresh: bool = Fa
         else:
             logger.warning("MyDubList returned status %s for language %s", resp.status_code, lang)
     except Exception as exc:
-        logger.warning("Failed to fetch MyDubList for %s: %s", lang, exc)
+        logger.warning("Failed to fetch MyDubList for %s: %s", lang, type(exc).__name__)
 
     # 4. Fallback to existing stale MongoDB record if available
     if doc and doc.get("mal_ids"):
@@ -175,7 +175,7 @@ async def dub_sync_loop():
                     logger.warning("Error refreshing dub cache for %s: %s", lang, lang_err)
             logger.info("24-hour background dub database sync completed.")
         except Exception as e:
-            logger.warning("Error in background dub sync loop: %s", e)
+            logger.warning("Error in background dub sync loop: %s", type(e).__name__)
         await asyncio.sleep(86400)
 
 
@@ -184,7 +184,7 @@ def trigger_dub_sync_background():
     try:
         asyncio.create_task(dub_sync_loop())
     except Exception as e:
-        logger.warning("Could not launch background dub sync task: %s", e)
+        logger.warning("Could not launch background dub sync task: %s", type(e).__name__)
 
 
 async def is_anime_dubbed(mal_id: int | str | None, language: str = "english") -> bool:

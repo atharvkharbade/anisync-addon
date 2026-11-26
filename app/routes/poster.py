@@ -1,16 +1,19 @@
 import asyncio
 import io
-import logging
 import os
 import urllib.parse
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 from quart import Blueprint, Response, abort, redirect, request
 
+from app.lib.log import get_logger
 from app.routes.utils import is_valid_user_id, rate_limit
 from app.services.http import get_client
 
 # Guard against decompression bomb DoS attacks (cap max image dimension at 25MP)
+logger = get_logger("meta")
+
+
 Image.MAX_IMAGE_PIXELS = 25_000_000
 
 poster_bp = Blueprint("poster", __name__)
@@ -123,6 +126,7 @@ def _render_modified_poster_sync(
         draw_mal = "mal" in trackers or "both" in trackers
         draw_al = "anilist" in trackers or "both" in trackers
         draw_simkl = "simkl" in trackers
+        draw_kitsu = "kitsu" in trackers
 
         assets_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets")
         resample_filter = Image.Resampling.LANCZOS if hasattr(Image, "Resampling") else Image.LANCZOS
@@ -205,6 +209,8 @@ def _render_modified_poster_sync(
                 tracker_names.append("AL")
             if draw_simkl:
                 tracker_names.append("Simkl")
+            if draw_kitsu:
+                tracker_names.append("Kitsu")
 
             bot_text = " • ".join(tracker_names) if tracker_names else ("NEWLY RELEASED" if badge_type == "movie" else "NEW EPISODE")
 
@@ -286,6 +292,10 @@ def _render_modified_poster_sync(
                 p = os.path.join(assets_dir, "simkl_logo.png")
                 if os.path.exists(p):
                     logos.append(Image.open(p).convert("RGBA").resize((logo_w, logo_h), resample_filter))
+            if draw_kitsu:
+                p = os.path.join(assets_dir, "kitsu_logo.png")
+                if os.path.exists(p):
+                    logos.append(Image.open(p).convert("RGBA").resize((logo_w, logo_h), resample_filter))
 
             total_logos_w = len(logos) * logo_w + (len(logos) - 1) * logo_gap if logos else 0
             total_w = total_logos_w + text_gap + text_w if total_logos_w > 0 else text_w
@@ -308,7 +318,7 @@ def _render_modified_poster_sync(
         final_img = Image.alpha_composite(bg, combined).convert("RGB")
 
     except Exception as ex:
-        logging.error("Failed to dynamically draw overlay: %s. Falling back to solid white bar.", ex)
+        logger.error("Failed to dynamically draw overlay: %s. Falling back to solid white bar.", type(ex).__name__)
         fall_h = max(26, int(35 * scale))
         draw.rectangle([(0, int(h - fall_h)), (w, h)], fill=(255, 255, 255, 255))
         combined = Image.alpha_composite(img, overlay)
@@ -386,16 +396,16 @@ async def serve_modified_poster(user_id: str, media_id: str):
         client = get_client()
         resp = await client.get(original_url, timeout=8, follow_redirects=True)
         if resp.status_code != 200:
-            logging.warning("Failed to fetch original poster from CDN (status %s)", resp.status_code)
+            logger.warning("Failed to fetch original poster from CDN (status %s)", resp.status_code)
             return redirect(original_url)
 
         # Validate final URL destination after redirects to prevent SSRF
         if not is_trusted_url(str(resp.url)):
-            logging.warning("Poster redirected to untrusted destination")
+            logger.warning("Poster redirected to untrusted destination")
             return redirect(original_url)
 
         if len(resp.content) > 10 * 1024 * 1024:
-            logging.warning("Poster image from CDN exceeds 10MB limit (%d bytes)", len(resp.content))
+            logger.warning("Poster image from CDN exceeds 10MB limit (%d bytes)", len(resp.content))
             return redirect(original_url)
 
         tracker = request.args.get("tracker", "").lower()
@@ -412,7 +422,7 @@ async def serve_modified_poster(user_id: str, media_id: str):
         return response
 
     except Exception as e:
-        logging.error("Poster fetch or overlay failed: %s", type(e).__name__)
+        logger.error("Poster fetch or overlay failed: %s", type(e).__name__)
         return redirect(original_url)
 
 
@@ -439,11 +449,11 @@ async def serve_framed_background(user_id: str, media_id: str):
 
         # Validate final URL destination after redirects to prevent SSRF
         if not is_trusted_url(str(resp.url)):
-            logging.warning("Background redirected to untrusted destination")
+            logger.warning("Background redirected to untrusted destination")
             return redirect(original_url)
 
         if len(resp.content) > 10 * 1024 * 1024:
-            logging.warning("Background image from CDN exceeds 10MB limit (%d bytes)", len(resp.content))
+            logger.warning("Background image from CDN exceeds 10MB limit (%d bytes)", len(resp.content))
             return redirect(original_url)
 
         # Offload CPU-bound Pillow transformation to worker thread
@@ -458,6 +468,6 @@ async def serve_framed_background(user_id: str, media_id: str):
         return response
 
     except Exception as e:
-        logging.error("Background fetch or framing failed: %s", type(e).__name__)
+        logger.error("Background fetch or framing failed: %s", type(e).__name__)
         return redirect(original_url)
 

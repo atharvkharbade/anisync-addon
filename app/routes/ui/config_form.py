@@ -1,20 +1,19 @@
 import asyncio
 import json
-import logging
-import sys
 from copy import deepcopy
 from datetime import UTC, datetime
-from secrets import token_hex
+from secrets import token_hex, token_urlsafe
 
-from quart import flash, has_request_context, request
+from quart import flash, has_request_context, redirect, request, session, url_for
 
 from app.lib.addon_url import manifest_url as build_manifest_url
-from app.lib.simkl_credentials import SIMKL_V2_GRANT_FIELDS
+from app.lib.catalog_defaults import DISCOVERY_CATALOG_IDS
+from app.lib.log import get_logger
 from app.routes.catalog.sorting import get_allowed_sorts_for_catalog
-from app.services.db import invalidate_user_watchlist_cache
-from app.services.db import store_user as _db_store_user
+from app.services.db import invalidate_user_watchlist_cache, users_collection
 from app.services.db.events import clear_user_events
-from app.services.db.kitsu_grants import KITSU_CATALOGS, KITSU_PROFILE_FIELDS, get_kitsu_grant
+from app.services.db.kitsu_grants import KITSU_CATALOGS, get_kitsu_grant
+from app.services.db.users import observed_user_fields, user_document_selector
 from app.services.progress_sync import tracking_threshold
 from app.services.recommendations.slots import (
     LEGACY_LIKED_ID,
@@ -26,56 +25,8 @@ from app.services.recommendations.slots import (
 
 from .validation import check_gemini_api_key_valid
 
+logger = get_logger("http")
 
-def store_user(user):
-    ui_mod = sys.modules.get("app.routes.ui")
-    if ui_mod and hasattr(ui_mod, "store_user"):
-        return ui_mod.store_user(user)
-    return _db_store_user(user)
-
-
-# Token and profile state that background code (token refresh, auth error counters, profile sync) may
-# change while this form request is in flight; the form never edits these, so the full-document save must not roll them back.
-_TRACKER_AUTH_FIELDS = tuple(
-    f"{p}_{f}"
-    for p, fields in (
-        ("mal", ("access_token", "refresh_token", "expires_at")),
-        ("anilist", ("token", "id")),
-        ("simkl", ("access_token",)),
-    )
-    for f in fields
-) + tuple(
-    f"{p}_{f}"
-    for p in ("mal", "anilist", "simkl")
-    for f in ("token_expired", "expired_at", "consecutive_auth_errors", "last_auth_error_at")
-) + (
-    # Written by the background profile sync that the same configure request starts
-    "name", "picture", "mal_picture", "anilist_username", "anilist_picture",
-    "simkl_username", "simkl_avatar", "last_profile_sync",
-) + KITSU_PROFILE_FIELDS
-_SERVER_OWNED_FIELDS = ("last_sync",) + SIMKL_V2_GRANT_FIELDS + tuple(
-    f"{tracker}_refresh_lock_{field}"
-    for tracker in ("mal", "anilist", "simkl")
-    for field in ("until", "owner")
-)
-
-
-def _keep_latest_tracker_auth_state(user: dict) -> None:
-    try:
-        from app.services.db import users_collection
-
-        fields = _TRACKER_AUTH_FIELDS + _SERVER_OWNED_FIELDS
-        latest = users_collection.find_one({"uid": str(user.get("uid"))}, dict.fromkeys(fields, 1))
-    except Exception as e:
-        logging.warning("Could not re-read tracker auth state before saving settings: %s", e)
-        return
-    if not latest:
-        return
-    for field in fields:
-        if field in latest:
-            user[field] = latest[field]
-        else:
-            user.pop(field, None)
 
 POSSIBLE_CATS = [
     "anisync_search",
@@ -104,13 +55,7 @@ POSSIBLE_CATS = [
     "anisync_rec",
     "anisync_loved",
     *SLOT_IDS,
-    "anisync_spotlight",
-    "anisync_schedule",
-    "anisync_seasonal",
-    "anisync_trending",
-    "anisync_top_airing",
-    "anisync_highest_rated",
-    "anisync_most_popular",
+    *DISCOVERY_CATALOG_IDS,
 ]
 
 _MANIFEST_CATALOG_FIELDS = (
@@ -120,11 +65,223 @@ _MANIFEST_CATALOG_FIELDS = (
     "anilist_enabled", "simkl_enabled", "kitsu_enabled",
 )
 
+_PREFERENCE_FIELDS = (
+    "kitsu_enabled", "kitsu_sync_progress", "mal_enabled", "mal_sync_progress", "anilist_enabled",
+    "anilist_sync_progress", "simkl_enabled", "simkl_sync_progress", "combine_watchlists",
+    "tracking_events_enabled", "tracking_events_revision", "tracking_events_threshold", "sync_unlisted",
+    "enable_new_episodes_badge", "sort_by_new_episodes", "enable_catalogs", "enable_search", "rpdb_in_search",
+    "show_filler_tags", "hide_nsfw", "show_watched_tags", "show_tracking_in_synopsis", "show_airing_in_synopsis",
+    "title_language", "metadata_language", "metadata_provider", "meta_synopsis_provider", "meta_episodes_provider",
+    "meta_poster_provider", "meta_backdrop_provider", "meta_artwork_provider", "meta_airing_provider",
+    "rec_item_slots", "enable_recommendations", "recommendations_filter_watched", "enable_ai_recommendations",
+    "enable_discovery_catalogs", "enable_dubbed_catalogs", "dubbed_language", "poster_provider", "badge_style",
+    "top_poster_key", "custom_poster_pattern", "ai_provider", "rpdb_api_key", "rpdb_key_valid",
+    "rpdb_key_last_checked", "top_key_valid", "gemini_api_key", "gemini_key_valid",
+    "deepseek_api_key", "deepseek_key_valid", "fanart_personal_key", "fanart_key_valid",
+    "rec_excluded_movie_genres", "rec_excluded_series_genres", "manifest_token", "allow_legacy_uid",
+)
+_KEY_VALIDITY_FIELDS = {
+    "rpdb_api_key": ("rpdb_key_valid", "rpdb_key_last_checked"),
+    "top_poster_key": ("top_key_valid",),
+    "gemini_api_key": ("gemini_key_valid",),
+    "deepseek_api_key": ("deepseek_key_valid",),
+    "fanart_personal_key": ("fanart_key_valid",),
+}
+_CLEARABLE_FIELDS = (*_KEY_VALIDITY_FIELDS, "custom_poster_pattern")
+_CATALOG_FIELDS = ("catalogs", "catalogs_order", "catalog_configs", "rec_slots_migrated", "rec_item_slots", "enable_search")
 
-async def handle_configure_form(user: dict, form) -> dict | None:
+
+def _apply_catalog_config(catalog_id, config, posted):
+    if posted.get("shape") in ("poster", "landscape"):
+        config["shape"] = posted["shape"]
+    if catalog_id in SLOT_IDS:
+        config.pop("title", None)
+    elif "title" in posted and isinstance(posted["title"], str):
+        title = posted["title"].strip()
+        if title:
+            config["title"] = title
+        else:
+            config.pop("title", None)
+    if posted.get("placement") in ("all", "discover_only"):
+        config["placement"] = posted["placement"]
+    if "poster_art" in posted:
+        if posted["poster_art"] in (False, "false", "off"):
+            config["poster_art"] = False
+        else:
+            config.pop("poster_art", None)
+    if "sort_by" in posted:
+        sort_by = posted["sort_by"]
+        if sort_by != "default" and sort_by in get_allowed_sorts_for_catalog(catalog_id):
+            config["sort_by"] = sort_by
+            config["sort_order"] = "asc" if posted.get("sort_order") == "asc" else "desc"
+        else:
+            config.pop("sort_by", None)
+            config.pop("sort_order", None)
+    elif posted.get("sort_order") in ("asc", "desc") and config.get("sort_by"):
+        config["sort_order"] = posted["sort_order"]
+    for flag in ("shuffle", "dubbed"):
+        if isinstance(posted.get(flag), bool):
+            config[flag] = posted[flag]
+    if posted.get("audio") in ("dubbed", "all"):
+        config["audio"] = posted["audio"]
+    if "dub_language" in posted and isinstance(posted["dub_language"], str):
+        language = posted["dub_language"].strip().lower()
+        if language in ("english", "spanish", "german", "french", "italian", "portuguese"):
+            config["dub_language"] = language
+        else:
+            config.pop("dub_language", None)
+
+
+def _catalog_form_changes(user, form, edit_kitsu):
+    normalized = normalize_slot_settings(user, for_configure=True)
+    raw_order = [part.strip() for part in (form.get("sorted_catalogs") or "").split(",") if part.strip()]
+    possible = [cat for cat in POSSIBLE_CATS if edit_kitsu or cat not in KITSU_CATALOGS]
+    submitted = [cat for cat in expand_slot_ids(raw_order, SLOT_IDS) if cat in possible]
+    submitted.extend(cat for cat in possible if cat not in submitted and f"cat_{cat}" in form)
+    enabled = [
+        cat for cat in submitted
+        if (cat in SLOT_IDS and LEGACY_LIKED_ID in raw_order and cat not in raw_order and form.get("cat_anisync_liked"))
+        or form.get(f"cat_{cat}")
+    ]
+    order = list(submitted)
+    for old, new in ((normalized.get("catalogs"), enabled), (normalized.get("catalogs_order"), order)):
+        # Rows omitted from the editor can belong to another tracker or a newer client.
+        for index, catalog_id in enumerate(old or []):
+            if catalog_id not in submitted and catalog_id not in new:
+                new.insert(index, catalog_id)
+    order.extend(cat for cat in possible if cat not in order)
+
+    configs = deepcopy(normalized["catalog_configs"])
+    try:
+        posted = json.loads(form.get("catalog_configs") or "{}")
+    except (ValueError, TypeError):
+        posted = {}
+    if isinstance(posted, dict):
+        for catalog_id, prefs in posted.items():
+            if catalog_id in possible and isinstance(prefs, dict):
+                existing = configs.get(catalog_id)
+                config = existing.copy() if isinstance(existing, dict) else {}
+                _apply_catalog_config(catalog_id, config, prefs)
+                if config or isinstance(existing, dict):
+                    configs[catalog_id] = config
+    for catalog_id in possible:
+        shape = (form.get(f"shape_{catalog_id}") or "").strip().lower()
+        if shape in ("landscape", "poster"):
+            if not isinstance(configs.get(catalog_id), dict):
+                configs[catalog_id] = {}
+            configs[catalog_id]["shape"] = shape
+
+    change = {
+        "catalogs": enabled,
+        "catalogs_order": order,
+        "catalog_configs": configs,
+        "rec_slots_migrated": True,
+        "rec_item_slots": normalized["rec_item_slots"],
+    }
+    if "cat_anisync_search" in form:
+        change["enable_search"] = "anisync_search" in enabled
+    return change
+
+
+def _merge_catalog_configs(current, original, desired):
+    merged = deepcopy(current or {})
+    for catalog_id, prefs in desired.items():
+        prior = original.get(catalog_id)
+        if prefs == prior or not isinstance(prefs, dict):
+            continue
+        prior = prior if isinstance(prior, dict) else {}
+        latest = merged.get(catalog_id)
+        latest = latest.copy() if isinstance(latest, dict) else {}
+        for field, value in prefs.items():
+            if field not in prior or prior[field] != value:
+                latest[field] = value
+        for field in prior.keys() - prefs.keys():
+            latest.pop(field, None)
+        merged[catalog_id] = latest
+    return merged
+
+
+def _save_preferences(original, draft, form, edit_kitsu, migrated):
+    identity = user_document_selector(original)
+    set_fields = {
+        field: draft[field] for field in _PREFERENCE_FIELDS
+        if field in draft and (field not in original or original[field] != draft[field])
+    }
+    unset_fields = {
+        field: "" for field in _CLEARABLE_FIELDS
+        if field in form and draft.get(field) == "" and (field in original or field in set_fields)
+    }
+    if "rpdb_api_key" in form and not draft.get("rpdb_api_key"):
+        set_fields.pop("rpdb_key_last_checked", None)
+        if "rpdb_key_last_checked" in original:
+            unset_fields["rpdb_key_last_checked"] = ""
+    for field in unset_fields:
+        set_fields.pop(field, None)
+    expected = []
+    if migrated:
+        expected.extend(("manifest_token", "allow_legacy_uid"))
+    if "tracking_events_enabled" in form:
+        expected.extend(("tracking_events_enabled", "tracking_events_revision"))
+    if edit_kitsu and ("sorted_catalogs" in form or any(field in form for field in ("kitsu_enabled", "kitsu_sync_progress"))):
+        expected.append("kitsu_link_id")
+    for key, validity_fields in _KEY_VALIDITY_FIELDS.items():
+        if key in set_fields or key in unset_fields or any(f in set_fields for f in validity_fields):
+            expected.append(key)
+    protected = observed_user_fields(original, expected)
+
+    catalog_change = _catalog_form_changes(draft, form, edit_kitsu) if "sorted_catalogs" in form else None
+    current = original
+    for _ in range(3):
+        selector = {**identity, **protected}
+        values = dict(set_fields)
+        if catalog_change is not None:
+            if current is original:
+                catalog_values = catalog_change
+            else:
+                catalog_values = _catalog_form_changes({**current, **set_fields}, form, edit_kitsu)
+                if original.get("catalogs") is not None and current.get("catalogs") is not None:
+                    prior = set(expand_slot_ids(original["catalogs"], SLOT_IDS))
+                    latest = expand_slot_ids(current["catalogs"], SLOT_IDS)
+                    submitted = set(catalog_change["catalogs"])
+                    selected = (set(latest) - (prior - submitted)) | (submitted - prior)
+                    catalog_values["catalogs"] = [
+                        cat for cat in dict.fromkeys([*catalog_values["catalogs_order"], *latest]) if cat in selected
+                    ]
+                catalog_values["catalog_configs"] = _merge_catalog_configs(
+                    current.get("catalog_configs"), original.get("catalog_configs") or {}, catalog_change["catalog_configs"]
+                )
+            values.update({key: value for key, value in catalog_values.items() if key not in current or current[key] != value})
+            selector.update(observed_user_fields(current, _CATALOG_FIELDS))
+        update = {}
+        if values:
+            update["$set"] = values
+        if unset_fields:
+            update["$unset"] = unset_fields
+        if not update:
+            saved = users_collection.find_one(selector)
+            if saved is not None:
+                return saved, 200
+        else:
+            result = users_collection.update_one(selector, update)
+            if not result.acknowledged:
+                return None, 503
+            if result.matched_count:
+                saved = users_collection.find_one(identity)
+                return (saved, 200) if saved is not None else (None, 401)
+
+        current = users_collection.find_one(identity)
+        if current is None:
+            return None, 401
+        if catalog_change is None or observed_user_fields(current, expected) != protected:
+            return None, 409
+    return None, 409
+
+
+async def handle_configure_form(loaded_user: dict, form):
     """Processes the configure form submission and returns a JSON response if AJAX, or None."""
+    user = loaded_user.copy()
     uid = user["uid"]
-    old_catalogs = deepcopy(tuple(user.get(key) for key in _MANIFEST_CATALOG_FIELDS))
+    old_catalogs = tuple(loaded_user.get(key) for key in _MANIFEST_CATALOG_FIELDS)
     kitsu_link_id = user.get("kitsu_link_id")
     edit_kitsu = bool(
         kitsu_link_id and form.get("kitsu_prefs_link_id") == kitsu_link_id and get_kitsu_grant(user, {"_id": 1})
@@ -219,121 +376,6 @@ async def handle_configure_form(user: dict, form) -> dict | None:
     if "rec_item_slots" in form and not user.get("is_guest"):
         user["rec_item_slots"] = slot_count(form.get("rec_item_slots"))
 
-    # Save visible catalogs selection list in custom sorted order
-    if "sorted_catalogs" in form:
-        sorted_input = form.get("sorted_catalogs") or ""
-        raw_order = [x.strip() for x in sorted_input.split(",") if x.strip()]
-        sorted_ids = expand_slot_ids(raw_order, SLOT_IDS)
-        legacy_enabled = LEGACY_LIKED_ID in raw_order and bool(form.get("cat_anisync_liked"))
-        user.update(normalize_slot_settings(user, for_configure=True))
-
-        def checked(cat):
-            if cat in SLOT_IDS and cat not in raw_order:
-                if LEGACY_LIKED_ID in raw_order:
-                    return legacy_enabled
-                return cat in (user.get("catalogs") or [])
-            return bool(form.get(f"cat_{cat}"))
-
-        possible_cats = POSSIBLE_CATS if edit_kitsu else [cat for cat in POSSIBLE_CATS if cat not in KITSU_CATALOGS]
-        old_order = user.get("catalogs_order") or []
-        user["catalogs_order"] = [cat for cat in sorted_ids if cat in possible_cats]
-        for cat in possible_cats:
-            if cat not in user["catalogs_order"]:
-                user["catalogs_order"].append(cat)
-
-        enabled_list = []
-        if not edit_kitsu:
-            for position, cat in enumerate(old_order):
-                if cat in KITSU_CATALOGS:
-                    user["catalogs_order"].insert(position, cat)
-
-        for cat in sorted_ids:
-            if cat in possible_cats and checked(cat):
-                enabled_list.append(cat)
-
-        for cat in possible_cats:
-            if cat not in enabled_list and checked(cat):
-                enabled_list.append(cat)
-
-        if not edit_kitsu:
-            for position, cat in enumerate(user.get("catalogs") or []):
-                if cat in KITSU_CATALOGS:
-                    enabled_list.insert(position, cat)
-        user["catalogs"] = enabled_list
-        if "cat_anisync_search" in form:
-            user["enable_search"] = "anisync_search" in enabled_list
-
-        # Save per-catalog custom configurations
-        catalog_configs = user.get("catalog_configs", {}) or {}
-
-        raw_configs_str = form.get("catalog_configs")
-        if raw_configs_str:
-            try:
-                parsed_configs = json.loads(raw_configs_str)
-                if isinstance(parsed_configs, dict):
-                    for cat_id, cfg in parsed_configs.items():
-                        if not isinstance(cfg, dict) or (cat_id in KITSU_CATALOGS and not edit_kitsu):
-                            continue
-                        if cat_id not in catalog_configs:
-                            catalog_configs[cat_id] = {}
-                        catalog_configs[cat_id].update(cfg)
-
-                        if "shape" in cfg and cfg["shape"] in ["poster", "landscape"]:
-                            catalog_configs[cat_id]["shape"] = cfg["shape"]
-                        if cat_id in SLOT_IDS:
-                            catalog_configs[cat_id].pop("title", None)
-                        elif "title" in cfg:
-                            title_val = str(cfg["title"]).strip()
-                            if title_val:
-                                catalog_configs[cat_id]["title"] = title_val
-                            else:
-                                catalog_configs[cat_id].pop("title", None)
-                        if "placement" in cfg and cfg["placement"] in ["all", "discover_only"]:
-                            catalog_configs[cat_id]["placement"] = cfg["placement"]
-                        if "poster_art" in cfg:
-                            art_val = cfg.get("poster_art")
-                            if art_val is False or art_val == "false" or art_val == "off":
-                                catalog_configs[cat_id]["poster_art"] = False
-                            else:
-                                catalog_configs[cat_id].pop("poster_art", None)
-
-                        if "sort_by" in cfg:
-                            sort_by = cfg.get("sort_by", "default")
-                            sort_order = cfg.get("sort_order", "desc")
-                            allowed = get_allowed_sorts_for_catalog(cat_id)
-                            if sort_by != "default" and sort_by in allowed:
-                                catalog_configs[cat_id]["sort_by"] = sort_by
-                                catalog_configs[cat_id]["sort_order"] = sort_order
-                            else:
-                                catalog_configs[cat_id].pop("sort_by", None)
-                                catalog_configs[cat_id].pop("sort_order", None)
-                        if "shuffle" in cfg:
-                            catalog_configs[cat_id]["shuffle"] = bool(cfg["shuffle"])
-                        if "dubbed" in cfg:
-                            catalog_configs[cat_id]["dubbed"] = bool(cfg["dubbed"])
-                        if "audio" in cfg:
-                            catalog_configs[cat_id]["audio"] = "dubbed" if cfg.get("audio") == "dubbed" else "all"
-                        if "dub_language" in cfg:
-                            lang_val = str(cfg.get("dub_language", "")).strip().lower()
-                            if lang_val in ["english", "spanish", "german", "french", "italian", "portuguese"]:
-                                catalog_configs[cat_id]["dub_language"] = lang_val
-                            else:
-                                catalog_configs[cat_id].pop("dub_language", None)
-            except Exception as e:
-                logging.error("Failed to parse catalog_configs: %s", e)
-
-        for cat in POSSIBLE_CATS:
-            shape_val = form.get(f"shape_{cat}")
-            if shape_val:
-                val = shape_val.strip().lower()
-                if val in ["landscape", "poster"]:
-                    if cat not in catalog_configs:
-                        catalog_configs[cat] = {}
-                    catalog_configs[cat]["shape"] = val
-
-        user["catalog_configs"] = catalog_configs
-        user["rec_slots_migrated"] = True
-
     if "enable_recommendations" in form:
         user["enable_recommendations"] = form.get("enable_recommendations") == "true"
     if "recommendations_filter_watched" in form:
@@ -353,8 +395,6 @@ async def handle_configure_form(user: dict, form) -> dict | None:
         user["poster_provider"] = form.get("poster_provider", "none").strip()
     if "badge_style" in form:
         user["badge_style"] = form.get("badge_style", "modern").strip()
-    if "top_poster_key" in form:
-        user["top_poster_key"] = form.get("top_poster_key", "").strip()
     if "custom_poster_pattern" in form:
         user["custom_poster_pattern"] = form.get("custom_poster_pattern", "").strip()
 
@@ -364,8 +404,9 @@ async def handle_configure_form(user: dict, form) -> dict | None:
     fanart_task = None
     deepseek_task = None
     rpdb_key = user.get("rpdb_api_key", "")
-    gemini_key = user.get("gemini_api_key", "")
-    deepseek_key = user.get("deepseek_api_key", "")
+    # Use the submitted values for the legacy default when the switch itself is absent.
+    gemini_key = (form.get("gemini_api_key", user.get("gemini_api_key")) or "").strip()
+    deepseek_key = (form.get("deepseek_api_key", user.get("deepseek_api_key")) or "").strip()
     fanart_key = user.get("fanart_personal_key", "")
 
     if "ai_provider" in form:
@@ -374,6 +415,8 @@ async def handle_configure_form(user: dict, form) -> dict | None:
 
     if "rpdb_api_key" in form:
         rpdb_key = form.get("rpdb_api_key", "").strip()
+        if rpdb_key != user.get("rpdb_api_key", ""):
+            user["rpdb_key_valid"] = False
         user["rpdb_api_key"] = rpdb_key
         if rpdb_key:
             from app.services.poster import validate_rpdb_api_key
@@ -385,6 +428,8 @@ async def handle_configure_form(user: dict, form) -> dict | None:
 
     if "top_poster_key" in form:
         top_key = form.get("top_poster_key", "").strip()
+        if top_key != user.get("top_poster_key", ""):
+            user["top_key_valid"] = False
         user["top_poster_key"] = top_key
         if top_key:
             from app.services.poster import validate_top_poster_api_key
@@ -399,7 +444,8 @@ async def handle_configure_form(user: dict, form) -> dict | None:
     )
 
     if "gemini_api_key" in form:
-        gemini_key = form.get("gemini_api_key", "").strip()
+        if gemini_key != user.get("gemini_api_key", ""):
+            user["gemini_key_valid"] = False
         user["gemini_api_key"] = gemini_key
         if gemini_key and ai_recs_active:
             gemini_task = check_gemini_api_key_valid(gemini_key)
@@ -407,7 +453,8 @@ async def handle_configure_form(user: dict, form) -> dict | None:
             user["gemini_key_valid"] = False
 
     if "deepseek_api_key" in form:
-        deepseek_key = form.get("deepseek_api_key", "").strip()
+        if deepseek_key != user.get("deepseek_api_key", ""):
+            user["deepseek_key_valid"] = False
         user["deepseek_api_key"] = deepseek_key
         if deepseek_key and ai_recs_active:
             from .validation import check_deepseek_api_key_valid
@@ -418,6 +465,8 @@ async def handle_configure_form(user: dict, form) -> dict | None:
 
     if "fanart_personal_key" in form:
         fanart_key = form.get("fanart_personal_key", "").strip()
+        if fanart_key != user.get("fanart_personal_key", ""):
+            user["fanart_key_valid"] = False
         user["fanart_personal_key"] = fanart_key
         if fanart_key:
             from .validation import check_fanart_api_key_valid
@@ -463,27 +512,37 @@ async def handle_configure_form(user: dict, form) -> dict | None:
             fanart_res = results[idx]
             user["fanart_key_valid"] = fanart_res[0] if isinstance(fanart_res, (list, tuple)) else bool(fanart_res)
 
-    if "rec_excluded_movie_genres" in form:
+    if form.get("rec_excluded_movie_genres__present") == "1" or "rec_excluded_movie_genres" in form:
         user["rec_excluded_movie_genres"] = form.getlist("rec_excluded_movie_genres")
-    if "rec_excluded_series_genres" in form:
+    if form.get("rec_excluded_series_genres__present") == "1" or "rec_excluded_series_genres" in form:
         user["rec_excluded_series_genres"] = form.getlist("rec_excluded_series_genres")
 
     migrated = False
     if not user.get("manifest_token") or user.get("allow_legacy_uid", True):
-        import secrets
-        user["manifest_token"] = user.get("manifest_token") or secrets.token_urlsafe(16)
+        user["manifest_token"] = user.get("manifest_token") or token_urlsafe(16)
         user["allow_legacy_uid"] = False
         migrated = True
 
-    _keep_latest_tracker_auth_state(user)
-    # TODO(phase-6): Use field updates. A concurrent write after this re-read can still be lost in replace_one.
-    saved = store_user(user)
-    if saved and not user.get("is_guest") and old_catalogs != tuple(user.get(key) for key in _MANIFEST_CATALOG_FIELDS):
+    try:
+        user, status = _save_preferences(loaded_user, user, form, edit_kitsu, migrated)
+    except Exception as error:
+        logger.warning("Could not write configure preferences: %s", type(error).__name__)
+        status = 503
+    if status != 200:
+        return await _configure_save_error(status)
+
+    loaded_user.clear()
+    loaded_user.update(user)
+
+    if not user.get("is_guest") and old_catalogs != tuple(user.get(key) for key in _MANIFEST_CATALOG_FIELDS):
         from app.services.stremio_catalog_push import request_push
 
         request_push(str(uid))
-    if disable_tracking and saved:
-        await asyncio.to_thread(clear_user_events, str(uid), previous_consent)
+    if disable_tracking:
+        try:
+            await asyncio.to_thread(clear_user_events, str(uid), previous_consent)
+        except Exception as error:
+            logger.warning("Could not clear old playback events: %s", type(error).__name__)
     invalidate_user_watchlist_cache(uid)
 
     from config import Config
@@ -496,6 +555,13 @@ async def handle_configure_form(user: dict, form) -> dict | None:
 
         trigger_recommendation_update_background(uid, force=True)
 
+    deepseek_valid = user.get("deepseek_key_valid") if deepseek_task and user.get("deepseek_api_key") == deepseek_key else None
+    fanart_valid = user.get("fanart_key_valid") if fanart_task and user.get("fanart_personal_key") == fanart_key else None
+    rpdb_key = user.get("rpdb_api_key", "")
+    gemini_key = user.get("gemini_api_key", "")
+    deepseek_key = user.get("deepseek_api_key", "")
+    fanart_key = user.get("fanart_personal_key", "")
+    ai_recs_active = user.get("enable_ai_recommendations", bool(gemini_key or deepseek_key))
     current_poster_provider = user.get("poster_provider", "none")
     top_key = user.get("top_poster_key", "")
     validation_failed_msg = []
@@ -512,10 +578,6 @@ async def handle_configure_form(user: dict, form) -> dict | None:
     if user.get("meta_backdrop_provider") == "fanarttv" and fanart_key and not user.get("fanart_key_valid", False):
         validation_failed_msg.append("Invalid Fanart.tv API key")
 
-    is_json = False
-    if has_request_context():
-        is_json = request.headers.get("Accept") == "application/json" or request.headers.get("X-Requested-With") == "XMLHttpRequest"
-
     success_msg = (
         "Your addon URL has changed for security. Click <strong class=\"text-white fw-bold\">Direct Install</strong> to re-add it in your app!"
         if migrated
@@ -523,35 +585,59 @@ async def handle_configure_form(user: dict, form) -> dict | None:
     )
 
     if validation_failed_msg:
-        msg_str = " & ".join(validation_failed_msg)
-        if is_json:
-            return {
-                "status": "warning",
-                "message": f"Preferences saved, but: {msg_str}",
-                "migrated": migrated,
-                "manifest_token": user.get("manifest_token") or uid,
-                "manifest_url": manifest_url,
-                "manifest_magnet": manifest_magnet,
-                "rpdb_valid": user.get("rpdb_key_valid", False),
-                "top_valid": user.get("top_key_valid", False),
-                "gemini_valid": user.get("gemini_key_valid", False),
-            }
-        if has_request_context():
-            await flash(f"Preferences saved, but: {msg_str}", "warning")
+        message = "Preferences saved, but: " + " & ".join(validation_failed_msg)
+        status = "warning"
     else:
-        if is_json:
-            return {
-                "status": "success",
-                "message": success_msg,
-                "migrated": migrated,
-                "manifest_token": user.get("manifest_token") or uid,
-                "manifest_url": manifest_url,
-                "manifest_magnet": manifest_magnet,
-                "rpdb_valid": user.get("rpdb_key_valid", False),
-                "top_valid": user.get("top_key_valid", False),
-                "gemini_valid": user.get("gemini_key_valid", False),
-            }
-        if has_request_context():
-            await flash(success_msg, "success")
+        message = success_msg
+        status = "success"
 
+    if _wants_json():
+        return _configure_save_payload(
+            user, uid, status, message, migrated, manifest_url, manifest_magnet,
+            deepseek_valid=deepseek_valid, fanart_valid=fanart_valid,
+        )
+    if has_request_context():
+        await flash(message, status)
     return None
+
+
+def _wants_json() -> bool:
+    return has_request_context() and (
+        request.headers.get("Accept") == "application/json"
+        or request.headers.get("X-Requested-With") == "XMLHttpRequest"
+        or request.is_json
+    )
+
+
+async def _configure_save_error(status):
+    messages = {
+        401: "User not found. Please log in again.",
+        409: "Settings changed elsewhere, reload and try again.",
+        503: "Could not save preferences. Please try again.",
+    }
+    if not has_request_context():
+        return {"status": "error", "message": messages[status]}, status
+    if status == 401:
+        session.pop("user", None)
+    if _wants_json():
+        return {"status": "error", "message": messages[status]}, status
+    await flash(messages[status], "danger")
+    return redirect(url_for("ui.index" if status == 401 else "ui.configure"))
+
+
+def _configure_save_payload(
+    user, uid, status, message, migrated, manifest_url, manifest_magnet, *, deepseek_valid, fanart_valid
+):
+    return {
+        "status": status,
+        "message": message,
+        "migrated": migrated,
+        "manifest_token": user.get("manifest_token") or uid,
+        "manifest_url": manifest_url,
+        "manifest_magnet": manifest_magnet,
+        "rpdb_valid": user.get("rpdb_key_valid", False),
+        "top_valid": user.get("top_key_valid", False),
+        "gemini_valid": user.get("gemini_key_valid", False),
+        "deepseek_valid": deepseek_valid,
+        "fanart_valid": fanart_valid,
+    }

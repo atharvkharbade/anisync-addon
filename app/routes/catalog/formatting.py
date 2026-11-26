@@ -1,9 +1,12 @@
 import asyncio
 import datetime
 import html
-import logging
 import re
 import urllib.parse
+
+from app.lib.log import get_logger
+
+logger = get_logger("catalog")
 
 
 def _parse_stremio_filters(extras: str) -> dict:
@@ -206,7 +209,7 @@ def prefetch_simkl_cache_titles(shows: list[dict], title_lang: str | None) -> di
                     results[f"kitsu_{kid}"] = t
         return results
     except Exception as e:
-        logging.error("Failed to bulk prefetch Simkl titles: %s", e)
+        logger.error("Failed to bulk prefetch Simkl titles: %s", type(e).__name__)
         return {}
 
 
@@ -293,7 +296,7 @@ def get_simkl_display_title(
                 if t and t != "Unknown":
                     return t
     except Exception as e:
-        logging.error("Failed to query local cache for Simkl title: %s", e)
+        logger.error("Failed to query local cache for Simkl title: %s", type(e).__name__)
 
     return raw_title
 
@@ -341,7 +344,7 @@ async def background_fetch_and_cache_filler(mal_id: str, episode: int):
                     if ep_num:
                         filler = bool(item.get("filler", False))
                         set_jikan_filler_cache(mal_id, ep_num, filler)
-                logging.info(
+                logger.info(
                     "Cached Jikan filler page %s for mal_id=%s (found %s episodes)", page, mal_id, len(episodes_data)
                 )
                 success = True
@@ -351,7 +354,7 @@ async def background_fetch_and_cache_filler(mal_id: str, episode: int):
             if success and get_jikan_filler_cache(mal_id, episode) is None:
                 set_jikan_filler_cache(mal_id, episode, False)
     except Exception as e:
-        logging.warning("Background Jikan filler fetch encountered error for mal_id=%s ep=%s: %s", mal_id, episode, e)
+        logger.warning("Background Jikan filler fetch encountered error for mal_id=%s ep=%s: %s", mal_id, episode, type(e).__name__)
     finally:
         currently_fetching_pages.discard(page_pair)
         currently_fetching_pairs.discard((str(mal_id), episode))
@@ -411,7 +414,7 @@ def get_known_nsfw_kitsu_ids(metas_list: list) -> set[str]:
         ):
             nsfw_set.add(str(doc["kitsu_id"]))
     except Exception as e:
-        logging.warning("Failed to query known nsfw kitsu ids: %s", e)
+        logger.warning("Failed to query known nsfw kitsu ids: %s", type(e).__name__)
 
     return nsfw_set
 
@@ -688,7 +691,7 @@ def format_catalog_metas(metas_list: list, user: dict, catalog_type: str, catalo
                     base_u = base_u[:-4] + "_land.jpg"
                 landscape_badge_url = f"{base_u}?{urllib.parse.urlencode(b_params)}"
             except Exception as e:
-                logging.warning("Failed to construct landscape badge URL: %s", e)
+                logger.warning("Failed to construct landscape badge URL: %s", type(e).__name__)
 
         # Explicitly retain both portrait and landscape versions so preview modals and clients can toggle cleanly
         portrait_poster = current_poster

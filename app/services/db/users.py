@@ -1,8 +1,14 @@
-import logging
 import secrets
 from datetime import UTC, datetime
 
+from pymongo.errors import DuplicateKeyError
+
+from app.lib.catalog_defaults import DISCOVERY_CATALOG_IDS
+from app.lib.log import get_logger
+
 from .connection import users_collection
+
+logger = get_logger("auth")
 
 
 def get_user_by_manifest_token(token: str) -> dict | None:
@@ -71,22 +77,14 @@ def get_user(user_id: str, for_manifest: bool = False, *, provision_guest: bool 
             "meta_poster_provider": "anilist",
             "meta_backdrop_provider": "cinemeta",
             "meta_airing_provider": "anilist",
-            "catalogs": [
-                "anisync_search",
-                "anisync_spotlight",
-                "anisync_schedule",
-                "anisync_seasonal",
-                "anisync_top_airing",
-                "anisync_highest_rated",
-                "anisync_most_popular",
-            ],
+            "catalogs": ["anisync_search", *DISCOVERY_CATALOG_IDS],
             "created_at": datetime.now(UTC).replace(tzinfo=None),
         }
         try:
             users_collection.update_one({"uid": user_id}, {"$setOnInsert": guest_user}, upsert=True)
             return users_collection.find_one({"uid": user_id}) or guest_user
         except Exception as e:
-            logging.error("Failed to auto-provision guest user %s: %s", user_id, e)
+            logger.error("Failed to auto-provision guest: %s", type(e).__name__)
             return guest_user
 
     return None
@@ -108,7 +106,26 @@ def find_user_by_simkl_id(simkl_id: str) -> dict | None:
     )
 
 
-def update_user_fields(uid: str, set_fields: dict | None = None, unset_fields: list[str] | None = None) -> bool:
+def user_document_selector(user: dict) -> dict:
+    selector = {"uid": str(user["uid"])}
+    if "_id" in user:
+        selector["_id"] = user["_id"]
+    return selector
+
+
+def observed_user_fields(user: dict, fields) -> dict:
+    """Build equality predicates that distinguish a missing field from a stored null."""
+    return {
+        field: {"$exists": False} if field not in user else (
+            {"$eq": None, "$exists": True} if user[field] is None else {"$eq": user[field]}
+        )
+        for field in fields
+    }
+
+
+def update_user_fields(
+    uid: str, set_fields: dict | None = None, unset_fields: list[str] | None = None, *, expected: dict | None = None
+) -> bool:
     """Atomically update specific fields on a user document using $set and $unset.
     Prevents race conditions where full document replace_one clobbers concurrent updates.
     """
@@ -119,17 +136,34 @@ def update_user_fields(uid: str, set_fields: dict | None = None, unset_fields: l
         update_doc["$set"] = set_fields
     if unset_fields:
         update_doc["$unset"] = dict.fromkeys(unset_fields, "")
-    if not update_doc:
-        return True
     try:
-        res = users_collection.update_one({"uid": str(uid)}, update_doc)
-        return bool(res.acknowledged)
+        selector = {"uid": str(uid), **(expected or {})}
+        if not update_doc:
+            return expected is None or users_collection.find_one(selector, {"_id": 1}) is not None
+        res = users_collection.update_one(selector, update_doc)
+        return bool(res.acknowledged and (expected is None or res.matched_count))
     except Exception as e:
-        logging.error("Failed to update user fields for %s: %s", uid, e)
+        logger.error("Failed to update user fields: %s", type(e).__name__)
+        return False
+
+
+def insert_user(user_details: dict) -> bool:
+    """Create a user once. A UID collision must never overwrite an existing account."""
+    uid = user_details.get("uid") or user_details.get("id")
+    if not uid:
+        return False
+    user_details["uid"] = str(uid)
+    if "manifest_token" not in user_details:
+        user_details["manifest_token"] = secrets.token_urlsafe(16)
+        user_details["allow_legacy_uid"] = False
+    try:
+        return users_collection.insert_one(user_details).acknowledged
+    except DuplicateKeyError:
         return False
 
 
 def store_user(user_details: dict) -> bool:
+    """Legacy fixture/compatibility writer. Request paths should use scoped field updates."""
     uid = user_details.get("uid") or user_details.get("id")
     if not uid:
         return False
@@ -144,7 +178,4 @@ def store_user(user_details: dict) -> bool:
             user_details["allow_legacy_uid"] = existing["allow_legacy_uid"]
         return users_collection.replace_one({"uid": str(uid)}, user_details).acknowledged
 
-    if "manifest_token" not in user_details:
-        user_details["manifest_token"] = secrets.token_urlsafe(16)
-        user_details["allow_legacy_uid"] = False
-    return users_collection.insert_one(user_details).acknowledged
+    return insert_user(user_details)

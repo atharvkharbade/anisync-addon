@@ -1,15 +1,20 @@
-import logging
 import urllib.parse
 
+from app.lib.catalog_defaults import new_episode_badge_enabled
+from app.lib.log import get_logger
 from app.routes.catalog.formatting import (
     get_anilist_title,
+    get_kitsu_title,
     get_mal_title,
     get_simkl_display_title,
 )
 from app.routes.catalog.sorting import extract_item_metadata_fields
+from app.routes.catalog.sorting.metadata import combined_kitsu_airing_media
 from config import Config
 
-from .airing import compute_comb_flags
+from .airing import combined_progress, compute_comb_flags
+
+logger = get_logger("catalog")
 
 
 def format_combined_page_metas(
@@ -27,7 +32,7 @@ def format_combined_page_metas(
     metas = []
     title_lang = user.get("title_language", "english")
     sort_by_new_ep = user.get("sort_by_new_episodes", False)
-    enable_new_ep_badge = user.get("enable_new_episodes_badge", user.get("sort_by_new_episodes", True))
+    enable_new_ep_badge = new_episode_badge_enabled(user)
 
     from app.routes.catalog.formatting import prefetch_simkl_cache_titles
 
@@ -45,6 +50,9 @@ def format_combined_page_metas(
             is_movie = False
             total_eps = "?"
             progress = 0
+            kitsu_item = item.get("kitsu_item") or {}
+            kitsu_anime = kitsu_item.get("anime") or {}
+            kitsu_airing = combined_kitsu_airing_media(item, bulk_details)
 
             if item.get("anilist_item"):
                 al_media = item["anilist_item"]["media"]
@@ -99,6 +107,17 @@ def format_combined_page_metas(
                         or 0
                     )
 
+            if kitsu_item:
+                if name == "Unknown" or not name:
+                    name = get_kitsu_title(kitsu_anime, title_lang)
+                if not poster:
+                    posters = kitsu_anime.get("posterImage") or {}
+                    poster = posters.get("large") or posters.get("original") or posters.get("medium") or posters.get("small") or ""
+                is_movie = is_movie or kitsu_anime.get("subtype") == "movie"
+                if total_eps == "?":
+                    total_eps = kitsu_anime.get("episodeCount") or kitsu_airing.get("episodes") or total_eps
+                progress = combined_progress(item)
+
             is_new_ep = False
             if comb_status in ["watching", "plan_to_watch"]:
                 is_new_ep, _, _ = compute_comb_flags(
@@ -109,14 +128,16 @@ def format_combined_page_metas(
                 )
 
             if not is_movie:
-                al_media_bulk = bulk_details.get(item.get("mal_id")) or bulk_details.get(item.get("anilist_id")) or {}
+                al_media_bulk = kitsu_airing if kitsu_item else (
+                    bulk_details.get(item.get("mal_id")) or bulk_details.get(item.get("anilist_id")) or {}
+                )
                 if isinstance(al_media_bulk, dict) and al_media_bulk.get("format") == "MOVIE":
                     is_movie = True
                 elif total_eps == 1:
                     is_movie = True
 
             if is_new_ep and enable_new_ep_badge and poster:
-                badge_id = item.get("mal_id") or item.get("anilist_id") or item.get("simkl_id") or "new"
+                badge_id = item.get("mal_id") or item.get("anilist_id") or item.get("simkl_id") or item.get("kitsu_id") or "new"
 
                 # Identify all trackers that have this anime in the user's watchlist
                 matched_trackers = []
@@ -126,6 +147,8 @@ def format_combined_page_metas(
                     matched_trackers.append("anilist")
                 if item.get("simkl_item"):
                     matched_trackers.append("simkl")
+                if kitsu_item:
+                    matched_trackers.append("kitsu")
 
                 # Fallback if specific item dicts were not retained
                 if not matched_trackers:
@@ -145,8 +168,8 @@ def format_combined_page_metas(
             mal_id = item.get("mal_id")
             anilist_id = item.get("anilist_id")
             simkl_id = item.get("simkl_id")
-            kitsu_id = None
-            if mal_id:
+            kitsu_id = item.get("kitsu_id")
+            if not kitsu_id and mal_id:
                 kitsu_id = kitsu_mappings.get(f"mal:{mal_id}")
             if not kitsu_id and anilist_id:
                 kitsu_id = kitsu_mappings.get(f"anilist:{anilist_id}")
@@ -175,6 +198,8 @@ def format_combined_page_metas(
             if item.get("anilist_item"):
                 al_media = (item["anilist_item"].get("media") or {}) if isinstance(item["anilist_item"], dict) else {}
                 al_banner = al_media.get("bannerImage")
+            elif kitsu_item:
+                al_banner = kitsu_airing.get("bannerImage")
             elif item.get("mal_id") and bulk_details:
                 al_banner = (bulk_details.get(item["mal_id"]) or {}).get("bannerImage")
             elif item.get("anilist_id") and bulk_details:
@@ -204,7 +229,7 @@ def format_combined_page_metas(
                 }
             )
         except Exception as item_err:
-            logging.warning("Skipping malformed combined item in status %s: %s", comb_status, item_err)
+            logger.warning("Skipping malformed combined item in status %s: %s", comb_status, type(item_err).__name__)
             continue
 
     return metas

@@ -65,9 +65,9 @@ def create_app() -> App:
                 from app.routes.manifest import save_logo_to_path
 
                 save_logo_to_path(logo_path)
-                logging.info("Pre-generated static logo.png asset at startup.")
-            except Exception as e:
-                logging.error("Failed to pre-generate logo on startup: %s", e)
+                _http_logger.info("Pre-generated static logo.png asset at startup.")
+            except Exception:
+                _http_logger.exception("Failed to pre-generate logo on startup")
 
         init_client()
         event_sweep = asyncio.create_task(sweep_event_jobs())
@@ -79,8 +79,8 @@ def create_app() -> App:
             from app.services.db.legacy_settings_migration import run_legacy_settings_migration
 
             run_legacy_settings_migration()
-        except Exception as e:
-            logging.error("Failed to run legacy settings migration: %s", e)
+        except Exception:
+            _http_logger.exception("Failed to run legacy settings migration")
 
         # Ensure Fribb mappings are populated and schema is up-to-date in the background
         from app.lib.id_resolver import ensure_fribb_mappings
@@ -195,7 +195,7 @@ def create_app() -> App:
         if isinstance(error, HTTPException):
             return error.description, error.code
         g.request_failed = True
-        logging.exception("Unhandled application error")
+        _http_logger.error("Unhandled application error", exc_info=error)
         path = request.path or ""
         if path.endswith(".json") or "/catalog/" in path or "/meta/" in path or "/subtitles/" in path:
             from app.routes.utils import respond_with

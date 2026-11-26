@@ -2,6 +2,7 @@ import datetime
 import random
 import time
 
+from app.lib.catalog_defaults import new_episode_badge_enabled
 from app.routes.catalog.formatting import parse_iso_timestamp
 from app.routes.catalog.sorting import (
     get_catalog_sorting,
@@ -9,8 +10,9 @@ from app.routes.catalog.sorting import (
     resolve_title_lang,
     sort_watchlist_items,
 )
+from app.routes.catalog.sorting.metadata import combined_kitsu_airing_media
 
-from .airing import compute_comb_flags
+from .airing import combined_progress, compute_comb_flags
 
 
 def sort_and_paginate_combined_items(
@@ -42,7 +44,7 @@ def sort_and_paginate_combined_items(
     )
 
     sort_by_new_ep = user.get("sort_by_new_episodes", False)
-    enable_new_ep_badge = user.get("enable_new_episodes_badge", sort_by_new_ep)
+    enable_new_ep_badge = new_episode_badge_enabled(user)
     current_time = int(time.time())
 
     if is_catalog_shuffle_enabled(user, catalog_id):
@@ -79,7 +81,9 @@ def sort_and_paginate_combined_items(
                 al_updated_ts = item["anilist_item"].get("updatedAt") or 0
             if item.get("simkl_item"):
                 simkl_updated_ts = parse_iso_timestamp(item["simkl_item"].get("last_watched_at"))
-            updated_ts = max(mal_updated_ts, al_updated_ts, simkl_updated_ts)
+            kitsu_item = item.get("kitsu_item") or {}
+            kitsu_updated_ts = parse_iso_timestamp(kitsu_item.get("progressedAt")) or parse_iso_timestamp(kitsu_item.get("updatedAt"))
+            updated_ts = max(mal_updated_ts, al_updated_ts, simkl_updated_ts, kitsu_updated_ts)
 
             # Determine airing state
             is_airing = False
@@ -108,21 +112,11 @@ def sort_and_paginate_combined_items(
                 else:
                     is_airing = simkl_status_str in ["airing", "currently airing"]
 
-            progress = 0
-            if item.get("mal_item"):
-                mal_node = (item["mal_item"].get("node") or {}) if isinstance(item["mal_item"], dict) else {}
-                progress = max(progress, (mal_node.get("my_list_status") or {}).get("num_episodes_watched", 0) or 0)
-            if item.get("anilist_item"):
-                progress = max(progress, item["anilist_item"].get("progress", 0) or 0)
-            if item.get("simkl_item"):
-                s_item = item["simkl_item"]
-                simkl_progress = (
-                    s_item.get("watched_episodes_count")
-                    or s_item.get("episodes_watched")
-                    or s_item.get("progress")
-                    or 0
-                )
-                progress = max(progress, simkl_progress)
+            kitsu_airing = combined_kitsu_airing_media(item, bulk_details)
+            if kitsu_airing and not item.get("anilist_item"):
+                al_media = kitsu_airing
+                is_airing = al_media.get("status") in ("RELEASING", "NOT_YET_RELEASED")
+            progress = combined_progress(item)
 
             recently_finished = False
             al_status_cur = al_media.get("status") if isinstance(al_media, dict) else ""
@@ -169,7 +163,9 @@ def sort_and_paginate_combined_items(
             al_updated_ts = item["anilist_item"].get("updatedAt") or 0
         if item.get("simkl_item"):
             simkl_updated_ts = parse_iso_timestamp(item["simkl_item"].get("last_watched_at"))
-        return -max(mal_updated_ts, al_updated_ts, simkl_updated_ts)
+        kitsu_item = item.get("kitsu_item") or {}
+        kitsu_updated_ts = parse_iso_timestamp(kitsu_item.get("progressedAt")) or parse_iso_timestamp(kitsu_item.get("updatedAt"))
+        return -max(mal_updated_ts, al_updated_ts, simkl_updated_ts, kitsu_updated_ts)
 
     sorted_items = sorted(combined_items, key=get_default_updated_ts)
     return sorted_items[offset : offset + page_limit]

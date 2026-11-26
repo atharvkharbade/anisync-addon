@@ -8,6 +8,8 @@ from app.routes.catalog.formatting import (
     prefetch_simkl_cache_titles,
 )
 
+from .metadata import extract_item_metadata_fields
+
 
 def extract_mal_node_title(node: dict, norm_lang: str) -> str:
     """Extracts title from MAL node based on user language preference."""
@@ -76,8 +78,6 @@ def sort_watchlist_items(items, sort_by, sort_order, tracker_type, bulk_details=
         prefetched_simkl_titles = prefetch_simkl_cache_titles(simkl_shows, title_lang)
 
     if tracker_type == "kitsu":
-        from .metadata import extract_item_metadata_fields
-
         def title(item):
             return get_kitsu_title(item.get("anime") or {}, norm_lang).casefold()
 
@@ -123,6 +123,8 @@ def sort_watchlist_items(items, sort_by, sort_order, tracker_type, bulk_details=
                 if not isinstance(show_obj, dict):
                     show_obj = {}
                 title = get_simkl_display_title(show_obj, norm_lang, bulk_details=bulk_details, prefetched_titles=prefetched_simkl_titles) or show_obj.get("en_title") or show_obj.get("title", "")
+            if (not title or title == "Unknown") and item.get("kitsu_item"):
+                title = get_kitsu_title(item["kitsu_item"]["anime"], norm_lang)
         if not title and isinstance(item, dict):
             title = str(item.get("name") or item.get("title") or "")
         return str(title or "").strip()
@@ -130,6 +132,12 @@ def sort_watchlist_items(items, sort_by, sort_order, tracker_type, bulk_details=
     def extract_numeric(item):
         if not isinstance(item, dict):
             return 0.0
+        if tracker_type == "combined" and item.get("kitsu_item"):
+            metadata_sort = {
+                "score": "score", "last_updated": "updated_at", "airing_date": "airing_at", "episodes": "episodes",
+            }.get(sort_by)
+            if metadata_sort:
+                return extract_item_metadata_fields(item, "combined", bulk_details)[metadata_sort] or 0
         if sort_by == "score":
             score = 0
             if tracker_type == "mal":
@@ -312,6 +320,10 @@ def sort_watchlist_items(items, sort_by, sort_order, tracker_type, bulk_details=
                     if not isinstance(show_obj, dict):
                         show_obj = {}
                     yr = int(show_obj.get("year", 0) or 0)
+                if not yr and item.get("kitsu_item"):
+                    release = str(item["kitsu_item"]["anime"].get("startDate") or "")
+                    if re.fullmatch(r"[0-9]{4}(?:-[0-9]{2}){0,2}", release):
+                        return int(release.replace("-", "").ljust(8, "0"))
             if isinstance(item, dict):
                 d_val = item.get("date_val")
                 if d_val:

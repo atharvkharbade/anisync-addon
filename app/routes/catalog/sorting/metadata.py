@@ -1,6 +1,16 @@
 from app.routes.catalog.formatting import parse_iso_timestamp
 
 
+def combined_kitsu_airing_media(item, bulk_details):
+    if not bulk_details or not item.get("kitsu_item"):
+        return {}
+    return (
+        bulk_details.get(f"anilist:{item['anilist_id']}") if item.get("anilist_id") else None
+    ) or (
+        bulk_details.get(f"mal:{item['mal_id']}") if item.get("mal_id") else None
+    ) or {}
+
+
 def extract_item_metadata_fields(item, tracker_type, bulk_details=None):
     """
     Extracts common sortable metadata (score, episodes, year, airing_at, updated_at) from a watchlist item.
@@ -56,7 +66,7 @@ def extract_item_metadata_fields(item, tracker_type, bulk_details=None):
         anime = item.get("anime") or {}
         score = (item.get("ratingTwenty") or 0) / 2
         episodes = anime.get("episodeCount") or 0
-        date = (anime.get("startDate") or "")[:4]
+        date = str(anime.get("startDate") or "")[:4]
         year = int(date) if date.isdecimal() else 0
         updated_at = parse_iso_timestamp(item.get("progressedAt")) or parse_iso_timestamp(item.get("updatedAt"))
 
@@ -92,7 +102,10 @@ def extract_item_metadata_fields(item, tracker_type, bulk_details=None):
         simkl_item = item.get("simkl_item") or {}
         simkl_user = simkl_item.get("user_rating") or simkl_item.get("rating") or 0
 
-        user_scores = [mal_user, al_user, simkl_user]
+        kitsu_item = item.get("kitsu_item") or {}
+        kitsu_fields = extract_item_metadata_fields(kitsu_item, "kitsu")
+        kitsu_airing = combined_kitsu_airing_media(item, bulk_details)
+        user_scores = [mal_user, al_user, simkl_user, kitsu_fields["score"]]
         rated_user_scores = [s for s in user_scores if s > 0]
         if rated_user_scores:
             score = sum(rated_user_scores) / len(rated_user_scores)
@@ -100,7 +113,7 @@ def extract_item_metadata_fields(item, tracker_type, bulk_details=None):
             mal_global = mal_node.get("mean", 0) or 0
             al_global = (al_media.get("averageScore", 0) or 0) / 10
             mal_id = item.get("mal_id")
-            bulk_m = (bulk_details.get(mal_id) or {}) if (bulk_details and mal_id) else {}
+            bulk_m = kitsu_airing or ((bulk_details.get(mal_id) or {}) if (bulk_details and mal_id) else {})
             bulk_global = (bulk_m.get("averageScore") or 0) / 10
             global_scores = [mal_global, al_global, bulk_global]
             rated_globals = [s for s in global_scores if s > 0]
@@ -132,15 +145,20 @@ def extract_item_metadata_fields(item, tracker_type, bulk_details=None):
                 show_obj = {}
             year = int(show_obj.get("year", 0) or 0)
 
+        episodes = episodes or kitsu_fields["episodes"]
+        year = year or kitsu_fields["year"]
         mal_ts = parse_iso_timestamp(mal_status.get("updated_at", "")) if mal_item else 0
         al_ts = anilist_item.get("updatedAt") or 0 if anilist_item else 0
         simkl_ts = parse_iso_timestamp(simkl_item.get("last_watched_at")) if simkl_item else 0
-        updated_at = max(mal_ts, al_ts, simkl_ts)
+        updated_at = max(mal_ts, al_ts, simkl_ts, kitsu_fields["updated_at"])
 
         if anilist_item:
             next_ep = al_media.get("nextAiringEpisode") if isinstance(al_media, dict) else None
             airing_at = next_ep.get("airingAt") if isinstance(next_ep, dict) else None
-        if not airing_at and item.get("mal_id") and bulk_details:
+        if not airing_at and kitsu_airing:
+            next_ep = kitsu_airing.get("nextAiringEpisode")
+            airing_at = next_ep.get("airingAt") if isinstance(next_ep, dict) else None
+        if not airing_at and not kitsu_item and item.get("mal_id") and bulk_details:
             bulk_m = bulk_details.get(item["mal_id"]) or {}
             next_ep = bulk_m.get("nextAiringEpisode") if isinstance(bulk_m, dict) else None
             airing_at = next_ep.get("airingAt") if isinstance(next_ep, dict) else None

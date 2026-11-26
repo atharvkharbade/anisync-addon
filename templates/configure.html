@@ -1893,7 +1893,7 @@
                 <input type="hidden" id="sync_unlisted_val" name="sync_unlisted"
                     value="{{ 'true' if user.get('sync_unlisted', True) else 'false' }}">
                 <input type="hidden" id="enable_new_episodes_badge_val" name="enable_new_episodes_badge"
-                    value="{{ 'true' if user.get('enable_new_episodes_badge', user.get('sort_by_new_episodes', True)) else 'false' }}">
+                    value="{{ 'true' if new_episode_badge_enabled else 'false' }}">
                 <input type="hidden" id="sort_by_new_episodes_val" name="sort_by_new_episodes"
                     value="{{ 'true' if user.get('sort_by_new_episodes', False) else 'false' }}">
                 <input type="hidden" id="enable_catalogs_val" name="enable_catalogs"
@@ -2590,7 +2590,7 @@
 
                     <div class="form-check form-switch mb-3">
                         <input class="form-check-input" type="checkbox" role="switch" id="enable_new_episodes_badge" {% if
-                            user.get('enable_new_episodes_badge', user.get('sort_by_new_episodes', True)) %}checked{% endif %}>
+                            new_episode_badge_enabled %}checked{% endif %}>
                         <label class="form-check-label ms-1" for="enable_new_episodes_badge">
                             <span class="fw-medium d-block">Show [New Episode] badge on posters</span>
                             <span class="text-secondary small d-block">
@@ -2648,7 +2648,7 @@
                             </span>
                             <span id="combine-warning-text" class="text-warning small d-block mt-1 fw-medium d-none">
                                 <i class="fa-solid fa-circle-info me-1"></i>Connect at least two of MyAnimeList,
-                                AniList, or Simkl to enable watchlist combining.
+                                AniList, Simkl, or Kitsu to enable watchlist combining.
                             </span>
                         </label>
                     </div>
@@ -2699,6 +2699,7 @@
                             <label class="form-label fw-medium small text-secondary d-block mb-2">Exclude Movie
                                 Genres</label>
                             <div class="genre-scroll-container">
+                                <input type="hidden" name="rec_excluded_movie_genres__present" value="1">
                                 {% for genre in anime_genres %}
                                 <label class="genre-checkbox-label">
                                     <input type="checkbox" name="rec_excluded_movie_genres" value="{{ genre }}"
@@ -2713,6 +2714,7 @@
                             <label class="form-label fw-medium small text-secondary d-block mb-2">Exclude Series
                                 Genres</label>
                             <div class="genre-scroll-container">
+                                <input type="hidden" name="rec_excluded_series_genres__present" value="1">
                                 {% for genre in anime_genres %}
                                 <label class="genre-checkbox-label">
                                     <input type="checkbox" name="rec_excluded_series_genres" value="{{ genre }}"
@@ -2927,6 +2929,7 @@
                         ('anisync_spotlight', 'Spotlight', 'discovery'),
                         ('anisync_schedule', 'Weekly Release Calendar', 'discovery'),
                         ('anisync_seasonal', 'Seasonal Showcase', 'discovery'),
+                        ('anisync_trending', 'Trending', 'discovery'),
                         ('anisync_top_airing', 'Top Airing', 'discovery'),
                         ('anisync_highest_rated', 'Highest Rated', 'discovery'),
                         ('anisync_most_popular', 'Most Popular', 'discovery')
@@ -2946,7 +2949,7 @@
                         (item_source == 'simkl' and user.get('simkl_access_token')) or
                         (item_source == 'kitsu' and kitsu_connected) or
                         (item_source == 'combined' and (user.get('mal_access_token') or user.get('anilist_token') or
-                        user.get('simkl_access_token'))) or
+                        user.get('simkl_access_token') or kitsu_connected)) or
                         item_source == 'rec' or
                         item_source == 'discovery' or
                         item_source == 'search' %}
@@ -2964,7 +2967,7 @@
                         (item_source == 'simkl' and user.get('simkl_access_token')) or
                         (item_source == 'kitsu' and kitsu_connected) or
                         (item_source == 'combined' and (user.get('mal_access_token') or user.get('anilist_token') or
-                        user.get('simkl_access_token'))) or
+                        user.get('simkl_access_token') or kitsu_connected)) or
                         item_source == 'rec' or
                         item_source == 'discovery' or
                         (item_source == 'search' and not saved_order) %}
@@ -2984,7 +2987,7 @@
                         {% set cur_cfg = user.get('catalog_configs', {}).get(item_id, {}) %}
                         {% set item_slot = item_id.startswith('anisync_item_') %}
                         {% set cur_title = '' if item_slot else cur_cfg.get('title', user.get('catalog_titles', {}).get(item_id, '')) %}
-                        <div class="catalog-order-item d-flex align-items-center justify-content-between p-2 mb-2 rounded {% if item_source == 'rec' and not user.get('enable_recommendations', False) %}d-none{% elif item_source == 'discovery' and not user.get('enable_discovery_catalogs', True if user.get('is_guest') else False) %}d-none{% elif item_source == 'combined' and not user.get('combine_watchlists', False) %}d-none{% elif item_source in ['mal', 'anilist', 'simkl'] and user.get('combine_watchlists', False) %}d-none{% elif item_source == 'search' and not user.get('enable_search', True) %}d-none{% endif %}"
+                        <div class="catalog-order-item d-flex align-items-center justify-content-between p-2 mb-2 rounded {% if item_source == 'rec' and not user.get('enable_recommendations', False) %}d-none{% elif item_source == 'discovery' and not user.get('enable_discovery_catalogs', True if user.get('is_guest') else False) %}d-none{% elif item_source == 'combined' and not user.get('combine_watchlists', False) %}d-none{% elif item_source in ['mal', 'anilist', 'simkl', 'kitsu'] and user.get('combine_watchlists', False) %}d-none{% elif item_source == 'search' and not user.get('enable_search', True) %}d-none{% endif %}"
                             draggable="true" data-id="{{ item_id }}" data-source="{{ item_source }}" data-default-name="{{ item_name }}"
                             style="background: rgba(255, 255, 255, 0.02); border: 1px solid rgba(255, 255, 255, 0.07); cursor: grab; transition: transform 0.2s, background 0.2s;">
                             <div class="d-flex align-items-center flex-grow-1 overflow-hidden min-w-0 me-3">
@@ -4452,28 +4455,27 @@
                                 }
                             }
 
-                            // Update DeepSeek status dynamically
-                            const deepseekKeyEl = document.getElementById("deepseek_api_key");
-                            const deepseekKeyVal = deepseekKeyEl ? deepseekKeyEl.value.trim() : "";
-                            const deepseekCheckIcon = document.getElementById("deepseek-check-icon");
-                            const deepseekStatusSpan = document.getElementById("deepseek-validation-status");
-                            if (deepseekCheckIcon && deepseekStatusSpan) {
-                                if (deepseekKeyVal) {
-                                    if (result.deepseek_valid) {
-                                        deepseekCheckIcon.className = "fa-solid fa-circle-check text-success";
-                                        deepseekStatusSpan.className = "small text-success fw-medium text-nowrap";
-                                        deepseekStatusSpan.textContent = "API key verified ✓";
-                                    } else {
-                                        deepseekCheckIcon.className = "fa-solid fa-circle-xmark text-danger";
-                                        deepseekStatusSpan.className = "small text-danger text-nowrap";
-                                        deepseekStatusSpan.textContent = "Invalid DeepSeek API key";
-                                    }
+                            function updateKeyBadge(keyId, provider, result, invalidMessage) {
+                                const key = document.getElementById(keyId)?.value.trim();
+                                const icon = document.getElementById(provider + "-check-icon");
+                                const badge = document.getElementById(provider + "-validation-status");
+                                if (!icon || !badge) return;
+                                if (!key || result == null) {
+                                    icon.className = "fa-solid fa-circle-check text-secondary";
+                                    badge.className = "small text-secondary";
+                                    badge.textContent = "Not verified";
+                                } else if (result) {
+                                    icon.className = "fa-solid fa-circle-check text-success";
+                                    badge.className = "small text-success fw-medium";
+                                    badge.textContent = "API key verified ✓";
                                 } else {
-                                    deepseekCheckIcon.className = "fa-solid fa-circle-check text-secondary";
-                                    deepseekStatusSpan.className = "small text-secondary text-nowrap";
-                                    deepseekStatusSpan.textContent = "Not verified";
+                                    icon.className = "fa-solid fa-circle-xmark text-danger";
+                                    badge.className = "small text-danger";
+                                    badge.textContent = invalidMessage;
                                 }
                             }
+                            updateKeyBadge("deepseek_api_key", "deepseek", result.deepseek_valid, "Invalid DeepSeek API key");
+                            updateKeyBadge("fanart_personal_key", "fanart", result.fanart_valid, "Invalid Fanart.tv API key");
                         } catch (statusUpdateErr) {
                             console.warn("Could not update key validation badges post-save:", statusUpdateErr);
                         }
@@ -6030,12 +6032,12 @@
             });
 
             document.querySelectorAll('.catalog-order-item[data-source="kitsu"]').forEach(item => {
-                item.classList.toggle("d-none", !enableCatalogs || !kitsuActive || !kitsuEnabledCheckbox?.checked);
+                item.classList.toggle("d-none", !enableCatalogs || combineEnabled || !kitsuActive || !kitsuEnabledCheckbox?.checked);
             });
 
             combItems.forEach(item => {
                 const cb = item.querySelector('.catalog-checkbox');
-                const hasAnyToken = malToken || alToken || simklToken;
+                const hasAnyToken = malToken || alToken || simklToken || (kitsuActive && kitsuEnabledCheckbox?.checked);
                 if (!enableCatalogs || !combineEnabled || !hasAnyToken) {
                     item.classList.add("d-none");
                     if (cb && (!combineEnabled || !enableCatalogs)) cb.checked = false;
@@ -6169,6 +6171,7 @@
             if (malActive) activeCount++;
             if (alActive) activeCount++;
             if (simklActive) activeCount++;
+            if (kitsuActive && kitsuEnabledCheckbox?.checked) activeCount++;
 
             const warningText = document.getElementById("combine-warning-text");
 
@@ -6264,6 +6267,7 @@
 
         kitsuEnabledCheckbox?.addEventListener("change", () => {
             syncTrackerProgressSwitches();
+            syncCombineWatchlistsState();
             syncCatalogManagement(true);
         });
         kitsuSyncCheckbox?.addEventListener("change", syncTrackerProgressSwitches);
