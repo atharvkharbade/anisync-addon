@@ -1,0 +1,323 @@
+"""Durably schedule opt-in watched imports and tracker updates."""
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+from secrets import token_hex
+from time import monotonic
+
+from app.api import anilist, stremio
+from app.lib.log import get_logger
+from app.services import nuvio_watched_push, stremio_watched_push
+from app.services.db.playback_grants import PROVIDERS, LinkConflict, account_lock, exact_user, expire, grants, selector
+from app.services.db.watched_push_state import checkpoint, consent_scope, read_state
+from app.services.db.write_leases import claim_write_lease, release_write_lease, renew_write_lease
+from app.services.recommendations.history import _date, _id, fetch_tracker_shows
+from app.services.watched_titles import MAX_EPISODES, PushResult, pending_titles, project_watched_titles, warm_metadata
+from config import Config
+
+logger = get_logger("sync")
+POLL_INTERVAL = timedelta(hours=12)
+MIN_INTERVAL = timedelta(minutes=30)
+RESYNC_INTERVAL = timedelta(minutes=10)
+LEASE_SECONDS = 180
+RUN_SECONDS = 120
+_ENGINES = {"stremio": stremio_watched_push.push, "nuvio": nuvio_watched_push.push}
+_workers: dict[tuple[str, str], asyncio.Task] = {}
+_event_tasks: set[asyncio.Task] = set()
+
+
+def available(provider: str) -> bool:
+    return provider == "stremio" or (provider == "nuvio" and Config.NUVIO_WATCHED_SYNC_ENABLED)
+
+
+def _ready(now: datetime) -> dict:
+    return {
+        "watched_sync_enabled": True, "expired": {"$ne": True},
+        "$or": [
+            {"watched_due_at": {"$lte": now}},
+            {"watched_due_at": {"$exists": False}, "watched_poll_at": {"$lte": now}},
+        ],
+    }
+
+
+def _start(uid: str, provider: str) -> None:
+    key = (uid, provider)
+    if key not in _workers and len(_workers) < 40:
+        task = asyncio.create_task(run(uid, provider))
+        _workers[key] = task
+        task.add_done_callback(lambda _: _workers.pop(key, None))
+
+
+def set_preference(provider: str, grant: dict, enabled: bool) -> bool:
+    if (grant.get("watched_sync_enabled") is True) == enabled:
+        return False
+    now = datetime.now(UTC)
+    fields = {"watched_sync_enabled": enabled, "watched_consent": token_hex(16)}
+    update = {"$set": fields}
+    if enabled:
+        if not grant.get("watched_started"):
+            fields.update(watched_full=token_hex(16), watched_started=True)
+        fields.update(watched_request=token_hex(16), watched_due_at=now, watched_poll_at=now)
+    else:
+        update["$unset"] = dict.fromkeys((
+            "watched_due_at", "watched_poll_at", "watched_request", "watched_events",
+            "watched_bypass", "watched_failures",
+        ), "")
+    if not grants(provider).update_one(selector(grant), update).matched_count:
+        raise LinkConflict()
+    return enabled
+
+
+def request_full(provider: str, grant: dict) -> bool:
+    now = datetime.now(UTC)
+    last = _date(grant.get("watched_resync_at"))
+    if last and last + RESYNC_INTERVAL > now:
+        return False
+    if not grants(provider).update_one(consent_scope(grant), {"$set": {
+        "watched_full": token_hex(16), "watched_request": token_hex(16), "watched_resync_at": now,
+        "watched_due_at": now, "watched_bypass": True,
+    }}).matched_count:
+        raise LinkConflict()
+    return True
+
+
+def start_requested(uid: str, provider: str) -> None:
+    if available(provider):
+        _start(uid, provider)
+
+
+def _queue_episode(uid: str, row: dict) -> list[str]:
+    now = datetime.now(UTC)
+    scheduled = []
+    with account_lock(uid):
+        for provider in PROVIDERS:
+            if not available(provider):
+                continue
+            collection = grants(provider)
+            grant = collection.find_one({"_id": uid, "watched_sync_enabled": True, "expired": {"$ne": True}})
+            if not grant:
+                continue
+            previous = (grant.get("watched_events") or {}).get(row["kitsu_id"], {})
+            if previous.get("progress", 0) > row["progress"] or (
+                previous.get("progress") == row["progress"] and previous.get("contiguous") and not row["contiguous"]
+            ):
+                continue
+            update = {"$set": {
+                f"watched_events.{row['kitsu_id']}": row,
+            }}
+            if not grant.get("watched_due_at"):
+                update["$set"]["watched_due_at"] = now
+            if collection.update_one(consent_scope(grant), update).matched_count:
+                scheduled.append(provider)
+    return scheduled
+
+
+async def _enqueue_episode(uid: str, row: dict) -> None:
+    try:
+        for provider in await asyncio.to_thread(_queue_episode, uid, row):
+            _start(uid, provider)
+    except Exception as error:
+        logger.warning("Could not schedule watched sync: %s", type(error).__name__)
+
+
+def request_episode_sync(uid: str, ids, episode: int, *, kind: str, title: str | None, contiguous: bool) -> None:
+    if (
+        not _id(ids.kitsu_id) or type(episode) is not int or not 0 < episode <= MAX_EPISODES
+        or kind not in ("series", "anime", "movie") or len(_event_tasks) >= 200
+    ):
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    task = loop.create_task(_enqueue_episode(uid, {
+        "kitsu_id": _id(ids.kitsu_id), "mal_id": _id(ids.mal_id), "anilist_id": _id(ids.anilist_id),
+        "simkl_id": _id(ids.simkl_id), "title": title[:300] if title else None, "progress": episode,
+        "expected_kind": "series" if kind == "anime" else kind,
+        "tracker_completed": kind == "movie", "contiguous": contiguous or kind == "movie",
+        "updated_at": datetime.now(UTC), "token": token_hex(16),
+    }))
+    _event_tasks.add(task)
+    task.add_done_callback(_event_tasks.discard)
+
+
+def _check_write(provider: str, grant: dict, key: str, owner: str) -> None:
+    scope = consent_scope(grant)
+    if full := grant.get("watched_full"):
+        scope["watched_full"] = full
+    if (
+        not available(provider) or not renew_write_lease(key, owner, LEASE_SECONDS)
+        or not grants(provider).find_one(scope, {"_id": 1})
+    ):
+        raise LinkConflict()
+
+
+async def _sync(provider: str, grant: dict, mode: str, result: PushResult, before_write) -> None:
+    uid = grant["_id"]
+    user = exact_user(uid)
+    if not user or user.get("is_guest"):
+        raise LinkConflict()
+    import_token = grant.get("watched_full") if mode == "full" else None
+    saved = read_state(provider, grant, import_token)
+    if mode == "events":
+        rows = []
+        for kitsu_id, event in grant.get("watched_events", {}).items():
+            previous = saved.get(kitsu_id, 0)
+            if event["contiguous"] or (type(previous) is int and event["progress"] <= previous + 1):
+                rows.append(event)
+            else:
+                result.partial = True
+    else:
+        history = await fetch_tracker_shows(user, uid)
+        if not history.complete:
+            result.partial = result.retry = True
+        rows = list(history.values())
+    if await warm_metadata(user, rows):
+        result.partial = result.retry = True
+    titles, deferred = project_watched_titles(user, rows)
+    result.partial |= bool(deferred)
+    pending = pending_titles(titles, saved)
+    result.titles = len(pending)
+    def save(confirmed):
+        before_write()
+        checkpoint(provider, grant, import_token, confirmed)
+
+    await _ENGINES[provider](grant, pending, before_write=before_write, checkpoint=save, result=result)
+
+
+def _finish(provider: str, grant: dict, mode: str, result: PushResult, status: str) -> None:
+    now = datetime.now(UTC)
+    uid = grant["_id"]
+    collection = grants(provider)
+    scope = consent_scope(grant)
+    with account_lock(uid):
+        current = collection.find_one(scope)
+        if not current:
+            return
+        fields = {
+            "watched_synced_at": now, "watched_sync_status": status,
+            "watched_sync_counts": {
+                "written": result.written, "skipped_foreign": result.skipped_foreign, "titles": result.titles,
+            },
+        }
+        unset = {}
+        if mode == "events" and not result.retry:
+            for kitsu_id, entry in grant.get("watched_events", {}).items():
+                if current.get("watched_events", {}).get(kitsu_id, {}).get("token") == entry["token"]:
+                    unset[f"watched_events.{kitsu_id}"] = ""
+        if current.get("watched_request") == grant.get("watched_request"):
+            if result.retry:
+                attempts = 1 if result.written else min(5, (current.get("watched_failures") or 0) + 1)
+                fields.update(
+                    watched_failures=attempts,
+                    watched_due_at=now + min(timedelta(hours=6), MIN_INTERVAL * (2 ** (attempts - 1))),
+                )
+            else:
+                unset["watched_failures"] = ""
+                if mode == "full":
+                    unset["watched_full"] = ""
+                if mode in ("full", "poll"):
+                    fields["watched_poll_at"] = now + POLL_INTERVAL
+                if any(f"watched_events.{key}" not in unset for key in current.get("watched_events", {})):
+                    fields["watched_due_at"] = now
+                else:
+                    unset["watched_due_at"] = ""
+        update = {"$set": fields}
+        if unset:
+            update["$unset"] = unset
+        collection.update_one(scope, update)
+
+
+async def _run_claimed(uid: str, provider: str, key: str, owner: str) -> None:
+    now = datetime.now(UTC)
+    collection = grants(provider)
+    grant = collection.find_one({"_id": uid, **_ready(now)})
+    if not grant:
+        return
+    request = {**consent_scope(grant), "watched_request": grant.get("watched_request")}
+    last = _date(grant.get("watched_attempted_at"))
+    if not grant.get("watched_bypass") and last and last + MIN_INTERVAL > now:
+        collection.update_one(request, {"$set": {"watched_due_at": last + MIN_INTERVAL}})
+        return
+    if not collection.update_one(request, {
+        "$set": {"watched_attempted_at": now}, "$unset": {"watched_bypass": ""},
+    }).matched_count:
+        return
+    poll_at = _date(grant.get("watched_poll_at"))
+    mode = "full" if grant.get("watched_full") else "poll" if poll_at and poll_at <= now else "events"
+    result = PushResult()
+    status = "ok"
+    started = monotonic()
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + RUN_SECONDS
+
+    def before_write():
+        _check_write(provider, grant, key, owner)
+        if loop.time() >= deadline:
+            raise TimeoutError()
+
+    try:
+        async with asyncio.timeout_at(deadline):
+            await _sync(provider, grant, mode, result, before_write)
+        if result.partial:
+            status = "partial"
+    except LinkConflict:
+        return
+    except stremio.InvalidKey:
+        status = "failed"
+    except (TimeoutError, anilist.AnilistRecommendationDeferred):
+        result.retry = True
+        status = "partial"
+    except Exception:
+        result.retry = True
+        status = "partial" if result.written else "failed"
+    if not renew_write_lease(key, owner, LEASE_SECONDS):
+        return
+    _finish(provider, grant, mode, result, status)
+    if status == "failed" and not result.retry:
+        expire(provider, grant)
+    logger.info(
+        "Watched sync provider=%s uid_ref=%s status=%s titles=%d written=%d skipped_foreign=%d duration_ms=%d",
+        provider, uid.removeprefix("stremio_").removeprefix("nuvio_")[:4], status,
+        result.titles, result.written, result.skipped_foreign, (monotonic() - started) * 1000,
+    )
+
+
+async def run(uid: str, provider: str) -> None:
+    if not available(provider):
+        return
+    key = f"watched-push:{provider}:{uid}"
+    owner = None
+    try:
+        owner = claim_write_lease(key, duration=LEASE_SECONDS)
+        if owner:
+            await _run_claimed(uid, provider, key, owner)
+    except Exception as error:
+        logger.warning("Watched sync worker failed: %s", type(error).__name__)
+    finally:
+        if owner:
+            try:
+                release_write_lease(key, owner)
+            except Exception as error:
+                logger.warning("Watched sync lease release failed: %s", type(error).__name__)
+
+
+async def sweep_watched_pushes() -> None:
+    while True:
+        await asyncio.sleep(30)
+        for provider in PROVIDERS:
+            if available(provider):
+                try:
+                    due = grants(provider).find(_ready(datetime.now(UTC)), {"_id": 1}).sort("watched_due_at", 1).limit(20)
+                    for row in due:
+                        _start(row["_id"], provider)
+                except Exception as error:
+                    logger.warning("Watched sync sweep failed: %s", type(error).__name__)
+
+
+async def stop_watched_pushes() -> None:
+    tasks = tuple(_workers.values()) + tuple(_event_tasks)
+    for task in tasks:
+        task.cancel()
+    if tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)

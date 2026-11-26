@@ -209,11 +209,15 @@ _USER_DATA = (
     "Normalized anime history from Stremio and Nuvio expires after six hours. "
     "Disconnect removes the stored grant, history cache and recommendations derived from that connection. "
     "A Stremio profile-selection attempt may retain its temporary auth key for up to five minutes.",
+    "If you turn on watched marks, AniSync adds watched marks to your Stremio library / Nuvio profile from your "
+    "trackers. It doesn't remove marks, but if you change the same title in Stremio at the same moment, one of "
+    "the two changes can be lost. AniSync stores per-title sync progress and pending updates for the linked "
+    "profile until you disconnect, relink, or delete your account.",
 )
 _DELETE_DATA = (
     "“Delete my data” on the configure page removes your user record, associated sessions, "
     "watchlist, anime status and recommendation caches, subtitle sync debounce records, playback event records, "
-    "and any Stremio or Nuvio grants and history caches."
+    "and any Stremio or Nuvio grants, history caches, and watched sync progress."
 )
 _POLICY_NOTE = "This page shows how this instance is configured. Self-hosted instances can change the code."
 

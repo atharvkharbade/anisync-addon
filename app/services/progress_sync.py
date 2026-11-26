@@ -160,6 +160,7 @@ async def sync_episode(
     before_write=None,
     on_result=None,
     bookkeep: bool = True,
+    watched_numbering: bool = False,
 ) -> dict[str, TrackerResult]:
     selected = TRACKER_TOKENS.keys() if trackers is None else trackers
 
@@ -286,13 +287,13 @@ async def sync_episode(
     if bookkeep:
         record_sync_results(
             user, ids, episode, results, source=source, cache_user_id=cache_user_id, update_cache=True,
-            event_job=trackers is not None,
+            event_job=trackers is not None, watched_kind=content_type if watched_numbering else None,
         )
     return results
 
 
 def record_sync_results(
-    user, ids, episode, results, *, source, cache_user_id=None, update_cache=False, event_job=True,
+    user, ids, episode, results, *, source, cache_user_id=None, update_cache=False, event_job=True, watched_kind=None,
 ):
     from app.services.db import update_user_fields, update_user_watchlist_cache_progress, users_collection
 
@@ -357,6 +358,17 @@ def record_sync_results(
             )
         except Exception as error:
             _logger.warning("Could not save Kitsu sync result: %s", type(error).__name__)
+
+    if watched_kind and updated_trackers and kitsu_id and not user.get("is_guest"):
+        try:
+            from app.services.watched_push import request_episode_sync
+
+            request_episode_sync(
+                str(user["uid"]), ids, episode, kind=watched_kind, title=title,
+                contiguous=bool(updated_trackers & {"mal", "anilist", "kitsu"}),
+            )
+        except Exception as error:
+            _logger.warning("Could not schedule watched sync: %s", type(error).__name__)
 
     if event_job and not synced:
         return

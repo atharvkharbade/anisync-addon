@@ -34,6 +34,15 @@ def _read(grant: dict) -> dict:
 
 def linked_profile(profiles: list[nuvio.Profile], grant: dict) -> nuvio.Profile:
     try:
+        if grant["profile_id"] == nuvio.DEFAULT_PROFILE_ID and grant["profile_index"] == 1:
+            # Linked before any profile existed: Nuvio's first created profile keeps index 1 and its data.
+            profile = nuvio.select_profile(profiles, 1)
+            if profile.id != nuvio.DEFAULT_PROFILE_ID:
+                grants(PROVIDER).update_one(
+                    {**selector(grant), "profile_id": nuvio.DEFAULT_PROFILE_ID}, {"$set": {"profile_id": profile.id}},
+                )
+                grant["profile_id"] = profile.id
+            return profile
         return nuvio.select_profile(profiles, grant["profile_index"], grant["profile_id"])
     except nuvio.ProfileUnavailable:
         expire(PROVIDER, grant)

@@ -31,6 +31,7 @@ from app.routes.utils import is_valid_user_id
 from app.services.http import close_client, init_client
 from app.services.playback_events import sweep_event_jobs
 from app.services.stremio_catalog_push import stop_pushes, sweep_pushes
+from app.services.watched_push import stop_watched_pushes, sweep_watched_pushes
 from config import Config
 
 _http_logger = get_logger("http")
@@ -46,10 +47,11 @@ def create_app() -> App:
     app_.session_interface = MongoSessionInterface()
     event_sweep = None
     push_sweep = None
+    watched_sweep = None
 
     @app_.before_serving
     async def startup():
-        nonlocal event_sweep, push_sweep
+        nonlocal event_sweep, push_sweep, watched_sweep
         # The CLI configures worker logging before importing run:app. Reapply at
         # startup for launchers which configure uvicorn after importing the app.
         setup_logging()
@@ -70,6 +72,7 @@ def create_app() -> App:
         init_client()
         event_sweep = asyncio.create_task(sweep_event_jobs())
         push_sweep = asyncio.create_task(sweep_pushes())
+        watched_sweep = asyncio.create_task(sweep_watched_pushes())
 
         # One-time database migration: convert legacy settings to catalog_configs
         try:
@@ -102,12 +105,13 @@ def create_app() -> App:
 
     @app_.after_serving
     async def shutdown():
-        sweeps = [task for task in (event_sweep, push_sweep) if task]
+        sweeps = [task for task in (event_sweep, push_sweep, watched_sweep) if task]
         for task in sweeps:
             task.cancel()
         if sweeps:
             await asyncio.gather(*sweeps, return_exceptions=True)
         await stop_pushes()
+        await stop_watched_pushes()
         await close_client()
 
     @app_.before_request

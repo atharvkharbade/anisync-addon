@@ -142,6 +142,7 @@ def _invalidate_history(uid: str, provider: str, old: dict | None, *, discard: b
         )
     if old:
         db.get_collection(HISTORY_CACHE).delete_many({"uid": uid, "provider": provider, "link_id": old["link_id"]})
+        db.get_collection("watched_push_state").delete_one({"_id": f"{provider}:{uid}", "link_id": old["link_id"]})
 
 
 def bind(provider: str, identity: str, fields: dict, target: str | None, proof) -> tuple[str, bool, bool]:
@@ -232,3 +233,4 @@ def clear_accounts(database, uids: set[str]) -> None:
         database.get_collection(f"{provider}_signin_attempts").delete_many({"target_uid": condition["_id"]})
     database.get_collection(AUTHORITY).delete_many(condition)
     database.get_collection(HISTORY_CACHE).delete_many({"uid": condition["_id"]})
+    database.get_collection("watched_push_state").delete_many({"uid": condition["_id"]})

@@ -22,6 +22,25 @@
             {% elif not grant.expired and nuvio_config %}
             <button type="button" id="nuvio-install">Install to this profile</button>
             {% endif %}
+            {% set watched_available = provider == 'stremio' or nuvio_watched_sync_available|default(false) %}
+            {% if not grant.login_enabled or playback_owner %}
+            <label><input type="checkbox" id="{{ provider }}-watched"
+                          {% if grant.watched_sync_enabled is sameas true %}checked{% endif %}
+                          {% if grant.expired or not watched_available %}disabled{% endif %}>
+                Mark watched episodes from my trackers</label>
+            <button type="button" id="{{ provider }}-watched-resync"
+                    {% if grant.expired or not watched_available or grant.watched_sync_enabled is not sameas true %}disabled{% endif %}>
+                Re-sync watched episodes
+            </button>
+            {% if not watched_available %}<p>Watched sync is currently unavailable for Nuvio.</p>{% endif %}
+            {% endif %}
+            {% if grant.watched_synced_at %}
+            {% set watched_counts = grant.watched_sync_counts or {} %}
+            <p>Last watched sync {{ grant.watched_synced_at.strftime('%Y-%m-%d %H:%M UTC') }}.
+                {{ {'ok': 'Complete', 'partial': 'Partially complete', 'failed': 'Failed'}.get(grant.watched_sync_status, 'Pending') }}.
+                {{ watched_counts.get('titles', 0) }} titles checked, {{ watched_counts.get('written', 0) }} updates,
+                {{ watched_counts.get('skipped_foreign', 0) }} incompatible items skipped.</p>
+            {% endif %}
             {% endif %}
 
             {% if (not grant or grant.expired or playback_owner) and (not grant or not grant.login_enabled or playback_owner) %}
@@ -80,6 +99,9 @@
         </form>
     </details>
     {% endfor %}
+    {% if playback_grants|default({}) %}
+    <p>If you turn on watched marks, AniSync adds watched marks to your Stremio library / Nuvio profile from your trackers. It doesn't remove marks, but if you change the same title in Stremio at the same moment, one of the two changes can be lost.</p>
+    {% endif %}
 </section>
 <script>
 (() => {
@@ -99,7 +121,9 @@
             body: JSON.stringify(data)
         });
         if (!response.ok) {
-            const message = response.status === 429 ? 'Too many attempts. Try again in a minute.' : failed;
+            const message = response.status === 429 && path === '/watched-sync/resync'
+                ? 'Wait 10 minutes between re-sync requests.'
+                : response.status === 429 ? 'Too many attempts. Try again in a minute.' : failed;
             throw new Error(message);
         }
         return response.json();
@@ -246,6 +270,37 @@
                 report(failed);
             } finally {
                 button.disabled = false;
+            }
+        });
+
+        const watched = get(provider + '-watched');
+        const resync = get(provider + '-watched-resync');
+        watched?.addEventListener('change', async () => {
+            watched.disabled = true;
+            resync.disabled = true;
+            try {
+                const result = await aniSync('/watched-sync/preference', {provider, enabled: watched.checked});
+                report(result.queued ? 'Watched sync queued.' : 'Preference saved.');
+            } catch (error) {
+                watched.checked = !watched.checked;
+                report('Could not save the watched sync preference.');
+            } finally {
+                watched.disabled = false;
+                resync.disabled = !watched.checked;
+            }
+        });
+        resync?.addEventListener('click', async () => {
+            if (!window.confirm('Re-sync can restore marks you removed in ' + (provider === 'stremio' ? 'Stremio' : 'Nuvio') + '. Continue?')) return;
+            resync.disabled = true;
+            watched.disabled = true;
+            try {
+                await aniSync('/watched-sync/resync', {provider});
+                report('Watched re-sync queued.');
+            } catch (error) {
+                report(error.message === failed ? 'Could not queue watched re-sync.' : error.message);
+            } finally {
+                watched.disabled = false;
+                resync.disabled = !watched.checked;
             }
         });
 

@@ -70,7 +70,10 @@ def init_indexes():
         for name in ("playback_login_limits", "stremio_signin_attempts", "nuvio_signin_attempts"):
             db.get_collection(name).create_index("expires_at", expireAfterSeconds=0)
         for provider in ("stremio", "nuvio"):
-            db.get_collection(f"{provider}_user_grants").create_index("identity", unique=True)
+            grants = db.get_collection(f"{provider}_user_grants")
+            grants.create_index("identity", unique=True)
+            grants.create_index("watched_due_at", sparse=True)
+            grants.create_index("watched_poll_at", sparse=True)
             db.get_collection(f"{provider}_signin_attempts").create_index("binding")
             db.get_collection(f"{provider}_signin_attempts").create_index("target_uid")
         db.get_collection("stremio_user_grants").create_index("push_due_at", sparse=True)

@@ -34,6 +34,14 @@ def release_write_lease(key: str, owner: str, *, collection=None, key_field: str
         )
 
 
+def renew_write_lease(key: str, owner: str, duration: int) -> bool:
+    now = datetime.now(UTC)
+    return bool(db.get_collection("tracker_write_leases").update_one(
+        {"_id": key, "owner": owner, "expires_at": {"$gt": now}},
+        {"$set": {"expires_at": now + timedelta(seconds=duration)}},
+    ).matched_count)
+
+
 async def wait_for_write_lease(key: str, wait: float) -> str | None:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + wait

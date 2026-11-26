@@ -238,7 +238,10 @@ async def configure(user_id: str = ""):
     playback_owner = False
     if not user.get("is_guest"):
         try:
-            fields = dict.fromkeys(("email_hint", "profile_name", "expired", "push_enabled", "login_enabled"), 1)
+            fields = dict.fromkeys((
+                "email_hint", "profile_name", "expired", "push_enabled", "login_enabled",
+                "watched_sync_enabled", "watched_synced_at", "watched_sync_status", "watched_sync_counts",
+            ), 1)
             playback_grants = {provider: grants(provider).find_one({"_id": uid}, fields) for provider in PROVIDERS}
             playback_owner = owns_account(user, session.get("playback_auth"))
         except Exception as error:
@@ -253,6 +256,7 @@ async def configure(user_id: str = ""):
             playback_owner=playback_owner,
             playback_guest=bool(user.get("is_guest")),
             nuvio_config=nuvio.browser_config(),
+            nuvio_watched_sync_available=Config.NUVIO_WATCHED_SYNC_ENABLED,
             simkl_reconnect_needed=bool(user.get("simkl_needs_reconnect") or simkl_reconnect_reason),
             simkl_reconnect_reason=simkl_reconnect_reason,
             manifest_url=manifest_url,

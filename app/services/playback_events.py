@@ -216,6 +216,7 @@ async def process_job(job):
     ids = _NO_IDS
     parsed = ParsedId(**job["parsed"])
     episode = parsed.episode
+    episodes = []
     owner = None
     deadline = asyncio.timeout(25)
 
@@ -269,7 +270,10 @@ async def process_job(job):
 
         results = reported | deferred
         if results and user and _job_is_current(job) and store.active_user(uid, job["consent"]):
-            record_sync_results(user, ids, episode, results, source=source, update_cache=True)
+            watched_kind = None
+            if parsed.source == "kitsu" and parsed.season is None and episodes and all(season == 1 for season, _ in episodes):
+                watched_kind = job["content_type"]
+            record_sync_results(user, ids, episode, results, source=source, update_cache=True, watched_kind=watched_kind)
         for tracker, result in results.items():
             save(tracker, result)
         store.finish_job(job, outcomes, retry="retry" in outcomes.values())

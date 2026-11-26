@@ -10,6 +10,7 @@ from app.lib.log import get_logger
 from app.services.db import db, handle_invalid_anilist_token, update_user_fields
 from app.services.db.kitsu_grants import get_kitsu_grant
 from app.services.db.playback_grants import PROVIDERS
+from app.services.db.watchlist import _resolve_canonical_tracker_data
 from app.services.kitsu_user_auth import call_with_kitsu_token
 from app.services.recommendations import playback_history
 from app.services.recommendations.utils import normalize_title, normalize_user_status
@@ -32,6 +33,8 @@ class HistoryShows(dict):
 
 def _date(value) -> datetime | None:
     try:
+        if isinstance(value, datetime):
+            return value.astimezone(UTC) if value.tzinfo else value.replace(tzinfo=UTC)
         if isinstance(value, dict):
             return datetime(value["year"], value["month"], value["day"], tzinfo=UTC)
         if isinstance(value, (int, float)) and value > 0:
@@ -186,7 +189,7 @@ def _kitsu_show(entry: dict, language: str) -> dict:
     )
 
 
-def _mapping_index(rows: list[dict]) -> dict[tuple[str, str], dict]:
+def _mapping_index(rows: list[dict], *, strict: bool = False) -> dict[tuple[str, str], dict]:
     query = []
     for field in ID_FIELDS:
         ids = {row[field] for row in rows if row.get(field)}
@@ -195,6 +198,7 @@ def _mapping_index(rows: list[dict]) -> dict[tuple[str, str], dict]:
     if not query:
         return {}
     index = {}
+    conflicts = set()
     try:
         for collection in (db.fribb_mappings, db.get_collection("id_cache")):
             for doc in collection.find({"$or": query}):
@@ -204,9 +208,20 @@ def _mapping_index(rows: list[dict]) -> dict[tuple[str, str], dict]:
                 for field, value in mapping.items():
                     aliases = index.setdefault((field, value), {})
                     for name, item in mapping.items():
+                        if strict and name in aliases and aliases[name] != item:
+                            conflicts.add((field, value))
                         aliases.setdefault(name, item)
     except Exception as error:
+        if strict:
+            raise
         logger.warning("Could not load recommendation mappings: %s", type(error).__name__)
+    for conflict in conflicts:
+        index[conflict] = {}
+    if conflicts:
+        for aliases in index.values():
+            for field, value in tuple(aliases.items()):
+                if (field, value) in conflicts:
+                    del aliases[field]
     return index
 
 
@@ -222,6 +237,8 @@ def _merge_show(target: dict, show: dict) -> None:
         return
     for field in ID_FIELDS:
         target[field] = target.get(field) or show.get(field)
+    if show.get("kitsu_attributes"):
+        target["kitsu_attributes"] = show["kitsu_attributes"]
     if target["title"] == "Unknown Title":
         target["title"] = show["title"]
     for field in ("all_titles", "genres"):
@@ -244,9 +261,10 @@ def _merge_show(target: dict, show: dict) -> None:
         target[field] = _latest(target[field], show[field])
 
 
-def _merge_rows(rows: list[dict], merged: HistoryShows) -> None:
-    mapping = _mapping_index(rows)
+def _merge_rows(rows: list[dict], merged: HistoryShows, *, tracker_totals: bool = False) -> None:
+    mapping = _mapping_index(rows, strict=True) if tracker_totals else _mapping_index(rows)
     groups = {}
+    tracker_entries = {}
     indexed = {}
     for row in rows:
         for field in ID_FIELDS:
@@ -259,19 +277,39 @@ def _merge_rows(rows: list[dict], merged: HistoryShows) -> None:
         if not matches:
             group = len(indexed)
             groups[group] = (row, set(aliases))
+            if tracker_totals:
+                tracker_entries[group] = []
         else:
             group, *duplicates = matches
             target, group_aliases = groups[group]
             group_aliases.update(aliases)
+        if tracker_totals:
+            tracker_entries[group].append({
+                "tracker": row["_tracker"], "total_episodes": row["episodes"],
+                "status": row["status"], "progress": row["progress"], "date": row["_status_at"] or MIN_DATE,
+            })
+        if matches:
             _merge_show(target, row)
             for duplicate in duplicates:
                 former, former_aliases = groups.pop(duplicate)
                 group_aliases.update(former_aliases)
                 _merge_show(target, former)
+                if tracker_totals:
+                    tracker_entries[group].extend(tracker_entries.pop(duplicate))
             aliases = group_aliases
         indexed.update(dict.fromkeys(aliases, group))
 
-    for row, _ in groups.values():
+    for group, (row, aliases) in groups.items():
+        if tracker_totals:
+            if len(aliases) != len({field for field, _ in aliases}):
+                continue
+            latest = {}
+            for entry in sorted(tracker_entries[group], key=lambda entry: entry["date"]):
+                latest[entry["tracker"]] = entry
+            canonical = _resolve_canonical_tracker_data(list(latest.values()))
+            row["canonical_episodes"] = canonical["total_episodes"]
+            row["tracker_completed"] = canonical["status"] == "completed"
+            row["progress"] = min(row["progress"] or 0, canonical["progress"])
         row.pop("_status_at", None)
         key = row["mal_id"] or next(
             prefix + row[field]
@@ -281,15 +319,20 @@ def _merge_rows(rows: list[dict], merged: HistoryShows) -> None:
         merged[key] = row
 
 
-async def fetch_user_watchlist_history(user: dict, user_id: str) -> tuple[dict, set, set, set, set]:
-    """Return normalized tracker history and the four watched filters."""
+async def _fetch_tracker_rows(user: dict, user_id: str, *, for_watched: bool = False):
     rows = []
     merged = HistoryShows()
     language = (user.get("title_language") or "english").lower()
+
+    def add(tracker, row, **metadata):
+        if for_watched:
+            row.update(_tracker=tracker, **metadata)
+        rows.append(row)
+
     if user.get("mal_access_token") and user.get("mal_enabled", True):
         try:
             async for item in _mal_history(user, merged):
-                rows.append(_mal_show(item, language))
+                add("mal", _mal_show(item, language))
         except Exception as error:
             merged.complete = False
             logger.warning("MAL recommendation history incomplete: %s", type(error).__name__)
@@ -305,7 +348,8 @@ async def fetch_user_watchlist_history(user: dict, user_id: str) -> tuple[dict, 
             lists = collection.get("lists")
             merged.complete &= isinstance(lists, list) and not collection.get("hasNextChunk", False)
             entries = [entry for group in (lists or []) for entry in (group.get("entries") or []) if entry]
-            rows.extend(_anilist_show(entry, language) for entry in entries)
+            for entry in entries:
+                add("anilist", _anilist_show(entry, language))
         except anilist_api.AnilistRecommendationDeferred:
             raise
         except httpx.HTTPStatusError as error:
@@ -325,7 +369,9 @@ async def fetch_user_watchlist_history(user: dict, user_id: str) -> tuple[dict, 
             items = await call_with_simkl_token(
                 user_id, simkl_api.get_user_anime_list, count_strikes=False, token_hint=user["simkl_access_token"]
             )
-            rows.extend(_simkl_show(item) for item in items if isinstance(item, dict))
+            for item in items:
+                if isinstance(item, dict):
+                    add("simkl", _simkl_show(item))
         except Exception as error:
             merged.complete = False
             logger.warning("Simkl recommendation history incomplete: %s", type(error).__name__)
@@ -343,7 +389,8 @@ async def fetch_user_watchlist_history(user: dict, user_id: str) -> tuple[dict, 
                     count_strikes=False,
                 )
                 if get_kitsu_grant(user, {"link_id": 1}):
-                    rows.extend(_kitsu_show(entry, language) for entry in library.entries)
+                    for entry in library.entries:
+                        add("kitsu", _kitsu_show(entry, language), kitsu_attributes=entry.get("anime"))
                     merged.complete &= library.complete
                 else:
                     merged.complete = False
@@ -351,6 +398,25 @@ async def fetch_user_watchlist_history(user: dict, user_id: str) -> tuple[dict, 
                 merged.complete = False
                 logger.warning("Kitsu recommendation history incomplete: %s", type(error).__name__)
 
+    return rows, merged
+
+
+async def fetch_tracker_shows(user: dict, user_id: str) -> HistoryShows:
+    """Fetch and merge tracker evidence before adding any playback history."""
+    from app.services.recommendations.shared_cache import AniListBudget
+
+    budget = anilist_api.recommendation_attempt_budget.set(AniListBudget())
+    try:
+        rows, merged = await _fetch_tracker_rows(user, user_id, for_watched=True)
+    finally:
+        anilist_api.recommendation_attempt_budget.reset(budget)
+    _merge_rows(rows, merged, tracker_totals=True)
+    return merged
+
+
+async def fetch_user_watchlist_history(user: dict, user_id: str) -> tuple[dict, set, set, set, set]:
+    """Return normalized tracker history and the four watched filters."""
+    rows, merged = await _fetch_tracker_rows(user, user_id)
     if not user.get("is_guest"):
         for provider in PROVIDERS:
             snapshot = await playback_history.fetch(provider, str(user.get("uid") or user_id))

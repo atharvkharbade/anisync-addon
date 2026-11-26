@@ -30,6 +30,7 @@ class Config:
         "NUVIO_PUBLISHABLE_KEY",
         "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN" if NUVIO_BASE_URL == "https://api.nuvio.tv" else "",
     ).strip()
+    NUVIO_WATCHED_SYNC_ENABLED = _env_choice("NUVIO_WATCHED_SYNC_ENABLED", "true", ("true", "false")) == "true"
     DEBUG = os.getenv("FLASK_DEBUG", "False").lower() in ["1", "true"]
 
     LOG_LEVEL = _env_choice(

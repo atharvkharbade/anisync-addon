@@ -183,12 +183,38 @@ async def addon_collection_set(key: str, addons: list[dict]) -> None:
         raise StremioError()
 
 
-async def datastore_get_library(key: str) -> list[dict]:
+async def datastore_get_library(key: str, *, ids: list[str] | None = None) -> list[dict]:
     # Unverified for large libraries: whether all:true has a hidden cap.
-    result = await _post("datastoreGet", {"authKey": key, "collection": "libraryItem", "all": True})
+    body = {"authKey": key, "collection": "libraryItem", "all": ids is None}
+    if ids is not None:
+        if not ids:
+            return []
+        body["ids"] = ids
+    result = await _post("datastoreGet", body)
     if not isinstance(result, list) or any(not isinstance(item, dict) for item in result):
         raise StremioError()
     return result
+
+
+async def datastore_meta_library(key: str) -> dict[str, int]:
+    result = await _post("datastoreMeta", {"authKey": key, "collection": "libraryItem"})
+    if not isinstance(result, list):
+        raise StremioError()
+    items = {}
+    for pair in result:
+        if (
+            not isinstance(pair, list) or len(pair) != 2 or not isinstance(pair[0], str)
+            or not pair[0] or pair[0] in items or type(pair[1]) is not int or pair[1] < 0
+        ):
+            raise StremioError()
+        items[pair[0]] = pair[1]
+    return items
+
+
+async def datastore_put_library(key: str, items: list[dict]) -> None:
+    result = await _post("datastorePut", {"authKey": key, "collection": "libraryItem", "changes": items})
+    if not isinstance(result, dict) or result.get("success") is not True:
+        raise StremioError()
 
 
 def has_watched_video(value) -> bool:

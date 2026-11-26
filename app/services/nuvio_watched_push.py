@@ -1,0 +1,112 @@
+"""Push missing AniSync episode marks to the linked Nuvio profile."""
+
+from collections.abc import Callable
+from datetime import UTC, datetime
+
+from app.api import nuvio
+from app.services import nuvio_user_auth
+from app.services.watched_titles import PushResult, WatchedTitle
+
+PAGE_LIMIT = 100
+CHUNK_SIZE = 200
+WRITE_LIMIT = 2_000
+
+
+async def _read_watched(token: str, grant: dict, kinds: dict[str, str]) -> tuple[int, set] | None:
+    profiles = await nuvio.profiles(token, grant["account_id"])
+    profile = nuvio_user_auth.linked_profile(profiles, grant)
+    cursor = await nuvio.watched_cursor(token, profile.index)
+    watched = set()
+    row_ids = set()
+    for page in range(1, PAGE_LIMIT + 1):
+        rows = await nuvio.watched_page(token, profile.index, page)
+        if len(rows) > nuvio.PAGE_SIZE:
+            return None
+        for row in rows:
+            if row.get("user_id", grant["account_id"]) != grant["account_id"]:
+                return None
+            if row.get("profile_id", profile.index) != profile.index:
+                return None
+            row_id = row.get("id")
+            if isinstance(row_id, str):
+                if row_id in row_ids:
+                    return None
+                row_ids.add(row_id)
+            content_id = row.get("content_id")
+            if not isinstance(content_id, str) or content_id not in kinds:
+                continue
+            kind = kinds[content_id]
+            season, episode = row.get("season"), row.get("episode")
+            if kind == "movie" and row.get("content_type") == "movie" and season is None and episode is None:
+                watched.add((content_id, 1))
+            elif (
+                kind == "series" and row.get("content_type") in ("series", "anime")
+                and type(season) is int and type(episode) is int and season > 0 and episode > 0
+            ):
+                if season == 1:
+                    watched.add((content_id, episode))
+            else:
+                return None
+        if len(rows) < nuvio.PAGE_SIZE:
+            if await nuvio.watched_cursor(token, profile.index) == cursor:
+                return profile.index, watched
+            return None
+    return None
+
+
+async def push(
+    grant: dict,
+    pending: list[tuple[WatchedTitle, int]],
+    *,
+    before_write: Callable[[], None],
+    checkpoint: Callable[[dict[str, int | str]], None],
+    result: PushResult,
+) -> None:
+    if not pending:
+        return
+    kinds = {title.content_id: title.kind for title, _ in pending}
+    snapshot = await nuvio_user_auth.with_access(grant, lambda token: _read_watched(token, grant, kinds))
+    if snapshot is None:
+        result.partial = result.retry = True
+        return
+    profile_index, watched = snapshot
+    changes = []
+    confirmed = {}
+
+    async def send(token: str) -> None:
+        before_write()
+        await nuvio.push_watched(token, profile_index, changes)
+
+    async def flush() -> bool:
+        if changes:
+            try:
+                await nuvio_user_auth.with_access(grant, send)
+            except nuvio.RequestTimeout:
+                result.partial = result.retry = True
+                return False
+            result.written += len(changes)
+            changes.clear()
+        if confirmed:
+            checkpoint(confirmed.copy())
+            confirmed.clear()
+        return True
+
+    now = datetime.now(UTC)
+    for title, start in pending:
+        for episode in range(start + 1, title.progress + 1):
+            if (title.content_id, episode) not in watched:
+                if result.written + len(changes) >= WRITE_LIMIT:
+                    result.partial = result.retry = True
+                    await flush()
+                    return
+                item = {
+                    "content_id": title.content_id, "content_type": title.kind,
+                    "title": title.title, "watched_at": int((title.updated_at or now).timestamp() * 1000),
+                }
+                if title.kind == "series":
+                    item.update(season=1, episode=episode)
+                changes.append(item)
+            confirmed[title.kitsu_id] = title.confirmed(episode)
+            if (len(changes) == CHUNK_SIZE or len(confirmed) == CHUNK_SIZE) and not await flush():
+                return
+    await flush()

@@ -90,7 +90,10 @@ def _refresh_rejected(status: int, body) -> bool:
     }
 
 
-async def _request(method: str, path: str, *, token: str | None = None, body=None, params=None, headers=None):
+async def _request(
+    method: str, path: str, *, token: str | None = None, body=None, params=None, headers=None,
+    expected_status: int | None = None,
+):
     config = browser_config()
     if not config:
         raise NuvioError()
@@ -116,7 +119,7 @@ async def _request(method: str, path: str, *, token: str | None = None, body=Non
         raise InvalidSession()
     if response.status_code == 409:
         raise NuvioConflict()
-    if not response.is_success:
+    if not response.is_success or (expected_status is not None and response.status_code != expected_status):
         raise NuvioError()
     return data
 
@@ -230,6 +233,21 @@ async def watched_page(token: str, profile_index: int, page: int) -> list[dict]:
     return await _rpc("sync_pull_watched_items", token, {
         "p_profile_id": profile_index, "p_page": page, "p_page_size": PAGE_SIZE,
     })
+
+
+async def watched_cursor(token: str, profile_index: int) -> int:
+    cursor = await _request("POST", "/rest/v1/rpc/sync_get_watched_items_delta_cursor", token=token, body={
+        "p_profile_id": profile_index,
+    })
+    if type(cursor) is not int or cursor < 0:
+        raise NuvioError()
+    return cursor
+
+
+async def push_watched(token: str, profile_index: int, items: list[dict]) -> None:
+    await _request("POST", "/rest/v1/rpc/sync_push_watched_items", token=token, body={
+        "p_profile_id": profile_index, "p_items": items,
+    }, expected_status=204)
 
 
 async def watch_progress(token: str, profile_index: int) -> list[dict]:

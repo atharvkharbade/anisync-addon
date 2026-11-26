@@ -27,6 +27,7 @@ from app.routes.auth.simkl import (
     simkl_callback,
 )
 from app.routes.auth.stremio import connect_stremio, disconnect_stremio, select_stremio_profile
+from app.routes.auth.watched_sync import watched_sync_preference, watched_sync_resync
 
 __all__ = [
     "auth_bp",
@@ -52,4 +53,6 @@ __all__ = [
     "disconnect_nuvio",
     "install_nuvio",
     "start_nuvio_signin",
+    "watched_sync_preference",
+    "watched_sync_resync",
 ]

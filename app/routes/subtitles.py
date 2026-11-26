@@ -61,7 +61,10 @@ async def handle_subtitles(user_id: str, content_type: str, content_id: str):
         return await respond_with(empty)
 
     ids = await resolve_ids(parsed)
+    exact = parse_stremio_id(clean_content_id(content_id), strict=True)
+    watched_numbering = exact == parsed and parsed.source == "kitsu" and parsed.season is None
     await sync_episode(
-        user, ids, parsed.episode, content_type=content_type, season=parsed.season, cache_user_id=user_id
+        user, ids, parsed.episode, content_type=content_type, season=parsed.season, cache_user_id=user_id,
+        watched_numbering=watched_numbering,
     )
     return await respond_with(empty)
