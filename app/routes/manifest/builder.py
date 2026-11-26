@@ -31,7 +31,7 @@ def build_base_manifest() -> dict:
     return unconfigured_manifest
 
 
-def build_user_manifest(user_id: str, user: dict | None) -> dict:
+def build_user_manifest(user_id: str, user: dict | None, *, schedule_recommendations: bool = True) -> dict:
     """Builds user-tailored manifest based on active integrations and catalog settings."""
     if not user:
         return build_base_manifest()
@@ -61,7 +61,7 @@ def build_user_manifest(user_id: str, user: dict | None) -> dict:
     user_manifest_data["resources"] = ["subtitles", "catalog", "meta", *resources[1:]]
 
     # Trigger background recommendations update if enabled
-    if enable_recommendations:
+    if enable_recommendations and schedule_recommendations:
         from app.services.recommendations import trigger_recommendation_update_background
 
         trigger_recommendation_update_background(str(user.get("uid") or user_id))

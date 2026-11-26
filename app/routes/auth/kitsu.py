@@ -8,8 +8,8 @@ from quart import flash, redirect, request, session, url_for
 
 from app.api import kitsu as kitsu_api
 from app.lib.log import get_logger
+from app.routes.auth.access import owning_user
 from app.routes.utils import get_remote_ip
-from app.services.db import get_user
 from app.services.db.kitsu_grants import get_kitsu_grant, grants, invalidate_kitsu_cache, link_kitsu, unlink_kitsu
 from app.services.db.playback_grants import has_login
 from config import Config
@@ -66,9 +66,7 @@ def _allowed_attempt(username: str) -> bool:
 
 
 def _session_user() -> dict | None:
-    uid = (session.get("user") or {}).get("uid")
-    user = get_user(uid) if uid else None
-    return user if user and not user.get("is_guest") else None
+    return owning_user(session)
 
 
 async def _connect_response(ok: bool, status: int):
@@ -107,7 +105,8 @@ async def connect_kitsu():
             del password, data
         fields = kitsu_api.grant_fields(token_data)
         profile = await kitsu_api.get_self(fields["access_token"])
-        if not link_kitsu(user, profile, fields, previous):
+        current = _session_user()
+        if not current or current["uid"] != user["uid"] or not link_kitsu(current, profile, fields, previous):
             return await _connect_response(False, 409)
         if previous:
             invalidate_kitsu_cache(str(user["uid"]), previous["link_id"])

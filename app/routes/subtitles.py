@@ -4,8 +4,8 @@ from dataclasses import asdict
 from quart import Blueprint
 
 from app.lib.log import get_logger
+from app.routes.install_access import resolve_install
 from app.routes.utils import is_valid_user_id, rate_limit, respond_with
-from app.services.db import get_user
 from app.services.db.events import enqueue_fallback, utc_now
 from app.services.db.scrobble_debounce import claim_scrobble, release_scrobble
 from app.services.playback_events import video_key
@@ -35,11 +35,15 @@ async def handle_subtitles(user_id: str, content_type: str, content_id: str):
     if parsed is None:
         return await respond_with(empty)
 
-    user = get_user(user_id, for_manifest=True)
-    if not user:
+    access = resolve_install(user_id)
+    if not access:
         logger.warning("Unknown user")
         return await respond_with(empty)
 
+    if access.notice_only:
+        return await respond_with(empty)
+
+    user = access.user
     if user.get("tracking_events_enabled") is True:
         if content_type in ("anime", "series", "movie") and any(
             progress_sync_enabled(user, tracker) for tracker in TRACKER_TOKENS
@@ -67,7 +71,7 @@ async def handle_subtitles(user_id: str, content_type: str, content_id: str):
     exact = parse_stremio_id(clean_content_id(content_id), strict=True)
     watched_numbering = exact == parsed and parsed.source == "kitsu" and parsed.season is None
     await sync_episode(
-        user, ids, parsed.episode, content_type=content_type, season=parsed.season, cache_user_id=user_id,
+        user, ids, parsed.episode, content_type=content_type, season=parsed.season,
         watched_numbering=watched_numbering,
     )
     return await respond_with(empty)

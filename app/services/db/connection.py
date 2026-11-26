@@ -58,6 +58,16 @@ def init_indexes():
     """Ensure database indexes on initialization."""
     try:
         db.get_collection("users").create_index("uid", unique=True)
+        try:
+            db.get_collection("users").create_index(
+                "manifest_token", unique=True, partialFilterExpression={"manifest_token": {"$type": "string"}},
+            )
+        except OperationFailure as error:
+            if error.code == 11000:
+                logger.error("Duplicate manifest tokens found. Resolve duplicates before rebuilding the token index.")
+            else:
+                logger.error("Could not create the manifest token index: %s", error.code)
+        db.get_collection("users").create_index("install_link_delivery.stremio.due_at", sparse=True)
         db.get_collection("users").create_index("mal_id")
         db.get_collection("users").create_index("anilist_id")
         db.get_collection("users").create_index("simkl_id")
@@ -70,6 +80,14 @@ def init_indexes():
         db.get_collection("rate_limits").create_index([("ip", 1), ("route", 1), ("timestamp", -1)])
         db.get_collection("rate_limits").create_index("timestamp", expireAfterSeconds=60)
         db.get_collection("kitsu_login_limits").create_index("expires_at", expireAfterSeconds=0)
+        db.get_collection("legacy_uid_observations").create_index("expires_at", expireAfterSeconds=0)
+        db.get_collection("legacy_uid_observations").create_index("day")
+        db.get_collection("users").create_index("legacy_uid_migration.stremio.due_at", sparse=True)
+        db.get_collection("tracker_signin_attempts").create_index("expires_at", expireAfterSeconds=0)
+        db.get_collection("tracker_signin_attempts").create_index("target_uid")
+        authority = db.get_collection("playback_login_authority")
+        for provider in ("mal", "anilist", "simkl"):
+            authority.create_index(f"ids.{provider}", sparse=True)
         for name in ("playback_login_limits", "stremio_signin_attempts", "nuvio_signin_attempts"):
             db.get_collection(name).create_index("expires_at", expireAfterSeconds=0)
         for provider in ("stremio", "nuvio"):

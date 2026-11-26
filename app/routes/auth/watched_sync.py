@@ -27,7 +27,7 @@ async def _configure(*, resync: bool):
             grant = grants(provider).find_one({"_id": uid})
             if not user or not grant:
                 raise LinkConflict()
-            if grant.get("login_enabled") and not owns_account(user, session.get(PROOF)):
+            if not owns_account(user, session.get(PROOF)):
                 return response(403)
             if grant.get("expired") and (resync or enabled):
                 raise LinkConflict()

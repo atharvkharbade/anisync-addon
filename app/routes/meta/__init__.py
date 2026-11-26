@@ -7,8 +7,8 @@ from quart import Blueprint
 from app.lib.id_resolver import resolve, resolve_anilist_to_kitsu, resolve_mal_to_kitsu, resolve_simkl_to_kitsu
 from app.lib.log import get_logger
 from app.lib.meta_providers import get_effective_meta_providers
+from app.routes.install_access import NOTICE_CATALOG, NOTICE_ID, reinstall_meta, resolve_install
 from app.routes.utils import is_valid_user_id, rate_limit, respond_with
-from app.services.db import get_user
 from config import kitsu_login_enabled
 
 from .fetchers import (
@@ -68,11 +68,19 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
     if not is_valid_user_id(user_id):
         return await respond_with({"meta": {}})
 
-    user = get_user(user_id, for_manifest=True)
-    if not user:
+    access = resolve_install(user_id)
+    if not access:
         logger.warning("Meta request: Unknown user")
         return await respond_with({"meta": {}})
 
+    if access.legacy and meta_id == NOTICE_ID and meta_type == NOTICE_CATALOG["type"]:
+        response = await respond_with({"meta": reinstall_meta(notice_only=access.notice_only)})
+        response.headers["Cache-Control"] = "no-store"
+        return response
+    if access.notice_only:
+        return await respond_with({"meta": {}})
+
+    user = access.user
     deadline = time.monotonic() + 2.8
 
     def _budget(cap: float) -> float:

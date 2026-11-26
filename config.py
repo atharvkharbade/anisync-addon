@@ -1,5 +1,5 @@
 import os
-from datetime import timedelta
+from datetime import date, timedelta
 
 from dotenv import load_dotenv
 
@@ -19,12 +19,18 @@ def _env_nonnegative_int(name: str, default: int | None = None) -> int | None:
     return value if value >= 0 else default
 
 
+def _env_date(name: str) -> date | None:
+    value = os.getenv(name, "").strip()
+    return date.fromisoformat(value) if value else None
+
+
 class Config:
     APP_VERSION = os.getenv("APP_VERSION", "1.5.3")
     JSON_SORT_KEYS = False
     FLASK_HOST = os.getenv("FLASK_RUN_HOST", "localhost")
     FLASK_PORT = os.getenv("FLASK_RUN_PORT", "5000")
     ADDON_LEGACY_HOSTS = tuple(filter(None, (host.strip() for host in os.getenv("ADDON_LEGACY_HOSTS", "").split(","))))
+    LEGACY_UID_CUTOFF = _env_date("LEGACY_UID_CUTOFF")
     NUVIO_BASE_URL = os.getenv("NUVIO_BASE_URL", "https://api.nuvio.tv").rstrip("/")
     NUVIO_PUBLISHABLE_KEY = os.getenv(
         "NUVIO_PUBLISHABLE_KEY",

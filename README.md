@@ -151,7 +151,7 @@ You can install and use AniSync even without logging into any tracking account:
 
 ## 📥 Installation
 
-1. Visit the **[AniSync Configuration Dashboard](https://anisync.qzz.io)**
+1. Visit the **[AniSync Configuration Dashboard](https://anisync.moe)**
 2. (Optional) Log in with **MyAnimeList**, **AniList**, or **Simkl** (or continue as Guest).
 3. Choose your preferred title language, metadata provider, poster overlay style, and catalogs.
 4. Click **Install Addon** or copy the **Manifest URL** into Stremio or Nuvio.

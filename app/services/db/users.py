@@ -1,9 +1,7 @@
 import secrets
-from datetime import UTC, datetime
 
 from pymongo.errors import DuplicateKeyError
 
-from app.lib.catalog_defaults import DISCOVERY_CATALOG_IDS
 from app.lib.log import get_logger
 
 from .connection import users_collection
@@ -20,74 +18,42 @@ def get_user_by_manifest_token(token: str) -> dict | None:
     return user
 
 
-def get_user(user_id: str, for_manifest: bool = False, *, provision_guest: bool = True) -> dict | None:
-    if not user_id:
+def lookup_user_key(key: str) -> tuple[dict | None, str | None]:
+    """Resolve a token, exact UID, or supported legacy UID alias in that order."""
+    if not isinstance(key, str) or not key:
+        return None, None
+    user = get_user_by_manifest_token(key)
+    if user:
+        return user, "token"
+
+    user = users_collection.find_one({"uid": key})
+    if user:
+        user.setdefault("metadata_language", "eng")
+        return user, "uid"
+
+    for prefix in ("al_", "simkl_"):
+        if key.startswith(prefix):
+            user = users_collection.find_one({"uid": key.removeprefix(prefix)})
+            if user:
+                user.setdefault("metadata_language", "eng")
+                return user, "prefixed_uid"
+            break
+    return None, None
+
+
+def legacy_uid_allowed(user: dict, lookup: str = "uid") -> bool:
+    return (
+        not user.get("manifest_token")
+        or bool(user.get("allow_legacy_uid", False))
+        or (lookup == "uid" and bool(user.get("is_guest")))
+    )
+
+
+def get_user(user_id: str, for_manifest: bool = False, *, provision_guest: bool = False) -> dict | None:
+    user, lookup = lookup_user_key(user_id)
+    if user and for_manifest and lookup != "token" and not legacy_uid_allowed(user, lookup):
         return None
-
-    # 1. Try secure manifest_token match first (O(1) index lookup)
-    user = users_collection.find_one({"manifest_token": user_id})
-    if user:
-        user.setdefault("metadata_language", "eng")
-        return user
-
-    # 2. Try exact match on uid for legacy users
-    user = users_collection.find_one({"uid": user_id})
-    if user:
-        if for_manifest and user.get("manifest_token") and not user.get("allow_legacy_uid", False) and not user.get("is_guest"):
-            return None
-        user.setdefault("metadata_language", "eng")
-        return user
-
-    # 3. Support stripping prefixes (e.g., al_6613976 -> 6613976)
-    if user_id.startswith("al_"):
-        stripped = user_id[3:]
-        user = users_collection.find_one({"uid": stripped})
-        if user:
-            if for_manifest and user.get("manifest_token") and not user.get("allow_legacy_uid", False):
-                return None
-            user.setdefault("metadata_language", "eng")
-            return user
-    elif user_id.startswith("simkl_"):
-        stripped = user_id[6:]
-        user = users_collection.find_one({"uid": stripped})
-        if user:
-            if for_manifest and user.get("manifest_token") and not user.get("allow_legacy_uid", False):
-                return None
-            user.setdefault("metadata_language", "eng")
-            return user
-
-    # 4. Support guest user auto-provisioning
-    if provision_guest and user_id.startswith("guest_"):
-        guest_user = {
-            "uid": user_id,
-            "manifest_token": secrets.token_urlsafe(16),
-            "allow_legacy_uid": False,
-            "username": "Guest User",
-            "is_guest": True,
-            "enable_discovery_catalogs": True,
-            "enable_catalogs": False,
-            "enable_recommendations": False,
-            "enable_search": True,
-            "hide_nsfw": True,
-            "title_language": "english",
-            "metadata_language": "eng",
-            "metadata_provider": "kitsu",
-            "meta_synopsis_provider": "kitsu",
-            "meta_episodes_provider": "anizp",
-            "meta_poster_provider": "anilist",
-            "meta_backdrop_provider": "cinemeta",
-            "meta_airing_provider": "anilist",
-            "catalogs": ["anisync_search", *DISCOVERY_CATALOG_IDS],
-            "created_at": datetime.now(UTC).replace(tzinfo=None),
-        }
-        try:
-            users_collection.update_one({"uid": user_id}, {"$setOnInsert": guest_user}, upsert=True)
-            return users_collection.find_one({"uid": user_id}) or guest_user
-        except Exception as e:
-            logger.error("Failed to auto-provision guest: %s", type(e).__name__)
-            return guest_user
-
-    return None
+    return user
 
 
 def find_user_by_mal_id(mal_id: str) -> dict | None:

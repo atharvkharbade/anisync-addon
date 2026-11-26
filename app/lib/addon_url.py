@@ -1,4 +1,5 @@
 """Canonical AniSync installation URL and ownership matching."""
+import re
 from urllib.parse import urlsplit
 
 from app.api.kitsu import origin
@@ -10,24 +11,30 @@ def manifest_url(user: dict) -> str:
     return f"{Config.PROTOCOL}://{Config.REDIRECT_URL}/{key}/manifest.json"
 
 
-def owns_manifest_url(value, user: dict, *, stremio_scheme: bool = False, include_legacy_uid: bool = False) -> bool:
+def addon_url_key(value, *, stremio_scheme: bool = False) -> str | None:
     if not isinstance(value, str) or not value or not value.isascii() or any(ord(c) < 33 for c in value):
-        return False
+        return None
     if stremio_scheme and value.startswith("stremio://"):
         value = f"{Config.PROTOCOL}://" + value.removeprefix("stremio://")
     try:
         parts = urlsplit(value)
         if parts.username is not None or parts.query or parts.fragment or "?" in value or "#" in value:
-            return False
+            return None
         hosts = (Config.REDIRECT_URL, *Config.ADDON_LEGACY_HOSTS)
         allowed = {origin(f"{Config.PROTOCOL}://{host}") for host in hosts}
         supplied = origin(value)
         if supplied is None or supplied not in allowed:
-            return False
+            return None
     except ValueError:
-        return False
+        return None
+    match = re.fullmatch(r"/([A-Za-z0-9_-]{3,64})/manifest[.]json", parts.path)
+    return match[1] if match else None
+
+
+def owns_manifest_url(value, user: dict, *, stremio_scheme: bool = False, include_legacy_uid: bool = False) -> bool:
+    key = addon_url_key(value, stremio_scheme=stremio_scheme)
     current = user.get("manifest_token")
     keys = {current} if current else set()
     if not current or user.get("allow_legacy_uid", False) or include_legacy_uid:
         keys.add(str(user["uid"]))
-    return any(parts.path == f"/{key}/manifest.json" for key in keys)
+    return key in keys

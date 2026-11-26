@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<main class="container py-4">
+    <h1>{{ title }}</h1>
+    <p>{{ explanation }}</p>
+    {% if tracker_methods %}
+    <ul>
+        {% for endpoint, label in tracker_methods %}
+        <li><a class="btn btn-primary mb-2" href="{{ url_for(endpoint, intent='settings') }}">Sign in with {{ label }}</a></li>
+        {% endfor %}
+    </ul>
+    {% endif %}
+    {% if playback_providers %}{% include 'playback_accounts.html' %}{% endif %}
+    {% if guidance %}<p>{{ guidance }}</p>{% endif %}
+</main>
+{% endblock %}

@@ -92,6 +92,11 @@ def remember_tracker_authority(
         collection.update_one({"_id": uid}, {"$set": {f"ids.{provider}": tracker_id}})
 
 
+def tracker_authorities(uid: str) -> dict:
+    document = db.get_collection(AUTHORITY).find_one({"_id": uid}) or {}
+    return document.get("ids") or {}
+
+
 def owns_account(user: dict, proof) -> bool:
     uid = str(user["uid"])
     if not isinstance(proof, dict) or proof.get("uid") != uid:
@@ -108,8 +113,7 @@ def owns_account(user: dict, proof) -> bool:
         id_field, token_field = TRACKER_FIELDS[provider]
         if not user.get(token_field) or str(user.get(id_field)) != identity:
             return False
-        trusted = db.get_collection(AUTHORITY).find_one({"_id": uid}) or {}
-        return trusted.get("ids", {}).get(provider) == identity
+        return tracker_authorities(uid).get(provider) == identity
     return False
 
 
@@ -145,10 +149,14 @@ def _invalidate_history(uid: str, provider: str, old: dict | None, *, discard: b
         db.get_collection("watched_push_state").delete_one({"_id": f"{provider}:{uid}", "link_id": old["link_id"]})
 
 
-def bind(provider: str, identity: str, fields: dict, target: str | None, proof) -> tuple[str, bool, bool]:
+def bind(
+    provider: str, identity: str, fields: dict, target: str | None, proof, *, expected_signin_uid: str | None = None,
+) -> tuple[str, bool, bool]:
     """Return canonical UID, whether it was provisioned, and whether this connection is a sign-in."""
     collection = grants(provider)
     owned = collection.find_one({"identity": identity}, {"login_enabled": 1})
+    if expected_signin_uid and (not owned or owned["_id"] != expected_signin_uid or not owned.get("login_enabled")):
+        raise LinkConflict()
     if owned and (target and owned["_id"] != target or not target and not owned.get("login_enabled")):
         raise LinkConflict()
     uid = str(target or (owned or {}).get("_id") or f"{provider}_{identity[:40]}")
@@ -161,11 +169,11 @@ def bind(provider: str, identity: str, fields: dict, target: str | None, proof) 
             raise LinkConflict()
         if not target and old and (old["identity"] != identity or not old.get("login_enabled")):
             raise LinkConflict()
-        trusted = bool(target and owns_account(user, proof))
-        if old and (old.get("login_enabled") or old["identity"] != identity) and not trusted and target:
-            # A manifest session cannot rotate, remove, or take over a credential used for login.
+        if expected_signin_uid and not user:
             raise LinkConflict()
-        enabled = not target or trusted
+        if target and not owns_account(user, proof):
+            raise LinkConflict()
+        enabled = True
         now = datetime.now(UTC)
         grant = {
             "_id": uid, "identity": identity, "link_id": token_hex(16), "login_enabled": enabled,
@@ -202,7 +210,7 @@ def unlink(provider: str, uid: str, proof) -> dict | None:
         if not user or user.get("is_guest"):
             raise LinkConflict()
         grant = grants(provider).find_one({"_id": uid})
-        if grant and grant.get("login_enabled") and not owns_account(user, proof):
+        if not owns_account(user, proof):
             raise LinkConflict()
         if grant:
             removed = grants(provider).find_one_and_delete(selector(grant))
@@ -232,5 +240,6 @@ def clear_accounts(database, uids: set[str]) -> None:
         database.get_collection(f"{provider}_user_grants").delete_many(condition)
         database.get_collection(f"{provider}_signin_attempts").delete_many({"target_uid": condition["_id"]})
     database.get_collection(AUTHORITY).delete_many(condition)
+    database.get_collection("tracker_signin_attempts").delete_many({"target_uid": condition["_id"]})
     database.get_collection(HISTORY_CACHE).delete_many({"uid": condition["_id"]})
     database.get_collection("watched_push_state").delete_many({"uid": condition["_id"]})

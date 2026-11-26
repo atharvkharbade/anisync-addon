@@ -6,8 +6,8 @@ from pymongo import timeout
 from quart import Blueprint, g, request
 
 from app.lib.log import get_logger
+from app.routes.install_access import resolve_install
 from app.routes.utils import get_remote_ip, is_valid_user_id, respond_with
-from app.services.db import get_user
 from app.services.db.events import active_user, clear_user_events
 from app.services.playback_events import accept_library, accept_player, schedule_event_work
 from app.services.progress_sync import ParsedId, parse_stremio_id
@@ -121,8 +121,11 @@ async def acknowledge_event(status=200):
 
 def _accept(event):
     with timeout(5):
-        user = get_user(event.credential, for_manifest=True, provision_guest=False)
-        if not user or user.get("tracking_events_enabled") is not True:
+        access = resolve_install(event.credential)
+        if not access or access.notice_only:
+            return [], None
+        user = access.user
+        if user.get("tracking_events_enabled") is not True:
             return [], None
         if event.resource == "player":
             job_ids, mirror = accept_player(user, event.content_type, event.parsed, event.action, event.position, event.duration)

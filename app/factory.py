@@ -21,6 +21,7 @@ from app.lib.log import (
 from app.lib.mongo_session import MongoSessionInterface
 from app.routes.auth import auth_bp
 from app.routes.catalog import catalog_bp
+from app.routes.domain import redirect_legacy_browser
 from app.routes.events import acknowledge_event, events_bp
 from app.routes.manifest import manifest_bp
 from app.routes.meta import meta_bp
@@ -134,6 +135,8 @@ def create_app() -> App:
             user_id_var.set(None)
         else:
             user_id_var.set(view_user_id if is_valid_user_id(view_user_id) else user_id_from_path(request.path))
+
+        return await redirect_legacy_browser()
 
     @app_.teardown_request
     async def clear_request_log_context(_error):

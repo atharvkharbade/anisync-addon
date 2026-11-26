@@ -10,6 +10,7 @@ from app.lib.log import get_logger
 from app.services import nuvio_user_auth
 from app.services.db.playback_grants import (
     LinkConflict,
+    account_lock,
     bind,
     db,
     exact_user,
@@ -25,6 +26,7 @@ from .playback import (
     PROOF,
     after_disconnect,
     connect_error,
+    connection_target,
     field,
     finish_signin,
     limit_attempt,
@@ -41,8 +43,8 @@ logger = get_logger("auth")
 @auth_bp.post("/connect-nuvio/start")
 async def start_nuvio_signin():
     try:
-        await payload()
-        target = target_uid()
+        data = await payload()
+        target, signin_uid = connection_target(data)
         if not nuvio.browser_config():
             return response(503)
         if not limit_attempt(f"{PROVIDER}-start"):
@@ -53,7 +55,7 @@ async def start_nuvio_signin():
         attempts = db.get_collection("nuvio_signin_attempts")
         attempts.delete_many({"binding": binding})
         attempts.insert_one({
-            "_id": identity_digest(nonce), "binding": binding, "target_uid": target,
+            "_id": identity_digest(nonce), "binding": binding, "target_uid": target, "signin_uid": signin_uid,
             "expires_at": datetime.now(UTC) + timedelta(minutes=5),
         })
         return response(ok=True, attempt=nonce)
@@ -65,7 +67,7 @@ async def start_nuvio_signin():
 async def connect_nuvio():
     try:
         data = await payload()
-        target = target_uid()
+        target, signin_uid = connection_target(data)
         binding = session.get("nuvio_attempt_binding")
         if not binding:
             return response(403)
@@ -85,7 +87,7 @@ async def connect_nuvio():
             return response(503)
         attempts = db.get_collection("nuvio_signin_attempts")
         if not attempts.find_one_and_delete({
-            "_id": identity_digest(attempt), "binding": binding, "target_uid": target,
+            "_id": identity_digest(attempt), "binding": binding, "target_uid": target, "signin_uid": signin_uid,
             "expires_at": {"$gt": datetime.now(UTC)},
         }):
             return response(409)
@@ -107,7 +109,7 @@ async def connect_nuvio():
             "account_id": account_id, "profile_id": profile.id, "profile_index": index, "profile_name": profile.name,
             "email_hint": private_hint(email), "session_id": auth_session, "issuer": issuer,
             "refresh_token": rotated.refresh_token, "refresh_revision": token_hex(16),
-        }, target, session.get(PROOF))
+        }, target, session.get(PROOF), expected_signin_uid=signin_uid)
         current = grants(PROVIDER).find_one({
             "_id": uid, "identity": identity, "session_id": auth_session,
         }, {"link_id": 1})
@@ -158,21 +160,26 @@ async def _install(token: str, grant: dict, user: dict, confirmation: str):
     try:
         async with asyncio.timeout(23):
             rows = await nuvio.addon_rows(token, account_id, profile.index)
-            if _installed(rows, user):
-                return response(ok=True, result="already_installed", profile=profile.name)
-            if not grants(PROVIDER).find_one({**selector(grant), "expired": {"$ne": True}}, {"_id": 1}):
-                raise LinkConflict()
-            orders = [row.get("sort_order") for row in rows]
-            if any(type(order) is not int for order in orders):
-                raise nuvio.NuvioError()
-            position = max(orders, default=-1) + 1
-            try:
-                await nuvio.insert_addon(token, account_id, profile.index, manifest_url(user), position)
-            except nuvio.InvalidSession:
-                raise
-            except nuvio.NuvioError:
-                if not _installed(await nuvio.addon_rows(token, account_id, profile.index), user):
+            uid = str(user["uid"])
+            with account_lock(uid):
+                if target_uid() != uid:
+                    raise LinkConflict()
+                user = exact_user(uid)
+                if not user or not grants(PROVIDER).find_one({**selector(grant), "expired": {"$ne": True}}, {"_id": 1}):
+                    raise LinkConflict()
+                if _installed(rows, user):
+                    return response(ok=True, result="already_installed", profile=profile.name)
+                orders = [row.get("sort_order") for row in rows]
+                if any(type(order) is not int for order in orders):
+                    raise nuvio.NuvioError()
+                position = max(orders, default=-1) + 1
+                try:
+                    await nuvio.insert_addon(token, account_id, profile.index, manifest_url(user), position)
+                except nuvio.InvalidSession:
                     raise
+                except nuvio.NuvioError:
+                    if not _installed(await nuvio.addon_rows(token, account_id, profile.index), user):
+                        raise
             return response(ok=True, result="installed", profile=profile.name)
     finally:
         try:

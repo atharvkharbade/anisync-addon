@@ -1,7 +1,7 @@
 from quart import Blueprint
 
+from app.routes.install_access import add_reinstall_notice, resolve_install
 from app.routes.utils import is_valid_user_id, rate_limit, respond_with
-from app.services.db import get_user
 
 from .assets import (
     handle_apple_touch_icon,
@@ -73,8 +73,8 @@ async def user_manifest(user_id: str):
         resp.headers["Expires"] = "0"
         return resp
 
-    user = get_user(user_id, for_manifest=True)
-    if not user:
+    access = resolve_install(user_id)
+    if not access:
         unconfigured = build_base_manifest()
         resp = await respond_with(unconfigured)
         resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
@@ -82,7 +82,12 @@ async def user_manifest(user_id: str):
         resp.headers["Expires"] = "0"
         return resp
 
-    manifest_data = build_user_manifest(user_id, user)
+    if access.notice_only:
+        manifest_data = add_reinstall_notice(MANIFEST, notice_only=True)
+    else:
+        manifest_data = build_user_manifest(user_id, access.user)
+        if access.legacy:
+            manifest_data = add_reinstall_notice(manifest_data, notice_only=False)
     resp = await respond_with(manifest_data)
     resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     resp.headers["Pragma"] = "no-cache"

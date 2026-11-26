@@ -44,6 +44,7 @@ from app.routes.catalog.watchlist import (
     handle_mal_catalog,
     handle_simkl_catalog,
 )
+from app.routes.install_access import NOTICE_CATALOG, reinstall_meta, resolve_install
 from app.routes.utils import is_valid_user_id, rate_limit, respond_with
 
 # CRITICAL: Expose get_user and store_user for mock patches in tests (e.g. test_dubbed_catalogs)
@@ -90,16 +91,20 @@ async def handle_catalog(user_id: str, catalog_type: str, catalog_id: str, extra
     if catalog_type not in allowed_types:
         return await respond_with({"metas": []})
 
-    user = get_user(user_id, for_manifest=True)
-    if not user:
-        from quart import session
-        sess_user = session.get("user")
-        if sess_user and (sess_user.get("uid") == user_id or sess_user.get("manifest_token") == user_id):
-            user = get_user(user_id, for_manifest=False)
-        if not user:
-            logger.warning("Catalog request: Unknown user")
-            return await respond_with({"metas": []})
+    access = resolve_install(user_id)
+    if not access:
+        logger.warning("Catalog request: Unknown user")
+        return await respond_with({"metas": []})
+    if access.legacy and catalog_id == NOTICE_CATALOG["id"] and catalog_type == NOTICE_CATALOG["type"]:
+        skip = _parse_stremio_filters(extras).get("skip")
+        metas = [] if skip not in (None, "", 0, "0") else [reinstall_meta(notice_only=access.notice_only)]
+        response = await respond_with({"metas": metas})
+        response.headers["Cache-Control"] = "no-store"
+        return response
+    if access.notice_only:
+        return await respond_with({"metas": []})
 
+    user = access.user
     canonical_uid = user.get("uid") or user_id
 
     from app.services.db import is_anilist_in_cooldown

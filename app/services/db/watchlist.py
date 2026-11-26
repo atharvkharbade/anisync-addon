@@ -347,8 +347,12 @@ def save_user_anime_meta_status(
     """Save an on-demand tracker lookup result to the dedicated user_anime_status_cache collection."""
     if not user_id:
         return
-    uids = _resolve_user_cache_uids(user_id)
-    canonical_uid = uids[0] if uids else str(user_id)
+    from .users import get_user
+
+    user = get_user(user_id)
+    if not user:
+        return
+    canonical_uid = str(user["uid"])
 
     now = datetime.now(UTC).replace(tzinfo=None)
     meta_col = db.get_collection("user_anime_status_cache")

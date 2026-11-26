@@ -7,13 +7,13 @@ from quart import request, session
 
 from app.api.kitsu import origin
 from app.lib.log import get_logger
+from app.routes.auth.access import PROOF, SETTINGS_ATTEMPT, session_uid, settings_target
 from app.routes.auth.kitsu import _consume_attempt
 from app.routes.utils import get_remote_ip
-from app.services.db.playback_grants import TRACKER_FIELDS, LinkConflict, db, exact_user, has_login
+from app.services.db.playback_grants import TRACKER_FIELDS, LinkConflict, db, exact_user, has_login, owns_account
 from config import Config
 
 logger = get_logger("auth")
-PROOF = "playback_auth"
 FAILURE = "Sign-in or connection failed. Check your credentials and try again."
 
 
@@ -65,26 +65,39 @@ def limit_attempt(provider: str, bucket: str | None = None, *, ip: bool = True) 
     return _consume_attempt(collection, f"{provider}:identity:{digest}")
 
 
-def target_uid() -> str | None:
-    uid = (session.get("user") or {}).get("uid")
-    if not uid or str(uid).startswith("guest_"):
+def target_uid(*, signin: bool = False) -> str | None:
+    if signin:
         return None
-    user = exact_user(uid)
-    if not user:
-        raise LinkConflict()
-    return None if user.get("is_guest") else str(uid)
+    uid = session_uid(session)
+    user = exact_user(uid) if uid else None
+    if not user or user.get("is_guest"):
+        return None
+    if not owns_account(user, session.get(PROOF)):
+        raise PermissionError()
+    return uid
+
+
+def connection_target(data: dict) -> tuple[str | None, str | None]:
+    intent = data.get("intent")
+    if intent == "settings":
+        uid = settings_target(session)
+        if not uid:
+            raise PermissionError()
+        return None, uid
+    if intent not in (None, "signin"):
+        raise ValueError()
+    return target_uid(signin=intent == "signin"), None
 
 
 def finish_signin(provider: str, identity: str, uid: str, created: bool, enabled: bool) -> None:
-    previous_uid = (session.get("user") or {}).get("uid")
     if hasattr(session, "rotate"):
         session.rotate()
     session["user"] = {"uid": uid}
-    # A same-user integration-only connect preserves the configure session's existing authority.
     if enabled:
         session[PROOF] = {"uid": uid, "provider": provider, "identity": identity}
-    elif previous_uid != uid or not session.get(PROOF):
-        session[PROOF] = {"uid": uid, "provider": "manifest"}
+    session.pop("install_link_csrf", None)
+    session.pop(SETTINGS_ATTEMPT, None)
+    session.pop("tracker_attempt_binding", None)
     if created:
         session["is_new_user"] = True
     if hasattr(session, "permanent"):

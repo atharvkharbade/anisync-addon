@@ -6,10 +6,21 @@ from json import dumps
 from secrets import token_hex
 
 from app.api import stremio
-from app.lib.addon_url import owns_manifest_url
+from app.lib.addon_url import addon_url_key, manifest_url, owns_manifest_url
 from app.lib.log import get_logger
-from app.routes.manifest.builder import MANIFEST, filter_user_catalogs
-from app.services.db.playback_grants import exact_user, expire, grants, selector
+from app.routes.manifest.builder import MANIFEST, build_user_manifest, filter_user_catalogs
+from app.services.db.connection import users_collection
+from app.services.db.install_links import (
+    GENERATION,
+    LEGACY_STREMIO,
+    STREMIO_ELIGIBLE,
+    STREMIO_REPLACEMENT,
+    install_key_digest,
+    legacy_migration_candidates,
+    prepare_legacy_migration,
+)
+from app.services.db.playback_grants import LinkConflict, account_lock, exact_user, expire, grants, selector
+from app.services.db.users import legacy_uid_allowed, observed_user_fields, user_document_selector
 from app.services.db.write_leases import claim_write_lease, release_write_lease
 
 logger = get_logger("recs")
@@ -57,6 +68,87 @@ async def _push(grant: dict, user: dict, catalogs: list[dict]) -> tuple[str, str
     return "pushed", digest
 
 
+def _replacement_scope(user: dict, job: dict, field: str) -> dict:
+    return {
+        **user_document_selector(user), **observed_user_fields(user, (GENERATION, "manifest_token")),
+        f"{field}.job_id": job["job_id"], f"{field}.status": "pending",
+    }
+
+
+async def _replace_install(grant: dict, user: dict, job: dict, field: str = STREMIO_REPLACEMENT) -> str:
+    auth_key = grant["auth_key"]
+    addons, last_modified = await stremio.addon_collection_get(auth_key)
+    destination = manifest_url(user)
+    old_indices = []
+    current_indices = []
+    for index, addon in enumerate(addons):
+        manifest = addon.get("manifest")
+        if not isinstance(manifest, dict) or manifest.get("id") != MANIFEST["id"]:
+            continue
+        url = addon.get("transportUrl")
+        install_key = addon_url_key(url, stremio_scheme=True)
+        if install_key and install_key == user.get("manifest_token"):
+            current_indices.append(index)
+        elif install_key and install_key_digest(install_key) in job["predecessors"]:
+            old_indices.append(index)
+    if len(current_indices) == 1 and not old_indices:
+        return "updated"
+    if current_indices or len(old_indices) != 1:
+        return "needs_reinstall"
+
+    latest, latest_modified = await stremio.addon_collection_get(auth_key)
+    if latest_modified != last_modified or _digest(latest) != _digest(addons):
+        return "retry"
+    index = old_indices[0]
+    uid = str(user["uid"])
+    with account_lock(uid):
+        current = users_collection.find_one(_replacement_scope(user, job, field))
+        if not current:
+            return "superseded"
+        if not grants("stremio").find_one({**selector(grant), **STREMIO_ELIGIBLE}, {"_id": 1}):
+            return "needs_reinstall"
+        latest[index] = {
+            **latest[index], "transportUrl": destination,
+            "manifest": build_user_manifest(uid, current, schedule_recommendations=False),
+        }
+        await stremio.addon_collection_set(auth_key, latest)
+    return "updated"
+
+
+async def _run_replacement(user: dict, now: datetime, field: str = STREMIO_REPLACEMENT) -> bool:
+    parent, _, provider = field.rpartition(".")
+    job = user.get(parent, {}).get(provider) or {}
+    due_at = job.get("due_at")
+    if job.get("status") != "pending" or not due_at or due_at.replace(tzinfo=UTC) > now:
+        return False
+    uid = str(user["uid"])
+    grant = grants("stremio").find_one({"_id": uid, "link_id": job["link_id"], **STREMIO_ELIGIBLE})
+    outcome = "needs_reinstall"
+    if grant:
+        try:
+            async with asyncio.timeout(24):
+                outcome = await _replace_install(grant, user, job, field)
+        except stremio.InvalidKey:
+            expire("stremio", grant)
+        except LinkConflict:
+            outcome = "retry"
+        except Exception as error:
+            logger.warning("Stremio install-link replacement failed: %s", type(error).__name__)
+            outcome = "retry"
+    if outcome == "superseded":
+        return True
+    attempts = job["attempts"] + 1
+    if outcome == "retry" and attempts < 3:
+        updated = {**job, "attempts": attempts, "due_at": now + timedelta(seconds=30)}
+    else:
+        updated = {
+            "status": "failed" if outcome == "retry" else outcome, "link_id": job["link_id"],
+            "predecessors": job["predecessors"],
+        }
+    users_collection.update_one(_replacement_scope(user, job, field), {"$set": {field: updated}})
+    return True
+
+
 async def run_push(uid: str) -> None:
     key = f"stremio-push:{uid}"
     owner = None
@@ -64,6 +156,16 @@ async def run_push(uid: str) -> None:
         owner = claim_write_lease(key, duration=35)
         if not owner:
             return
+        user = exact_user(uid)
+        now = datetime.now(UTC)
+        if user:
+            if await _run_replacement(user, now) or await _run_replacement(user, now, LEGACY_STREMIO):
+                return
+            if not user.get("is_guest") and legacy_uid_allowed(user):
+                prepared = prepare_legacy_migration(uid, now)
+                if prepared:
+                    await _run_replacement(prepared, now, LEGACY_STREMIO)
+                    return
         await _run_claimed(uid)
     except Exception as error:
         logger.warning("Stremio catalog push failed: %s", type(error).__name__)
@@ -118,6 +220,12 @@ async def _run_claimed(uid: str) -> None:
         collection.update_one(requested, {"$unset": {"push_due_at": "", "push_request": ""}})
 
 
+def start_push(uid: str) -> None:
+    task = asyncio.create_task(run_push(uid))
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
+
+
 def request_push(uid: str) -> None:
     try:
         result = grants("stremio").update_one(
@@ -125,9 +233,7 @@ def request_push(uid: str) -> None:
             {"$set": {"push_due_at": datetime.now(UTC), "push_request": token_hex(12)}},
         )
         if result.matched_count:
-            task = asyncio.create_task(run_push(uid))
-            _tasks.add(task)
-            task.add_done_callback(_tasks.discard)
+            start_push(uid)
     except Exception as error:
         logger.warning("Stremio catalog push could not be scheduled: %s", type(error).__name__)
 
@@ -147,7 +253,16 @@ async def sweep_pushes() -> None:
                 "push_due_at": {"$lte": datetime.now(UTC)},
                 "push_enabled": {"$ne": False}, "expired": {"$ne": True},
             }, {"_id": 1}).sort("push_due_at", 1).limit(40)
-            await asyncio.gather(*(run_push(row["_id"]) for row in due))
+            uids = {row["_id"] for row in due}
+            for field in (STREMIO_REPLACEMENT, LEGACY_STREMIO):
+                due_field = f"{field}.due_at"
+                replacements = users_collection.find({
+                    due_field: {"$lte": datetime.now(UTC)},
+                }, {"uid": 1}).sort(due_field, 1).limit(40)
+                uids.update(row["uid"] for row in replacements)
+            # Existing grants may never schedule another catalog push on their own.
+            uids.update(legacy_migration_candidates())
+            await asyncio.gather(*(run_push(uid) for uid in uids))
         except Exception as error:
             logger.warning("Stremio push sweep failed: %s", type(error).__name__)
 

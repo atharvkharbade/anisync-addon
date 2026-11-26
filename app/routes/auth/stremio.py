@@ -15,6 +15,7 @@ from .playback import (
     PROOF,
     after_disconnect,
     connect_error,
+    connection_target,
     field,
     finish_signin,
     limit_attempt,
@@ -32,7 +33,9 @@ def _public_profile(profile: stremio.Profile) -> dict:
     return {"id": profile.id, "name": profile.name, "has_pin": profile.has_pin}
 
 
-def _connect(key: str, user: dict, profile: stremio.Profile, local_key: bool, target: str | None):
+def _connect(
+    key: str, user: dict, profile: stremio.Profile, local_key: bool, target: str | None, signin_uid: str | None,
+):
     account_id, profile_id = stremio.account_identity(user)
     if profile.primary and profile_id or not profile.primary and profile.id != profile_id:
         raise stremio.StremioError()
@@ -41,7 +44,7 @@ def _connect(key: str, user: dict, profile: stremio.Profile, local_key: bool, ta
         "auth_key": key, "account_id": account_id, "profile_id": profile_id, "profile_name": profile.name,
         "email_hint": private_hint(user.get("email")), "can_manage_addons": profile.can_manage_addons,
         "local_key": local_key,
-    }, target, session.get(PROOF))
+    }, target, session.get(PROOF), expected_signin_uid=signin_uid)
     finish_signin(PROVIDER, identity, uid, created, enabled)
     request_push(uid)
     refresh_recommendations(uid)
@@ -52,7 +55,7 @@ def _connect(key: str, user: dict, profile: stremio.Profile, local_key: bool, ta
 async def connect_stremio():
     try:
         data = await payload()
-        target = target_uid()
+        target, signin_uid = connection_target(data)
         key = field(data, "auth_key", 4096, required=False).strip()
         email = field(data, "email", 320, required=not key).strip()
         password = field(data, "password", 4096, required=not key)
@@ -68,7 +71,7 @@ async def connect_stremio():
         user = await stremio.get_user(key)
         profiles = stremio.profiles(user)
         if len(profiles) == 1:
-            return _connect(key, user, profiles[0], local_key, target)
+            return _connect(key, user, profiles[0], local_key, target, signin_uid)
         # The nonce is per browser session, including first requests with no previous cookie.
         binding = session.get("stremio_attempt_binding") or token_urlsafe(24)
         session["stremio_attempt_binding"] = binding
@@ -76,7 +79,7 @@ async def connect_stremio():
         collection = db.get_collection("stremio_signin_attempts")
         collection.delete_many({"binding": binding})
         collection.insert_one({
-            "_id": identity_digest(attempt), "binding": binding, "target_uid": target,
+            "_id": identity_digest(attempt), "binding": binding, "target_uid": target, "signin_uid": signin_uid,
             "auth_key": key, "local_key": local_key, "account_id": stremio.account_identity(user)[0],
             "email_hint": private_hint(user.get("email")),
             "profiles": [_public_profile(profile) | {
@@ -93,7 +96,7 @@ async def connect_stremio():
 async def select_stremio_profile():
     try:
         data = await payload()
-        target = target_uid()
+        target, signin_uid = connection_target(data)
         attempt = field(data, "attempt", 100)
         profile_id = field(data, "profile_id", 128)
         pin = field(data, "pin", 128, required=False)
@@ -104,7 +107,7 @@ async def select_stremio_profile():
             return response(429)
         collection = db.get_collection("stremio_signin_attempts")
         where = {
-            "_id": identity_digest(attempt), "binding": binding, "target_uid": target,
+            "_id": identity_digest(attempt), "binding": binding, "target_uid": target, "signin_uid": signin_uid,
             "expires_at": {"$gt": datetime.now(UTC)},
         }
         lease_key = f"stremio-profile:{where['_id']}"
@@ -127,7 +130,7 @@ async def select_stremio_profile():
             if not collection.find_one_and_delete(where):
                 return response(409)
             session.pop("stremio_attempt_binding", None)
-            return _connect(key, user, profile, pending["local_key"], target)
+            return _connect(key, user, profile, pending["local_key"], target, signin_uid)
         finally:
             try:
                 release_write_lease(lease_key, owner)
@@ -169,9 +172,12 @@ async def stremio_push_preference():
         enabled = data.get("enabled")
         if not uid or type(enabled) is not bool:
             return response(400)
-        grant = grants(PROVIDER).find_one({"_id": uid}, {"link_id": 1})
-        if not grant or not set_push_enabled(uid, enabled, grant["link_id"]):
-            return response(409)
+        with account_lock(uid):
+            if target_uid() != uid:
+                return response(403)
+            grant = grants(PROVIDER).find_one({"_id": uid}, {"link_id": 1})
+            if not grant or not set_push_enabled(uid, enabled, grant["link_id"]):
+                return response(409)
         if enabled:
             request_push(uid)
         return response(ok=True)
