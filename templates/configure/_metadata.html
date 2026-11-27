@@ -1,0 +1,145 @@
+{% from "configure/_macros.html" import setting_select, preference_switch %}
+    <!-- TAB 4: Metadata -->
+    <div class="anisync-tab-pane as-section" id="tab-metadata" role="region" aria-labelledby="tab-btn-metadata">
+        
+            <!-- Metadata Preferences Card -->
+            <div class="card-dark p-3 p-sm-4 mb-3">
+                <h6 class="fw-semibold mb-3"><i class="fa-solid fa-database me-2" style="color: #38bdf8;"></i>Metadata Preferences</h6>
+                <p class="text-secondary small mb-3" style="font-size: 0.78rem; line-height: 1.4;">
+                    Select your preferred metadata provider (Kitsu, MAL, AniList, TheTVDB), catalog title language, and metadata localization language.
+                </p>
+
+                <!-- Metadata Provider Option -->
+                <div class="mb-4">
+                    <label class="form-label small fw-semibold text-light mb-1">Primary Metadata Provider</label>
+                    <div style="max-width: 400px;">
+                        {{ setting_select('metadata_provider', 'Metadata provider', user.get('metadata_provider', 'kitsu'), [
+                        ('kitsu', 'Kitsu'),
+                        ('anilist', 'AniList'),
+                        ('mal', 'MyAnimeList'),
+                        ('tvdb', 'TheTVDB'),
+                        ('custom', 'Custom')
+                    ]) }}
+                        <p class="text-secondary small mt-1 mb-0" style="padding-left: 0.85rem; font-size: 0.75rem; font-weight: 600; color: rgba(255, 255, 255, 0.75) !important; line-height: 1.4;"><i class="fa-solid fa-circle-info me-1"></i>Falls back to Kitsu if metadata is missing from selected provider.</p>
+                    </div>
+
+                    <!-- Custom Metadata Options Container -->
+                    <details id="custom_metadata_options_container" class="as-advanced mt-3 {% if user.get('metadata_provider', 'kitsu') != 'custom' %}d-none{% endif %}">
+                        <summary>Advanced · Custom sources</summary>
+                        <div class="row g-3">
+                            <!-- 1. Series Synopsis -->
+                            <div class="col-12 col-md-6">
+                                <label class="form-label small fw-semibold text-light mb-1 d-flex align-items-center">
+                                    <i class="fa-solid fa-file-lines text-primary me-2" style="font-size: 0.82rem; width: 14px; text-align: center;"></i>Series Synopsis
+                                </label>
+                                {{ setting_select('meta_synopsis_provider', 'Series synopsis', user.get('meta_synopsis_provider', 'kitsu'), [
+                                    ('kitsu', 'Kitsu'),
+                                    ('anilist', 'AniList'),
+                                    ('mal', 'MyAnimeList'),
+                                    ('tvdb', 'TheTVDB')
+                                ]) }}
+                                <p class="text-secondary small mb-0" style="font-size: 0.73rem; line-height: 1.35; padding-left: 0.25rem;">
+                                    Primary source for series descriptions and community rating scores.
+                                </p>
+                            </div>
+
+                            <!-- 2. Episode Summaries -->
+                            <div class="col-12 col-md-6">
+                                <label class="form-label small fw-semibold text-light mb-1 d-flex align-items-center">
+                                    <i class="fa-solid fa-list-ol text-warning me-2" style="font-size: 0.82rem; width: 14px; text-align: center;"></i>Episode Summaries
+                                </label>
+                                {{ setting_select('meta_episodes_provider', 'Episode summaries', user.get('meta_episodes_provider', 'anizp'), [
+                                    ('anizp', 'AniZip'),
+                                    ('kitsu', 'Kitsu'),
+                                    ('mal', 'MyAnimeList'),
+                                    ('tvdb', 'TheTVDB')
+                                ]) }}
+                                <p class="text-secondary small mb-0" style="font-size: 0.73rem; line-height: 1.35; padding-left: 0.25rem;">
+                                    Source for episode titles, descriptions, and thumbnail screenshots.
+                                </p>
+                            </div>
+
+                            <!-- 5. Airing Countdowns -->
+                            <div class="col-12 col-md-6">
+                                <label class="form-label small fw-semibold text-light mb-1 d-flex align-items-center">
+                                    <i class="fa-solid fa-clock text-danger me-2" style="font-size: 0.82rem; width: 14px; text-align: center;"></i>Airing Countdowns
+                                </label>
+                                {{ setting_select('meta_airing_provider', 'Airing countdowns', user.get('meta_airing_provider', 'anilist'), [
+                                    ('kitsu', 'Kitsu'),
+                                    ('anilist', 'AniList'),
+                                    ('mal', 'MyAnimeList')
+                                ]) }}
+                                <p class="text-secondary small mb-0" style="font-size: 0.73rem; line-height: 1.35; padding-left: 0.25rem;">
+                                    Source for weekly episode release schedules and live countdown headers.
+                                </p>
+                            </div>
+                        </div>
+                    </details>
+                </div>
+
+                <!-- Catalog Title Language Option -->
+                <div class="pt-3 border-top border-secondary border-opacity-10">
+                    <label class="form-label small fw-semibold text-light mb-1">Catalog Title Language</label>
+                    <p class="text-secondary small mb-2" style="font-size: 0.78rem; line-height: 1.4;">
+                        Configure your preferred anime title language for catalog cards and search results.
+                    </p>
+                    <div style="max-width: 400px;">
+                        {{ setting_select('title_language', 'Catalog title language', user.get('title_language', 'english'), [
+                        ('english', 'English'),
+                        ('romaji', 'Romaji'),
+                        ('japanese', 'Japanese')
+                    ]) }}
+                        <p class="text-secondary small mt-1 mb-0" style="padding-left: 0.85rem; font-size: 0.75rem; font-weight: 600; color: rgba(255, 255, 255, 0.75) !important; line-height: 1.4;"><i class="fa-solid fa-circle-info me-1"></i>Uses the romanized Japanese title if your preferred title is unavailable.</p>
+                    </div>
+                </div>
+
+                <!-- Metadata Language Option -->
+                {% set cur_meta_lang = (cur_metadata_language|default(user.get('metadata_language', 'eng')) or 'eng')|lower %}
+
+                {% set meta_lang_list = supported_metadata_languages if supported_metadata_languages is defined else {
+                    'eng': {'label': 'English'},
+                    'fra': {'label': 'French (Français)'},
+                    'spa': {'label': 'Spanish (Español)'},
+                    'deu': {'label': 'German (Deutsch)'},
+                    'ita': {'label': 'Italian (Italiano)'},
+                    'pt': {'label': 'Portuguese - Brazil (Português BR)'},
+                    'por': {'label': 'Portuguese - Portugal (Português)'},
+                    'rus': {'label': 'Russian (Русский)'},
+                    'kor': {'label': 'Korean (한국어)'},
+                    'zho': {'label': 'Chinese - Simplified (简体中文)'},
+                    'jpn': {'label': 'Japanese (日本語)'}
+                } %}
+                {% if cur_meta_lang not in meta_lang_list %}{% set cur_meta_lang = 'eng' %}{% endif %}
+
+                <div class="pt-3 mt-3 border-top border-secondary border-opacity-10">
+                    <label class="form-label small fw-semibold text-light mb-1 d-flex align-items-center">
+                        <span>Metadata Language</span>
+                    </label>
+                    <p class="text-secondary small mb-2" style="font-size: 0.78rem; line-height: 1.4;">
+                        Configure your preferred language for series titles, synopses, and episode summaries on Stremio detail pages.
+                    </p>
+                    <div style="max-width: 400px;">
+                        <select id="metadata_language" name="metadata_language" aria-label="Metadata language" class="form-select as-select mb-2">
+                        {% for code, language in meta_lang_list.items() %}
+                        <option value="{{ code }}"{% if code == cur_meta_lang %} selected{% endif %}>{{ language['label'] }}</option>
+                        {% endfor %}
+                    </select>
+                        <p class="text-secondary small mt-1 mb-0" style="padding-left: 0.85rem; font-size: 0.75rem; font-weight: 600; color: rgba(255, 255, 255, 0.75) !important; line-height: 1.4;"><i class="fa-solid fa-circle-info me-1"></i>Falls back to English when a translation is missing.</p>
+                    </div>
+                </div>
+            
+
+
+            </div>
+
+
+        <div class="as-card">
+        <h3>Episode and description extras</h3>
+        {{ preference_switch('show_filler_tags', 'Label filler episodes', 'Add [Filler] before filler episode titles.', user.get('show_filler_tags', false)) }}
+        {% if not user.get('is_guest') %}
+        {{ preference_switch('show_watched_tags', 'Label watched episodes', 'Add [Watched] before episode titles you’ve finished.', user.get('show_watched_tags', false)) }}
+        {{ preference_switch('show_tracking_in_synopsis', 'Show my progress in descriptions', 'Example: [Watching · Progress: 9/12 Ep]', user.get('show_tracking_in_synopsis', false)) }}
+        {% endif %}
+        {{ preference_switch('show_airing_in_synopsis', 'Show when the next episode airs', 'Example: [Next Airing: Ep 10 in 23h]', user.get('show_airing_in_synopsis', false)) }}
+    </div>
+</div>

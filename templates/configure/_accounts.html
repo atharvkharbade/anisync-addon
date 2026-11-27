@@ -1,0 +1,83 @@
+{% macro tracker_switch(id, label, checked, disabled) %}
+<div class="as-row form-check form-switch" id="{{ id }}_wrap">
+    <label class="form-check-label" for="{{ id }}">{{ label }}</label>
+    <input class="form-check-input as-switch" type="checkbox" role="switch" id="{{ id }}"
+           {% if checked %}checked{% endif %} {% if disabled %}disabled{% endif %}>
+</div>
+{% endmacro %}
+
+<section class="anisync-tab-pane as-section active" id="tab-accounts" aria-labelledby="tab-btn-accounts">
+    <div class="as-grid-2">
+    {% for id, label, logo, connected, expired, username in [
+        ('mal', 'MyAnimeList', '/assets/mal_logo.png', user.get('mal_access_token'), user.get('mal_token_expired'), user.get('name')),
+        ('anilist', 'AniList', '/assets/anilist_logo.png', user.get('anilist_token'), user.get('anilist_token_expired'), user.get('anilist_username')),
+        ('simkl', 'Simkl', '/assets/simkl_logo.png', user.get('simkl_access_token'), user.get('simkl_token_expired'), user.get('simkl_username')),
+        ('kitsu', 'Kitsu', '', kitsu_connected, kitsu_expired, user.get('kitsu_username'))
+    ] if id != 'kitsu' or not user.get('is_guest') %}
+        {% set enabled = user.get(id ~ '_enabled', true) %}
+        {% set reconnect = id == 'simkl' and connected and simkl_reconnect_needed %}
+        {% set activity = (user.get('last_sync') or {}).get(id) %}
+        <article class="as-card as-account-card as-account-{{ id }}">
+            <header class="as-account-head">
+                {% if logo %}<img src="{{ logo }}" width="32" height="32" alt="">{% endif %}
+                <div>
+                    <h3>{{ label }}</h3>
+                    {% if reconnect or expired %}
+                    <span class="as-account-status as-account-status--warn">
+                        <i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>
+                        {{ 'Reconnect needed' if reconnect else 'Session expired' }}
+                    </span>
+                    {% elif connected %}
+                    <span class="as-account-status as-account-status--ok">
+                        <i class="fa-solid fa-circle-check" aria-hidden="true"></i>
+                        Connected{% if username %} · {{ username }}{% endif %}
+                    </span>
+                    {% else %}
+                    <span class="as-account-status">Not connected</span>
+                    {% endif %}
+                </div>
+            </header>
+            {% if reconnect %}
+            <p class="as-row-help">
+                {% if simkl_reconnect_reason == 'legacy_login' %}Reconnect to upgrade your Simkl sign-in.
+                {% elif simkl_reconnect_reason == 'read_only_scope' %}Simkl granted read-only access.
+                {% elif simkl_reconnect_reason == 'insufficient_scope' %}Simkl needs permission to update your watch history.
+                {% else %}Reconnect to restore Simkl access.{% endif %}
+            </p>
+            {% endif %}
+            {% if connected %}
+            {{ tracker_switch(id ~ '_enabled', 'Use this tracker', enabled, expired) }}
+            {{ tracker_switch(id ~ '_sync_progress', 'Sync my progress', user.get(id ~ '_sync_progress', true), expired or not enabled) }}
+            {% if activity and activity.at %}
+            <p class="as-row-help mb-3">
+                {% if activity.status == 'ok' %}
+                Last synced{% if activity.title %} {{ activity.title }}{% endif %}{% if activity.episode %} · Ep {{ activity.episode }}{% endif %}.
+                {% else %}Last sync {{ 'failed' if activity.status == 'error' else 'incomplete' }}.{% endif %}
+                {{ activity.at.strftime('%d %b %Y, %H:%M UTC') if activity.at.strftime is defined else activity.at }}
+            </p>
+            {% endif %}
+            {% endif %}
+
+            <div class="as-account-actions">
+                {% if id == 'kitsu' %}
+                    {% if not connected or expired %}
+                    <button type="button" class="as-btn" data-bs-toggle="modal" data-bs-target="#kitsuLoginModal">
+                        {{ 'Reconnect' if expired else 'Sign in' }}
+                    </button>
+                    {% endif %}
+                    {% if connected %}
+                    <button type="submit" class="as-btn" form="disconnect-kitsu-form">Disconnect</button>
+                    {% endif %}
+                {% else %}
+                    <a class="as-btn" href="{{ url_for('auth.authorize_' ~ id, intent='link' if playback_owner else 'signin') }}">
+                        {{ 'Reconnect' if connected else 'Connect' }}
+                    </a>
+                    {% if connected %}
+                    <button type="button" class="as-btn" onclick='disconnectTracker({{ url_for("auth.disconnect_" ~ id)|tojson }})'>Disconnect</button>
+                    {% endif %}
+                {% endif %}
+            </div>
+        </article>
+    {% endfor %}
+    </div>
+</section>

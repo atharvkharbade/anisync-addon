@@ -1,0 +1,175 @@
+{% from "configure/_macros.html" import setting_select, preference_switch %}
+<section class="anisync-tab-pane as-section" id="tab-recommendations" aria-labelledby="tab-btn-recommendations">
+    {% if not user.get('is_guest') %}
+    <div class="as-card">
+        <h6 class="fw-semibold mb-3"><i
+                class="fa-solid fa-wand-magic-sparkles me-2 text-warning"></i>Recommendations</h6>
+
+        <div class="form-check form-switch mb-3">
+            <input class="form-check-input" type="checkbox" role="switch" id="enable_recommendations" {% if
+                user.get('enable_recommendations', False) %}checked{% endif %}>
+            <label class="form-check-label ms-1" for="enable_recommendations">
+                <span class="fw-medium d-block">Show recommendations</span>
+                <span class="text-secondary small d-block">
+                    Show anime picks based on what you watch.
+                </span>
+            </label>
+        </div>
+
+        <!-- Recommendations Sub-Options (only visible when enabled) -->
+        <div id="recommendations-options" class="nested-subcard" {% if not user.get('enable_recommendations', False) %}style="display: none;"{% endif %}>
+            <label for="rec_item_slots" class="form-label">Because you watched rows</label>
+            <div class="as-stepper">
+                <button type="button" class="as-btn as-icon-btn" data-rec-step="-1" aria-label="Fewer recommendation rows">−</button>
+                <input type="number" id="rec_item_slots" name="rec_item_slots" min="1" max="3"
+                       value="{{ user.get('rec_item_slots', 2) }}" class="form-control as-input">
+                <button type="button" class="as-btn as-icon-btn" data-rec-step="1" aria-label="More recommendation rows">+</button>
+            </div>
+            <p class="as-row-help">Rows are named after shows you recently loved or finished. Example: Because you watched Frieren.</p>
+            {{ preference_switch('recommend-top-picks', 'Top Picks for You', 'Show the row of anime ranked for you.', false) }}
+
+            <div class="form-check form-switch mb-3">
+                <input class="form-check-input" type="checkbox" role="switch"
+                    id="recommendations_filter_watched" {% if user.get('recommendations_filter_watched',
+                    True) %}checked{% endif %}>
+                <label class="form-check-label ms-1" for="recommendations_filter_watched">
+                    <span class="fw-medium d-block">Hide shows already on my lists</span>
+                    <span class="text-secondary small d-block">
+                        Keep titles from your tracker lists out of your recommendations.
+                    </span>
+                </label>
+            </div>
+
+            <details class="as-advanced">
+                <summary>Advanced</summary>
+                {% for kind, label in [('movie', 'Movies'), ('series', 'Series')] %}
+                {% set key = 'rec_excluded_' ~ kind ~ '_genres' %}
+                <fieldset class="mb-3">
+                    <legend class="fs-6">Exclude genres · {{ label }}</legend>
+                    <input type="hidden" name="{{ key }}__present" value="1">
+                    <div class="as-chip-group">
+                        {% for genre in anime_genres %}
+                        <label class="as-chip">
+                            <input type="checkbox" name="{{ key }}" value="{{ genre }}"
+                                   {% if genre in user.get(key, []) %}checked{% endif %}>
+                            <span>{{ genre }}</span>
+                        </label>
+                        {% endfor %}
+                    </div>
+                </fieldset>
+                {% endfor %}
+
+            <!-- AI Recommendations Section -->
+            <div id="gemini-key-section" style="margin-top: 1.5rem;">
+                <div class="form-check form-switch mb-2">
+                    <input class="form-check-input" type="checkbox" role="switch" id="enable_ai_recommendations"
+                        {% if user.get('enable_ai_recommendations', True if (user.get('gemini_api_key') or user.get('deepseek_api_key')) else False) %}checked{% endif %}>
+                    <label class="form-check-label ms-1" for="enable_ai_recommendations">
+                        <span class="fw-medium d-inline-flex align-items-center">AI ranking<span class="text-secondary fw-normal small" style="margin-left: 7px; font-size: 0.8rem;">(Optional)</span></span>
+                        <span class="text-secondary small d-block" style="font-size: 0.78rem; line-height: 1.4;">
+                            Use your own API key to reorder picks. Your provider may charge for requests.
+                        </span>
+                    </label>
+                </div>
+
+                <!-- AI Provider & Key Options (only visible when enabled) -->
+                <div id="ai-recommendations-options" class="mt-3" {% if not user.get('enable_ai_recommendations', True if (user.get('gemini_api_key') or user.get('deepseek_api_key')) else False) %}style="display: none;"{% endif %}>
+                    <!-- AI Provider Choice -->
+                    <div class="mb-3" style="max-width: 320px;">
+                        <label class="form-label small fw-semibold text-secondary mb-1 d-flex align-items-center">
+                            AI Provider
+                        </label>
+                        {% set cur_ai_provider = (user.get('ai_provider') or 'gemini')|lower %}
+                        {% if cur_ai_provider not in ['gemini', 'deepseek'] %}{% set cur_ai_provider = 'gemini' %}{% endif %}
+                        {{ setting_select('ai_provider', 'AI provider', cur_ai_provider, [
+                            ('gemini', 'Google Gemini'),
+                            ('deepseek', 'DeepSeek')
+                        ]) }}
+                    </div>
+
+                    <!-- Google Gemini Key Container -->
+                    <div id="gemini-provider-container" class="{% if cur_ai_provider != 'gemini' %}d-none{% endif %}">
+                        <div class="gemini-input-wrapper position-relative">
+                            <input type="password" id="gemini_api_key" name="gemini_api_key" class="gemini-input"
+                                value="{{ user.get('gemini_api_key', '') }}"
+                                placeholder="Gemini API key here" autocomplete="new-password">
+                            <button type="button" class="gemini-btn" id="toggle-gemini-visibility"
+                                style="border-right: 1px solid #2a2a2a; padding-right: 0.75rem; margin-right: 0.75rem;">
+                                <i class="fa-regular fa-eye" id="gemini-eye-icon"></i>
+                            </button>
+                            <button type="button" class="gemini-btn p-0" id="validate-gemini-btn"
+                                title="Validate Key">
+                                <i id="gemini-check-icon"
+                                    class="fa-solid {% if user.get('gemini_api_key') %}{% if user.get('gemini_key_valid') == False %}fa-circle-xmark text-danger{% else %}fa-circle-check text-success{% endif %}{% else %}fa-circle-check text-secondary{% endif %}"
+                                    style="font-size: 1.1rem; transition: color 0.2s;"></i>
+                            </button>
+                        </div>
+
+                        <div class="d-flex justify-content-between align-items-center flex-wrap gap-1 mt-2">
+                            <span id="gemini-validation-status"
+                                class="small text-nowrap {% if user.get('gemini_api_key') %}{% if user.get('gemini_key_valid') == False %}text-danger{% else %}text-success fw-medium{% endif %}{% else %}text-secondary{% endif %}" style="font-size: 0.74rem;">
+                                {% if user.get('gemini_api_key') %}
+                                {% if user.get('gemini_key_valid') == False %}
+                                Invalid Gemini API key
+                                {% else %}
+                                API key verified ✓
+                                {% endif %}
+                                {% else %}
+                                Not verified
+                                {% endif %}
+                            </span>
+                            <a href="https://aistudio.google.com/app/apikey" target="_blank"
+                                class="small text-info text-decoration-none text-nowrap" style="font-size: 0.74rem;">
+                                Get Gemini API Key <i class="fa-solid fa-arrow-up-right-from-square ms-1"
+                                    style="font-size: 0.65rem;"></i>
+                            </a>
+                        </div>
+                    </div>
+
+                    <!-- DeepSeek Key Container -->
+                    <div id="deepseek-provider-container" class="{% if cur_ai_provider != 'deepseek' %}d-none{% endif %}">
+                        <div class="gemini-input-wrapper position-relative">
+                            <input type="password" id="deepseek_api_key" name="deepseek_api_key" class="gemini-input"
+                                value="{{ user.get('deepseek_api_key', '') }}"
+                                placeholder="DeepSeek API key here" autocomplete="new-password">
+                            <button type="button" class="gemini-btn" id="toggle-deepseek-visibility"
+                                style="border-right: 1px solid #2a2a2a; padding-right: 0.75rem; margin-right: 0.75rem;">
+                                <i class="fa-regular fa-eye" id="deepseek-eye-icon"></i>
+                            </button>
+                            <button type="button" class="gemini-btn p-0" id="validate-deepseek-btn"
+                                title="Validate Key">
+                                <i id="deepseek-check-icon"
+                                    class="fa-solid {% if user.get('deepseek_api_key') %}{% if user.get('deepseek_key_valid') == False %}fa-circle-xmark text-danger{% else %}fa-circle-check text-success{% endif %}{% else %}fa-circle-check text-secondary{% endif %}"
+                                    style="font-size: 1.1rem; transition: color 0.2s;"></i>
+                            </button>
+                        </div>
+
+                        <div class="d-flex justify-content-between align-items-center flex-wrap gap-1 mt-2">
+                            <span id="deepseek-validation-status"
+                                class="small text-nowrap {% if user.get('deepseek_api_key') %}{% if user.get('deepseek_key_valid') == False %}text-danger{% else %}text-success fw-medium{% endif %}{% else %}text-secondary{% endif %}" style="font-size: 0.74rem;">
+                                {% if user.get('deepseek_api_key') %}
+                                {% if user.get('deepseek_key_valid') == False %}
+                                Invalid DeepSeek API key
+                                {% else %}
+                                API key verified ✓
+                                {% endif %}
+                                {% else %}
+                                Not verified
+                                {% endif %}
+                            </span>
+                            <a href="https://platform.deepseek.com/api_keys" target="_blank"
+                                class="small text-info text-decoration-none text-nowrap" style="font-size: 0.74rem;">
+                                Get DeepSeek API Key <i class="fa-solid fa-arrow-up-right-from-square ms-1"
+                                    style="font-size: 0.65rem;"></i>
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            </details>
+        </div>
+    </div>
+    {% else %}
+        <p class="as-note">Connect a tracker in Accounts to get recommendations.</p>
+    {% endif %}
+</section>

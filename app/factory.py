@@ -2,10 +2,11 @@ import asyncio
 import logging
 import os
 import re
+from pathlib import Path
 from secrets import token_hex
 from time import monotonic
 
-from quart import g, request
+from quart import g, request, url_for
 from werkzeug.exceptions import HTTPException
 
 from app.app import App
@@ -43,6 +44,11 @@ _INTEGER_SKIP = re.compile(r"[+-]?[0-9]{1,16}")
 def create_app() -> App:
     app_ = App(__name__, template_folder="../templates")
     app_.config.from_object("config.Config")
+
+    @app_.template_global()
+    def static_asset(filename: str) -> str:
+        modified = (Path(app_.static_folder) / filename).stat().st_mtime_ns
+        return url_for("static", filename=filename, v=f"{app_.config['APP_VERSION']}-{modified}")
 
     # Set up custom MongoDB-backed session interface
     app_.session_interface = MongoSessionInterface()

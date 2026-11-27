@@ -1,0 +1,56 @@
+document.addEventListener('DOMContentLoaded', () => {
+    const form = document.getElementById('prefs-form');
+    const manifest = document.getElementById('manifest_url');
+    const webLink = document.getElementById('stremio-web-install');
+    const banners = document.querySelectorAll('[data-reinstall-banner]');
+    const key = 'anisync_install_fingerprint_' + form.elements.user_id.value;
+    const fields = [
+        'enable_catalogs', 'enable_discovery_catalogs', 'enable_recommendations', 'enable_search',
+        'combine_watchlists', 'mal_enabled', 'anilist_enabled', 'simkl_enabled', 'kitsu_enabled',
+        'rec_item_slots', 'title_language', 'hide_nsfw', 'tracking_events_enabled',
+    ];
+    let installed;
+    let saved;
+
+    function fingerprint(payload) {
+        const config = JSON.parse(payload.get('catalog_configs') || '{}');
+        const catalogs = (payload.get('sorted_catalogs') || '').split(',').filter(id => payload.has('cat_' + id));
+        return JSON.stringify([
+            fields.map(field => payload.get(field)),
+            catalogs.map(id => {
+                const {title, shape, placement} = config[id] || {};
+                return [id, title || '', shape || 'poster', placement || 'all'];
+            }),
+        ]);
+    }
+
+    function update(payload) {
+        saved = fingerprint(payload);
+        try {
+            installed = localStorage.getItem(key) || installed || saved;
+            localStorage.setItem(key, installed);
+        } catch {
+            installed ||= saved;
+        }
+        banners.forEach(banner => { banner.hidden = installed === saved; });
+        webLink.href = 'https://web.stremio.com/#/addons?addon=' + encodeURIComponent(manifest.value);
+    }
+
+    function recordInstall() {
+        if (saved === undefined) return;
+        installed = saved;
+        try { localStorage.setItem(key, saved); } catch {}
+        banners.forEach(banner => { banner.hidden = true; });
+    }
+
+    document.addEventListener('configure:ready', () => update(preferencesPayload(form)), {once: true});
+    document.addEventListener('configure:saved', event => update(event.detail));
+    document.addEventListener('configure:nuvio-installed', recordInstall);
+    webLink.addEventListener('click', recordInstall);
+    document.getElementById('direct_install_btn').addEventListener('click', recordInstall);
+    document.querySelectorAll('[data-copy-install]').forEach(button => {
+        button.addEventListener('click', async () => {
+            if (await copyToClipboard('manifest_url')) recordInstall();
+        });
+    });
+});

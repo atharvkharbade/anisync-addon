@@ -1,0 +1,172 @@
+    // Tracker disconnect handler (dynamic form avoids invalid HTML nested forms)
+    window.disconnectTracker = function(actionUrl) {
+        const form = document.createElement('form');
+        form.method = 'POST';
+        form.action = actionUrl;
+        document.body.appendChild(form);
+        form.submit();
+    };
+
+    // Global user & catalog state
+    let configureInit = {};
+    window.currentUserId = '';
+    window.isGuestUser = false;
+    window.isNewUser = false;
+    window.hasTrackersConnected = false;
+    window.userTrackersList = [];
+    window.catalogConfigs = {};
+
+    try {
+        const rawInitEl = document.getElementById("catalog-init-data");
+        if (rawInitEl) {
+            const initData = configureInit = JSON.parse(rawInitEl.textContent || "{}");
+            window.currentUserId = initData.userId || '';
+            window.isGuestUser = !!initData.isGuest;
+            window.isNewUser = !!initData.isNewUser;
+            window.hasTrackersConnected = !!initData.hasTrackers;
+            window.userTrackersList = Array.isArray(initData.userTrackers) ? initData.userTrackers : [];
+            window.catalogConfigs = initData.catalogConfigs || {};
+        }
+    } catch(e) {
+        console.error("Failed to parse catalog-init-data at script start:", e);
+    }
+
+    window.jumpToPosterArtConfig = function () {
+        const modalEl = document.getElementById('catalogConfigModal');
+        if (modalEl) {
+            const bsModal = bootstrap.Modal.getInstance(modalEl);
+            if (bsModal) bsModal.hide();
+        }
+        switchTab('appearance');
+        const select = document.getElementById('poster_provider');
+        select?.focus();
+        select?.scrollIntoView({behavior: 'smooth', block: 'center'});
+    };
+
+
+const sectionAliases = {trackers: 'accounts', appearance: 'artwork'};
+const mobileSettings = window.matchMedia('(max-width: 767.98px)');
+let activeSection;
+
+function sectionButtons() {
+    return [...document.querySelectorAll('.as-nav-item[data-tab]')];
+}
+
+function sectionFromHash() {
+    const name = window.location.hash.slice(1);
+    const section = sectionAliases[name] || name;
+    return sectionButtons().some(button => button.dataset.tab === section) ? section : null;
+}
+
+function readStoredSection() {
+    try {
+        const id = window.currentUserId;
+        if (window.isNewUser) {
+            localStorage.removeItem('anisync_active_tab');
+            if (id) localStorage.removeItem('anisync_active_tab_' + id);
+            return null;
+        }
+        return (id && localStorage.getItem('anisync_active_tab_' + id)) || localStorage.getItem('anisync_active_tab');
+    } catch {
+        return null;
+    }
+}
+
+function showSettingsMenu(focus = false) {
+    const shell = document.getElementById('settings-shell');
+    shell.dataset.mobileMenu = 'true';
+    if (focus) document.getElementById('tab-btn-' + activeSection)?.focus();
+}
+
+function switchTab(section, {historyEntry = true, focus = false} = {}) {
+    section = sectionAliases[section] || section;
+    const buttons = sectionButtons();
+    const position = buttons.findIndex(button => button.dataset.tab === section);
+    if (position < 0) return;
+
+    activeSection = section;
+    document.getElementById('settings-shell').dataset.mobileMenu = 'false';
+    buttons.forEach(button => {
+        const current = button.dataset.tab === section;
+        button.classList.toggle('is-active', current);
+        if (current) button.setAttribute('aria-current', 'page');
+        else button.removeAttribute('aria-current');
+    });
+    document.querySelectorAll('.as-section').forEach(pane => {
+        const visible = pane.id === 'tab-' + section;
+        pane.classList.toggle('active', visible);
+        pane.hidden = !visible;
+    });
+    document.querySelectorAll('[data-configure-aux]').forEach(panel => {
+        panel.hidden = panel.dataset.configureAux !== section;
+    });
+
+    const heading = document.getElementById('settings-heading');
+    heading.textContent = buttons[position].dataset.label;
+    for (const [offset, id, arrow] of [[-1, 'settings-previous', '‹'], [1, 'settings-next', '›']]) {
+        const button = document.getElementById(id);
+        const neighbor = buttons[position + offset];
+        button.hidden = !neighbor;
+        if (neighbor) {
+            const title = neighbor.dataset.label;
+            button.textContent = offset < 0 ? arrow + ' ' + title : title + ' ' + arrow;
+            button.onclick = () => switchTab(neighbor.dataset.tab, {focus: true});
+        }
+    }
+    if (historyEntry && window.location.hash !== '#' + section) {
+        window.history.pushState(null, '', '#' + section);
+    }
+    try {
+        localStorage.setItem('anisync_active_tab', section);
+        if (window.currentUserId) localStorage.setItem('anisync_active_tab_' + window.currentUserId, section);
+    } catch {}
+    if (section === 'catalogs') window.prefetchVisibleCatalogs?.();
+    if (section === 'artwork') window.updateArtworkLivePreview?.();
+    if (focus) heading.focus();
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    const buttons = sectionButtons();
+    const hash = sectionFromHash();
+    const stored = readStoredSection();
+    const initial = hash || sectionAliases[stored] || stored;
+    const valid = buttons.some(button => button.dataset.tab === initial);
+    switchTab(valid ? initial : 'accounts', {historyEntry: false});
+    if (mobileSettings.matches && !hash) showSettingsMenu();
+
+    buttons.forEach((button, index) => {
+        button.addEventListener('click', () => switchTab(button.dataset.tab, {focus: mobileSettings.matches}));
+        button.addEventListener('keydown', event => {
+            if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+                event.preventDefault();
+                const offset = event.key === 'ArrowUp' ? -1 : 1;
+                buttons[(index + offset + buttons.length) % buttons.length].focus();
+            } else if (event.key === 'ArrowRight') {
+                event.preventDefault();
+                if (mobileSettings.matches || activeSection !== button.dataset.tab) {
+                    switchTab(button.dataset.tab, {focus: true});
+                }
+                const controls = document.getElementById('tab-' + activeSection)
+                    .querySelectorAll('button, a[href], input:not([type=hidden]), select, summary, textarea');
+                const first = [...controls].find(control => !control.disabled && control.getClientRects().length);
+                (first || document.getElementById('settings-heading')).focus();
+            }
+        });
+    });
+    document.getElementById('settings-back').addEventListener('click', () => {
+        window.history.pushState(null, '', window.location.pathname + window.location.search);
+        showSettingsMenu(true);
+    });
+    document.querySelectorAll('[data-open-install]').forEach(button => {
+        button.addEventListener('click', () => switchTab('install', {focus: mobileSettings.matches}));
+    });
+    window.addEventListener('hashchange', () => {
+        const section = sectionFromHash();
+        if (section) switchTab(section, {historyEntry: false});
+        else if (mobileSettings.matches) showSettingsMenu();
+    });
+    mobileSettings.addEventListener('change', () => {
+        if (mobileSettings.matches && !sectionFromHash()) showSettingsMenu();
+        else switchTab(activeSection, {historyEntry: false});
+    });
+});

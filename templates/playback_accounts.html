@@ -1,8 +1,36 @@
-<section id="playback-accounts" class="mb-3">
+{% macro watched_controls(provider, grant) %}
+{% set watched_available = provider == 'stremio' or nuvio_watched_sync_available|default(false) %}
+{% if not grant.login_enabled or playback_owner %}
+<label><input class="form-check-input as-switch" role="switch" type="checkbox" id="{{ provider }}-watched"
+              {% if grant.watched_sync_enabled is sameas true %}checked{% endif %}
+              {% if grant.expired or not watched_available %}disabled{% endif %}>
+    Mark watched episodes from my trackers</label>
+<button class="as-btn" type="button" id="{{ provider }}-watched-resync"
+        {% if grant.expired or not watched_available or grant.watched_sync_enabled is not sameas true %}disabled{% endif %}>
+    Re-sync watched episodes
+</button>
+{% if not watched_available %}<p>Watched sync is currently unavailable for Nuvio.</p>{% endif %}
+{% endif %}
+{% if grant.watched_synced_at %}
+{% set watched_counts = grant.watched_sync_counts or {} %}
+<p>Last watched sync {{ grant.watched_synced_at.strftime('%Y-%m-%d %H:%M UTC') }}.
+    {{ {'ok': 'Complete', 'partial': 'Partially complete', 'failed': 'Failed'}.get(grant.watched_sync_status, 'Pending') }}.
+    {{ watched_counts.get('titles', 0) }} titles checked, {{ watched_counts.get('written', 0) }} updates,
+    {{ watched_counts.get('skipped_foreign', 0) }} incompatible items skipped.</p>
+{% endif %}
+{% endmacro %}
+
+{% macro watched_notice() %}
+{% if playback_grants|default({}) %}
+    <p>If you turn on watched marks, AniSync adds watched marks to your Stremio library / Nuvio profile from your trackers. It doesn't remove marks, but if you change the same title in Stremio at the same moment, one of the two changes can be lost.</p>
+    {% endif %}
+{% endmacro %}
+
+<section id="playback-accounts" class="as-playback mb-3"{% if playback_split %} data-configure-aux="accounts" hidden{% endif %}>
     {% if playback_guest %}<p>Sign in with Stremio or Nuvio to get recommendations.</p>{% endif %}
     {% for provider, label in playback_providers|default([('stremio', 'Stremio'), ('nuvio', 'Nuvio')]) %}
     {% set grant = (playback_grants|default({})).get(provider) %}
-    <details {% if grant or playback_guest %}open{% endif %}>
+    <details class="as-card" {% if grant or playback_guest %}open{% endif %}>
         <summary>{{ ('Sign in with ' if playback_entry or playback_guest else '') ~ label }}</summary>
         <form id="{{ provider }}-signin" autocomplete="off">
             {% if grant %}
@@ -14,33 +42,15 @@
             {% if grant.login_enabled and not playback_owner %}
             <p>Sign out and sign in through a linked provider to manage this login.</p>
             {% else %}
-            <button type="button" id="{{ provider }}-disconnect">Disconnect</button>
+            <button class="as-btn" type="button" id="{{ provider }}-disconnect">Disconnect</button>
             {% endif %}
             {% if provider == 'stremio' %}
-            <label><input type="checkbox" id="stremio-push" {% if grant.push_enabled is not sameas false %}checked{% endif %}>
+            <label><input class="form-check-input as-switch" role="switch" type="checkbox" id="stremio-push" {% if grant.push_enabled is not sameas false %}checked{% endif %}>
                 Keep row names updated in my Stremio account</label>
             {% elif not grant.expired and nuvio_config %}
-            <button type="button" id="nuvio-install">Install to this profile</button>
+            <button class="as-btn" type="button" id="nuvio-install">Install to this profile</button>
             {% endif %}
-            {% set watched_available = provider == 'stremio' or nuvio_watched_sync_available|default(false) %}
-            {% if not grant.login_enabled or playback_owner %}
-            <label><input type="checkbox" id="{{ provider }}-watched"
-                          {% if grant.watched_sync_enabled is sameas true %}checked{% endif %}
-                          {% if grant.expired or not watched_available %}disabled{% endif %}>
-                Mark watched episodes from my trackers</label>
-            <button type="button" id="{{ provider }}-watched-resync"
-                    {% if grant.expired or not watched_available or grant.watched_sync_enabled is not sameas true %}disabled{% endif %}>
-                Re-sync watched episodes
-            </button>
-            {% if not watched_available %}<p>Watched sync is currently unavailable for Nuvio.</p>{% endif %}
-            {% endif %}
-            {% if grant.watched_synced_at %}
-            {% set watched_counts = grant.watched_sync_counts or {} %}
-            <p>Last watched sync {{ grant.watched_synced_at.strftime('%Y-%m-%d %H:%M UTC') }}.
-                {{ {'ok': 'Complete', 'partial': 'Partially complete', 'failed': 'Failed'}.get(grant.watched_sync_status, 'Pending') }}.
-                {{ watched_counts.get('titles', 0) }} titles checked, {{ watched_counts.get('written', 0) }} updates,
-                {{ watched_counts.get('skipped_foreign', 0) }} incompatible items skipped.</p>
-            {% endif %}
+            {% if not playback_split %}{{ watched_controls(provider, grant) }}{% endif %}
             {% endif %}
 
             {% if (not grant or grant.expired or playback_owner) and (not grant or not grant.login_enabled or playback_owner) %}
@@ -56,37 +66,37 @@
                 </p>
                 {% if provider == 'stremio' %}
                 <label for="stremio-method">Sign-in method</label>
-                <select id="stremio-method">
+                <select class="form-select as-select" id="stremio-method">
                     <option value="password">Email and password</option>
                     <option value="key">Existing Stremio auth key</option>
                 </select>
                 {% endif %}
                 <div id="{{ provider }}-email-login">
                     <label for="{{ provider }}-email">Email</label>
-                    <input id="{{ provider }}-email" type="email" autocomplete="username" maxlength="320" required>
+                    <input class="form-control as-input" id="{{ provider }}-email" type="email" autocomplete="username" maxlength="320" required>
                     <label for="{{ provider }}-password">Password</label>
-                    <input id="{{ provider }}-password" type="password" autocomplete="current-password" maxlength="4096" required>
+                    <input class="form-control as-input" id="{{ provider }}-password" type="password" autocomplete="current-password" maxlength="4096" required>
                 </div>
                 {% if provider == 'stremio' %}
                 <div id="stremio-key-login" hidden>
                     <label for="stremio-auth-key">Stremio auth key</label>
-                    <input id="stremio-auth-key" type="password" maxlength="4096" disabled>
+                    <input class="form-control as-input" id="stremio-auth-key" type="password" maxlength="4096" disabled>
                 </div>
                 {% endif %}
-                <button type="submit">{{ 'Reconnect' if grant else 'Sign in with ' ~ label }}</button>
+                <button class="as-btn as-btn--primary" type="submit">{{ 'Reconnect' if grant else 'Sign in with ' ~ label }}</button>
             </fieldset>
             <fieldset id="{{ provider }}-profile-picker" hidden disabled>
                 <legend>{{ label }} profile</legend>
                 <label for="{{ provider }}-profile">Profile</label>
-                <select id="{{ provider }}-profile" required></select>
+                <select class="form-select as-select" id="{{ provider }}-profile" required></select>
                 {% if provider == 'stremio' %}
                 <div id="stremio-pin-row" hidden>
                     <label for="stremio-pin">Profile PIN</label>
-                    <input id="stremio-pin" type="password" inputmode="numeric" maxlength="128" disabled>
+                    <input class="form-control as-input" id="stremio-pin" type="password" inputmode="numeric" maxlength="128" disabled>
                 </div>
                 {% endif %}
-                <button type="submit">Use this profile</button>
-                <button type="button" id="{{ provider }}-cancel">Start over</button>
+                <button class="as-btn as-btn--primary" type="submit">Use this profile</button>
+                <button class="as-btn" type="button" id="{{ provider }}-cancel">Start over</button>
             </fieldset>
             {% elif not grant %}
             <p>Nuvio sign-in is unavailable on this instance.</p>
@@ -99,10 +109,23 @@
         </form>
     </details>
     {% endfor %}
-    {% if playback_grants|default({}) %}
-    <p>If you turn on watched marks, AniSync adds watched marks to your Stremio library / Nuvio profile from your trackers. It doesn't remove marks, but if you change the same title in Stremio at the same moment, one of the two changes can be lost.</p>
-    {% endif %}
+    {% if not playback_split %}{{ watched_notice() }}{% endif %}
 </section>
+{% if playback_split and playback_grants %}
+<section id="playback-watched" data-configure-aux="tracking" hidden>
+    {% for provider, label in playback_providers|default([('stremio', 'Stremio'), ('nuvio', 'Nuvio')]) %}
+    {% set grant = playback_grants.get(provider) %}
+    {% if grant %}
+    <article class="as-card">
+        <h3>{{ label }} watched marks</h3>
+        {{ watched_controls(provider, grant) }}
+        <p id="{{ provider }}-watched-status" class="as-row-help" role="status" aria-live="polite"></p>
+    </article>
+    {% endif %}
+    {% endfor %}
+    {{ watched_notice() }}
+</section>
+{% endif %}
 <script>
 (() => {
     const nuvioConfig = {{ nuvio_config|default(none)|tojson }};
@@ -277,15 +300,17 @@
 
         const watched = get(provider + '-watched');
         const resync = get(provider + '-watched-resync');
+        const watchedStatus = get(provider + '-watched-status');
+        const reportWatched = watchedStatus ? message => { watchedStatus.textContent = message; } : report;
         watched?.addEventListener('change', async () => {
             watched.disabled = true;
             resync.disabled = true;
             try {
                 const result = await aniSync('/watched-sync/preference', {provider, enabled: watched.checked});
-                report(result.queued ? 'Watched sync queued.' : 'Preference saved.');
+                reportWatched(result.queued ? 'Watched sync queued.' : 'Preference saved.');
             } catch (error) {
                 watched.checked = !watched.checked;
-                report('Could not save the watched sync preference.');
+                reportWatched('Could not save the watched sync preference.');
             } finally {
                 watched.disabled = false;
                 resync.disabled = !watched.checked;
@@ -297,9 +322,9 @@
             watched.disabled = true;
             try {
                 await aniSync('/watched-sync/resync', {provider});
-                report('Watched re-sync queued.');
+                reportWatched('Watched re-sync queued.');
             } catch (error) {
-                report(error.message === failed ? 'Could not queue watched re-sync.' : error.message);
+                reportWatched(error.message === failed ? 'Could not queue watched re-sync.' : error.message);
             } finally {
                 watched.disabled = false;
                 resync.disabled = !watched.checked;
@@ -321,10 +346,12 @@
                 }
             });
         } else {
-            get('nuvio-install')?.addEventListener('click', async (event) => {
+            async function installNuvio(event) {
                 const button = event.currentTarget;
                 button.disabled = true;
-                report('');
+                const dialogStatus = button.id === 'nuvio-install-dialog' && get('nuvio-install-status');
+                const reportInstall = dialogStatus ? message => { dialogStatus.textContent = message; } : report;
+                reportInstall('');
                 try {
                     let result = await aniSync('/nuvio/install');
                     if (result.result === 'confirm_primary') {
@@ -332,17 +359,21 @@
                         result = await aniSync('/nuvio/install', {confirmation: result.confirmation});
                     }
                     if (result.ok) {
-                        report(result.result === 'already_installed' ? 'Already installed in ' + result.profile + '.' :
+                        document.dispatchEvent(new Event('configure:nuvio-installed'));
+                        reportInstall(result.result === 'already_installed' ? 'Already installed in ' + result.profile + '.' :
                             'Installed in ' + result.profile + '. It will appear after Nuvio syncs.');
                     } else {
-                        report('The shared primary profile is unavailable. ' + manualInstall);
+                        reportInstall('The shared primary profile is unavailable. ' + manualInstall);
                     }
                 } catch (error) {
-                    report('Could not install automatically. ' + manualInstall);
+                    reportInstall('Could not install automatically. ' + manualInstall);
                 } finally {
                     button.disabled = false;
                 }
-            });
+            }
+
+            get('nuvio-install')?.addEventListener('click', installNuvio);
+            get('nuvio-install-dialog')?.addEventListener('click', installNuvio);
         }
     }
     setup('stremio');

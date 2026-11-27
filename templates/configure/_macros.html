@@ -1,0 +1,20 @@
+{% macro setting_select(id, label, current, options, posted=true) -%}
+<select class="form-select as-select mb-2" id="{{ id }}"{% if posted %} name="{{ id }}"{% endif %} aria-label="{{ label }}">
+    {% if current not in options | map(attribute=0) | list %}
+    <option value="{{ current }}" selected hidden>{{ current }}</option>
+    {% endif %}
+    {% for value, title in options %}
+    <option value="{{ value }}"{% if value == current %} selected{% endif %}>{{ title }}</option>
+    {% endfor %}
+</select>
+{%- endmacro %}
+
+{% macro preference_switch(id, title, help, checked) -%}
+<div class="as-row form-check form-switch">
+    <label for="{{ id }}" class="form-check-label">
+        <strong>{{ title }}</strong>
+        {% if help %}<span class="as-row-help d-block">{{ help }}</span>{% endif %}
+    </label>
+    <input class="form-check-input as-switch" type="checkbox" role="switch" id="{{ id }}"{% if checked %} checked{% endif %}>
+</div>
+{%- endmacro %}

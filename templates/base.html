@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-bs-theme="dark">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
@@ -187,6 +187,7 @@
             filter: drop-shadow(0 0 8px rgba(255, 94, 91, 0.4));
         }
     </style>
+    <link rel="stylesheet" href="{{ static_asset('css/configure.css') }}">
 </head>
 {% if session.get('user') %}
     <nav class="navbar navbar-dark py-2.5 px-3 px-sm-4" style="background:#111;border-bottom:1px solid #222;">
@@ -311,6 +312,7 @@
 
             const toast = document.createElement('div');
             toast.className = `custom-toast ${type}`;
+            toast.setAttribute('role', type === 'error' ? 'alert' : 'status');
 
             let icon = '<i class="fa-solid fa-circle-info me-1.5 text-info" style="font-size:1rem;"></i>';
             if (type === 'success') {
@@ -334,15 +336,19 @@
             }, duration);
         }
 
-        function copyToClipboard(id) {
-            const el = document.getElementById(id);
-            navigator.clipboard.writeText(el.value)
-                .then(() => showToast("Copied to clipboard!", "success"))
-                .catch(() => {
-                    el.select();
-                    document.execCommand('copy');
-                    showToast("Copied to clipboard!", "success");
-                });
+        async function copyToClipboard(id) {
+            const input = document.getElementById(id);
+            try {
+                await navigator.clipboard.writeText(input.value);
+            } catch {
+                input.select();
+                if (!document.execCommand?.('copy')) {
+                    showToast("Could not copy. Select and copy the link manually.", "warning");
+                    return false;
+                }
+            }
+            showToast("Copied to clipboard!", "success");
+            return true;
         }
 
         function formatMarkdownInline(str) {
@@ -575,7 +581,6 @@
             }
         });
     </script>
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
     {% block scripts %}{% endblock %}
 </body>
 </html>

@@ -1,0 +1,53 @@
+<!-- TAB 5: Install & Danger Zone -->
+            <div class="anisync-tab-pane as-section" id="tab-install" role="region" aria-labelledby="tab-btn-install">
+                
+                <section class="as-card">
+                    <h3>Install AniSync</h3>
+                    <p class="as-note as-note--warn" role="status" data-reinstall-banner hidden>
+                        Reinstall AniSync to apply catalog or playback permission changes.
+                    </p>
+                    <div class="mb-3 manifest-wrap">
+                        <label for="manifest_url" class="manifest-label">Manifest URL</label>
+                        <input type="text" id="manifest_url" class="form-control as-input" value="{{ manifest_url }}" readonly>
+                    </div>
+                    <div class="d-flex flex-wrap gap-2">
+                        <button type="button" class="as-btn as-btn--primary" data-bs-toggle="modal" data-bs-target="#install-options">
+                            Install
+                        </button>
+                        <button type="button" class="as-btn" data-copy-install>Copy link</button>
+                    </div>
+                    {% if install_reset_csrf %}
+                    <div class="mt-3">
+                        <button type="button" class="as-btn" data-bs-toggle="modal" data-bs-target="#installResetModal">
+                            {{ install_reset_label }}
+                        </button>
+                        {% if install_delivery %}
+                        <ul class="list-unstyled small mt-2 mb-0" aria-live="polite">
+                            {% for provider, label in [('stremio', 'Stremio'), ('nuvio', 'Nuvio')] %}
+                            {% set status = install_delivery.get(provider, {}).get('status', 'not_connected') %}
+                            <li>{{ label }} · {{ install_delivery_labels[status] }}</li>
+                            {% endfor %}
+                        </ul>
+                        {% endif %}
+                    </div>
+                    {% endif %}
+                </section>
+
+                {% if playback_owner %}
+                <!-- Danger Zone Card -->
+                <div class="card-dark p-3 p-sm-4 mb-3" style="background: rgba(220, 38, 38, 0.03); border: 1px solid rgba(239, 68, 68, 0.22); border-radius: 12px;">
+                    <h6 class="fw-bold mb-2 d-flex align-items-center" style="color: #ef4444; font-size: 1rem;">
+                        <i class="fa-solid fa-triangle-exclamation me-2"></i><span>Danger Zone</span>
+                    </h6>
+                    <p class="text-secondary small mb-3" style="color: #a1a1aa !important; line-height: 1.5; font-size: 0.85rem;">
+                        Permanently delete your user records, {% if not user.get('is_guest') %}disconnect connected accounts, and {% endif %}clear all saved catalog preferences.
+                    </p>
+                    <button type="button" class="btn btn-sm text-white px-3.5 py-2 fw-semibold d-inline-flex align-items-center" data-bs-toggle="modal" data-bs-target="#deleteAccountModal" style="background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 8px; font-size: 0.85rem; color: #f87171 !important;">
+                        <i class="fa-solid fa-trash-can me-2"></i><span>Delete User Records</span>
+                    </button>
+                </div>
+
+                {% endif %}
+
+
+            </div>
