@@ -98,6 +98,7 @@ def finish_signin(provider: str, identity: str, uid: str, created: bool, enabled
     session.pop("install_link_csrf", None)
     session.pop(SETTINGS_ATTEMPT, None)
     session.pop("tracker_attempt_binding", None)
+    session.pop("tracker_account_claim_id", None)
     session.pop(CONFIGURE_STARTER, None)
     if created:
         session["is_new_user"] = True

@@ -77,6 +77,25 @@ body :is(.as-btn--primary, .btn-save-preferences, .btn-primary) {
     text-decoration: none;
 }
 
+.as-tracker-claim {
+    padding: 1rem;
+    margin-bottom: 1rem;
+}
+
+.as-tracker-claim h2 {
+    font-size: 1.25rem;
+}
+
+.as-tracker-claim details > summary {
+    margin-bottom: .75rem;
+}
+
+.as-claim-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem;
+}
+
 .as-btn:hover,
 .as-btn:focus-visible {
     color: var(--as-fg);

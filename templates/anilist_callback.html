@@ -62,7 +62,9 @@
             });
             const data = await resp.json();
 
-            if (data.ok) {
+            if (data.claim_url) {
+                window.location.replace(data.claim_url);
+            } else if (data.ok) {
                 document.getElementById('title').textContent = 'Connected!';
                 document.getElementById('msg').textContent =
                     'Signed in as ' + data.username + '. Redirecting...';

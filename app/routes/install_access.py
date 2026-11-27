@@ -14,7 +14,9 @@ from app.lib.notices import (
     REINSTALL_SUMMARY,
     REINSTALL_TITLE,
 )
+from app.services.db.account_cleanup import RETIRED_LEGACY_INSTALL_KEYS
 from app.services.db.connection import db
+from app.services.db.install_links import install_key_digest
 from app.services.db.users import legacy_uid_allowed, lookup_user_key
 from config import Config
 
@@ -60,6 +62,10 @@ def resolve_install(key: str) -> InstallAccess | None:
     if lookup == "token":
         return InstallAccess(user)
     if not legacy_uid_allowed(user, lookup):
+        return None
+    if lookup == "prefixed_uid" and db.get_collection(RETIRED_LEGACY_INSTALL_KEYS).find_one(
+        {"_id": install_key_digest(key)}, {"_id": 1},
+    ):
         return None
 
     now = datetime.now(UTC)

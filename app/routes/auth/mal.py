@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from quart import flash, make_response, redirect, render_template, request, session, url_for
 
@@ -9,11 +9,14 @@ from app.routes.auth.access import owning_user
 from app.routes.auth.blueprint import auth_bp
 from app.routes.auth.helpers import (
     TrackerAccountConflict,
+    TrackerLinkCollision,
     TrackerSignInRequired,
+    apply_verified_tracker,
     consume_tracker_attempt,
     resolve_or_create_user,
     save_tracker_connection,
     start_tracker_attempt,
+    store_tracker_claim,
 )
 from app.routes.utils import rate_limit
 from app.services.db import (
@@ -59,31 +62,14 @@ async def mal_callback():
 
         mal_id = str(user_info.get("id") or "")
 
-        with resolve_or_create_user(session, attempt, "mal", mal_id) as (uid, existing):
-            existing.pop("is_guest", None)
-            existing["enable_catalogs"] = True
-            existing.setdefault("enable_recommendations", False)
-            existing.setdefault("enable_discovery_catalogs", False)
-            existing.setdefault("sync_unlisted", True)
-            existing.setdefault("show_filler_tags", False)
-            existing.setdefault("show_airing_in_synopsis", False)
-            existing.setdefault("show_tracking_in_synopsis", False)
-            existing.update(
-                {
-                    "uid": uid,
-                    "mal_id": mal_id,
-                    "name": user_info.get("name", ""),
-                    "mal_picture": user_info.get("picture", ""),
-                    "picture": user_info.get("picture", "") or existing.get("anilist_picture", ""),
-                    "mal_access_token": token_data["access_token"],
-                    "mal_refresh_token": token_data["refresh_token"],
-                    "mal_expires_at": datetime.utcnow() + timedelta(seconds=token_data["expires_in"]),
-                    "mal_enabled": True if existing.get("mal_token_expired") else existing.get("mal_enabled", True),
-                    "last_profile_sync": datetime.utcnow(),
-                }
-            )
-            existing.pop("mal_token_expired", None)
-            existing.pop("mal_expired_at", None)
+        fields = {
+            "mal_id": mal_id, "name": user_info.get("name", ""), "mal_picture": user_info.get("picture", ""),
+            "mal_access_token": token_data["access_token"], "mal_refresh_token": token_data["refresh_token"],
+            "mal_expires_at": datetime.now(UTC) + timedelta(seconds=token_data["expires_in"]),
+        }
+        with resolve_or_create_user(session, attempt, "mal", mal_id) as (uid, user):
+            user["uid"] = uid
+            apply_verified_tracker(user, "mal", fields)
 
         invalidate_user_watchlist_cache(uid)
         await flash("Connected to MyAnimeList!", "success")
@@ -92,6 +78,9 @@ async def mal_callback():
     except TrackerSignInRequired:
         await flash(SIGN_IN_TO_LINK, "warning")
         return redirect(url_for("ui.configure"))
+    except TrackerLinkCollision as collision:
+        store_tracker_claim(session, collision, "mal", mal_id, fields)
+        return redirect(url_for("ui.configure", _anchor="accounts"), code=303)
     except TrackerAccountConflict:
         await flash(TRACKER_ACCOUNT_CONFLICT, "warning")
         return redirect(url_for("ui.configure"))

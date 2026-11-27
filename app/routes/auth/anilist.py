@@ -1,5 +1,3 @@
-from datetime import datetime
-
 import httpx
 from quart import flash, redirect, render_template, request, session, url_for
 
@@ -10,11 +8,14 @@ from app.routes.auth.access import owning_user
 from app.routes.auth.blueprint import auth_bp
 from app.routes.auth.helpers import (
     TrackerAccountConflict,
+    TrackerLinkCollision,
     TrackerSignInRequired,
+    apply_verified_tracker,
     consume_tracker_attempt,
     resolve_or_create_user,
     save_tracker_connection,
     start_tracker_attempt,
+    store_tracker_claim,
 )
 from app.routes.utils import rate_limit
 from app.services.db import invalidate_user_watchlist_cache
@@ -69,37 +70,21 @@ async def anilist_save():
         anilist_username = viewer.get("name", "")
         anilist_picture = viewer.get("avatar", {}).get("large", "")
 
+        fields = {
+            "anilist_id": anilist_uid, "anilist_token": token,
+            "anilist_username": anilist_username, "anilist_picture": anilist_picture,
+        }
         with resolve_or_create_user(session, attempt, "anilist", anilist_uid) as (uid, user):
-            user.pop("is_guest", None)
-            user["enable_catalogs"] = True
-            user.setdefault("enable_recommendations", False)
-            user.setdefault("enable_discovery_catalogs", False)
-            user.setdefault("sync_unlisted", True)
-            user.setdefault("show_filler_tags", False)
-            user.setdefault("show_airing_in_synopsis", False)
-            user.setdefault("show_tracking_in_synopsis", False)
-
-            user.update(
-                {
-                    "uid": uid,
-                    "anilist_id": anilist_uid,
-                    "anilist_token": token,
-                    "anilist_username": anilist_username,
-                    "anilist_enabled": True if user.get("anilist_token_expired") else user.get("anilist_enabled", True),
-                    "anilist_picture": anilist_picture,
-                    "picture": anilist_picture or user.get("mal_picture") or user.get("picture") or "",
-                    "last_profile_sync": datetime.utcnow(),
-                    "anilist_consecutive_auth_errors": 0,
-                }
-            )
-            user.pop("anilist_last_auth_error_at", None)
-            user.pop("anilist_token_expired", None)
-            user.pop("anilist_expired_at", None)
+            user["uid"] = uid
+            apply_verified_tracker(user, "anilist", fields)
         invalidate_user_watchlist_cache(uid)
         return {"ok": True, "username": anilist_username}
 
     except TrackerSignInRequired:
         return {"ok": False, "error": SIGN_IN_TO_LINK}, 403
+    except TrackerLinkCollision as collision:
+        store_tracker_claim(session, collision, "anilist", anilist_uid, fields)
+        return {"ok": False, "claim_url": url_for("ui.configure", _anchor="accounts")}, 409
     except TrackerAccountConflict:
         return {"ok": False, "error": TRACKER_ACCOUNT_CONFLICT}, 409
 

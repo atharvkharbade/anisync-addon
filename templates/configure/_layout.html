@@ -83,6 +83,7 @@
         <main class="as-content" id="settings-content">
             <button type="button" class="as-btn as-back" id="settings-back">‹ Settings</button>
             <h1 class="as-section-head" id="settings-heading" tabindex="-1">Accounts</h1>
+            {% if tracker_claim %}{% include "configure/_tracker_claim.html" %}{% endif %}
             <form method="POST" action="{{ url_for('ui.configure') }}" id="prefs-form">
 
 {% include "configure/_fields.html" %}

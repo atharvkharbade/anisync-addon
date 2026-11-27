@@ -1,7 +1,6 @@
 import base64
 import hashlib
 import secrets
-from datetime import UTC, datetime
 from urllib.parse import urlencode
 
 from quart import flash, redirect, request, session, url_for
@@ -9,16 +8,20 @@ from quart import flash, redirect, request, session, url_for
 from app.api import simkl as simkl_api
 from app.lib.log import get_logger
 from app.lib.notices import SIGN_IN_TO_LINK, TRACKER_ACCOUNT_CONFLICT
-from app.lib.simkl_credentials import SIMKL_V2_GRANT_FIELDS, simkl_credentials
+from app.lib.simkl_credentials import simkl_credentials
 from app.routes.auth.access import owning_user
 from app.routes.auth.blueprint import auth_bp
 from app.routes.auth.helpers import (
     TrackerAccountConflict,
+    TrackerLinkCollision,
     TrackerSignInRequired,
+    apply_verified_tracker,
+    clear_simkl_grant,
     consume_tracker_attempt,
     resolve_or_create_user,
     save_tracker_connection,
     start_tracker_attempt,
+    store_tracker_claim,
 )
 from app.routes.utils import rate_limit
 from app.services.db import invalidate_user_watchlist_cache
@@ -102,37 +105,13 @@ async def simkl_callback():
         simkl_username = user_info.get("user", {}).get("name") or ""
         simkl_avatar = user_info.get("user", {}).get("avatar") or ""
 
+        fields = {
+            "simkl_id": simkl_id, "simkl_access_token": token,
+            "simkl_username": simkl_username, "simkl_avatar": simkl_avatar, **grant_fields,
+        }
         with resolve_or_create_user(session, attempt, "simkl", simkl_id) as (uid, user):
-            user.pop("is_guest", None)
-            user["enable_catalogs"] = True
-            user.setdefault("enable_recommendations", False)
-            user.setdefault("enable_discovery_catalogs", False)
-            user.setdefault("sync_unlisted", True)
-            user.setdefault("show_filler_tags", False)
-            user.setdefault("show_airing_in_synopsis", False)
-            user.setdefault("show_tracking_in_synopsis", False)
-
-            user.update(
-                {
-                    "uid": uid,
-                    "simkl_id": simkl_id,
-                    "simkl_access_token": token,
-                    "simkl_username": simkl_username,
-                    "simkl_avatar": simkl_avatar,
-                    "simkl_enabled": True if user.get("simkl_token_expired") else user.get("simkl_enabled", True),
-                    "picture": simkl_avatar
-                    or user.get("mal_picture")
-                    or user.get("anilist_picture")
-                    or user.get("picture")
-                    or "",
-                    "last_profile_sync": datetime.now(UTC).replace(tzinfo=None),
-                }
-            )
-            previous_refresh_token = _clear_simkl_grant(user)
-            if previous_refresh_token or grant_fields:
-                user.pop("simkl_last_auth_error_at", None)
-                user.pop("simkl_consecutive_auth_errors", None)
-            user.update(grant_fields)
+            user["uid"] = uid
+            previous_refresh_token = apply_verified_tracker(user, "simkl", fields)
         if previous_refresh_token != grant_fields.get("simkl_refresh_token"):
             schedule_simkl_revocation(previous_refresh_token)
 
@@ -148,6 +127,9 @@ async def simkl_callback():
     except TrackerSignInRequired:
         await flash(SIGN_IN_TO_LINK, "warning")
         return redirect(url_for("ui.configure"))
+    except TrackerLinkCollision as collision:
+        store_tracker_claim(session, collision, "simkl", simkl_id, fields)
+        return redirect(url_for("ui.configure", _anchor="accounts"), code=303)
     except TrackerAccountConflict:
         await flash(TRACKER_ACCOUNT_CONFLICT, "warning")
         return redirect(url_for("ui.configure"))
@@ -155,16 +137,6 @@ async def simkl_callback():
         logger.error("Simkl callback failed: %s", type(e).__name__)
         await flash("Failed to connect to Simkl.", "danger")
         return redirect(url_for("ui.index"))
-
-
-def _clear_simkl_grant(user: dict) -> str | None:
-    refresh_token = user.get("simkl_refresh_token")
-    for field in (
-        *SIMKL_V2_GRANT_FIELDS, "simkl_token_expired", "simkl_expired_at",
-        "simkl_refresh_lock_until", "simkl_refresh_lock_owner",
-    ):
-        user.pop(field, None)
-    return refresh_token
 
 
 @auth_bp.route("/disconnect-simkl", methods=["GET", "POST"])
@@ -183,7 +155,7 @@ async def disconnect_simkl():
         user.pop("simkl_access_token", None)
         user.pop("simkl_username", None)
         user.pop("simkl_avatar", None)
-        refresh_token = _clear_simkl_grant(user)
+        refresh_token = clear_simkl_grant(user)
         if refresh_token:
             user.pop("simkl_last_auth_error_at", None)
             user.pop("simkl_consecutive_auth_errors", None)

@@ -36,23 +36,25 @@ from app.routes.auth.access import (
     session_uid,
     settings_target,
 )
+from app.routes.auth.helpers import CLAIM_SESSION_KEY
+from app.routes.auth.tracker_claims import pending_tracker_claim
+from app.routes.auth.tracker_transfers import transfer_in_progress
 from app.routes.utils import rate_limit
 from app.services.db import get_user as _db_get_user
 from app.services.db import get_user_by_manifest_token as _db_get_user_by_manifest_token
+from app.services.db.account_cleanup import account_cache_keys, clear_deleted_account, retire_prefixed_install_key
 from app.services.db.install_links import DELIVERY, ResetConflict, ResetLimit, rotate_install_link
 from app.services.db.kitsu_grants import get_kitsu_grant
 from app.services.db.playback_grants import (
     PROVIDERS,
     LinkConflict,
     account_lock,
-    clear_accounts,
     grants,
     owns_account,
     tracker_authorities,
 )
 from app.services.db.users import insert_user
 from app.services.simkl_auth import schedule_simkl_revocation
-from app.services.simkl_membership import SIMKL_MEMBERSHIP_COLLECTION
 from app.services.stremio_catalog_push import start_push
 from config import Config
 
@@ -152,6 +154,7 @@ def _start_guest_settings(user: dict) -> None:
     session.pop("install_link_csrf", None)
     session.pop(SETTINGS_ATTEMPT, None)
     session.pop("tracker_attempt_binding", None)
+    session.pop(CLAIM_SESSION_KEY, None)
     session.pop(CONFIGURE_STARTER, None)
 
 
@@ -276,6 +279,7 @@ async def configure(user_id: str = ""):
             user=normalize_slot_settings(user, for_configure=True),
             new_episode_badge_enabled=new_episode_badge_enabled(user),
             starter_eligible=session.pop(CONFIGURE_STARTER, None) == str(uid) and not user.get("is_guest"),
+            tracker_claim=pending_tracker_claim(session, user),
             kitsu_connected=kitsu_grant is not None,
             kitsu_expired=bool(kitsu_grant and kitsu_grant.get("token_expired")),
             playback_grants=playback_grants,
@@ -355,21 +359,15 @@ async def delete_account():
             if not user or str(user["uid"]) != uid:
                 await flash(SIGN_IN_TITLE, "warning")
                 return redirect(url_for("ui.configure"))
-            keys = [uid]
-            if user.get("manifest_token"):
-                keys.append(user["manifest_token"])
-            users_collection.delete_one(user_document_selector(user))
-            db.get_collection("kitsu_user_grants").delete_one({"_id": uid})
-            clear_accounts(db, {uid})
+            if transfer_in_progress(uid):
+                await flash("Sign in with your tracker to finish moving your settings first.", "warning")
+                return redirect(url_for("ui.configure"))
+            keys = account_cache_keys(user)
+            retire_prefixed_install_key(db, uid)
+            if not users_collection.delete_one(user_document_selector(user)).deleted_count:
+                return redirect(url_for("ui.configure"))
+            clear_deleted_account(db, uid, keys)
             schedule_simkl_revocation(user.get("simkl_refresh_token"))
-
-            db.get_collection("recommendations_cache").delete_many({"$or": [{"uid": uid}, {"user_id": uid}]})
-            db.get_collection("sessions").delete_many({"data.user.uid": uid})
-            for collection in ("user_watchlist_cache", "user_anime_status_cache", SIMKL_MEMBERSHIP_COLLECTION):
-                db.get_collection(collection).delete_many({"uid": {"$in": keys}})
-            db.get_collection("scrobble_debounce").delete_many({"canonical_uid": uid})
-            for collection in ("player_sessions", "event_jobs", "episode_syncs"):
-                db.get_collection(collection).delete_many({"uid": uid})
 
         session.clear()
         session["account_deleted"] = True

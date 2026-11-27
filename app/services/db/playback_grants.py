@@ -21,6 +21,7 @@ TRACKER_FIELDS = {
 }
 AUTHORITY = "playback_login_authority"
 HISTORY_CACHE = "playback_anime_history"
+TRACKER_TRANSFERS = "tracker_account_transfers"
 
 
 class LinkConflict(Exception):
@@ -41,6 +42,15 @@ def selector(grant: dict) -> dict:
 
 def exact_user(uid: str) -> dict | None:
     return users_collection.find_one({"uid": uid})
+
+
+def transfer_in_progress(*uids, database=None):
+    database = db if database is None else database
+    condition = {"$in": list(uids)}
+    job = database.get_collection(TRACKER_TRANSFERS).find_one({
+        "$or": [{"winner.uid": condition}, {"loser.uid": condition}],
+    }, {"_id": 1})
+    return isinstance(job, dict)
 
 
 def private_hint(email) -> str:
@@ -162,6 +172,8 @@ def bind(
     uid = str(target or (owned or {}).get("_id") or f"{provider}_{identity[:40]}")
     with account_lock(uid):
         user = exact_user(uid)
+        if not user and transfer_in_progress(uid):
+            raise LinkConflict()
         old = collection.find_one({"_id": uid})
         if target and (not user or user.get("is_guest")):
             raise LinkConflict()

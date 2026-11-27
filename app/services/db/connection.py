@@ -85,6 +85,11 @@ def init_indexes():
         db.get_collection("users").create_index("legacy_uid_migration.stremio.due_at", sparse=True)
         db.get_collection("tracker_signin_attempts").create_index("expires_at", expireAfterSeconds=0)
         db.get_collection("tracker_signin_attempts").create_index("target_uid")
+        db.get_collection("tracker_account_claims").create_index("expires_at", expireAfterSeconds=0)
+        transfers = db.get_collection("tracker_account_transfers")
+        transfers.create_index("keys")
+        transfers.create_index("winner.uid")
+        transfers.create_index("loser.uid")
         authority = db.get_collection("playback_login_authority")
         for provider in ("mal", "anilist", "simkl"):
             authority.create_index(f"ids.{provider}", sparse=True)
