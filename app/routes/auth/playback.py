@@ -7,7 +7,7 @@ from quart import request, session
 
 from app.api.kitsu import origin
 from app.lib.log import get_logger
-from app.routes.auth.access import PROOF, SETTINGS_ATTEMPT, session_uid, settings_target
+from app.routes.auth.access import CONFIGURE_STARTER, PROOF, SETTINGS_ATTEMPT, session_uid, settings_target
 from app.routes.auth.kitsu import _consume_attempt
 from app.routes.utils import get_remote_ip
 from app.services.db.playback_grants import TRACKER_FIELDS, LinkConflict, db, exact_user, has_login, owns_account
@@ -98,6 +98,7 @@ def finish_signin(provider: str, identity: str, uid: str, created: bool, enabled
     session.pop("install_link_csrf", None)
     session.pop(SETTINGS_ATTEMPT, None)
     session.pop("tracker_attempt_binding", None)
+    session.pop(CONFIGURE_STARTER, None)
     if created:
         session["is_new_user"] = True
     if hasattr(session, "permanent"):

@@ -32,13 +32,15 @@
                 </h3>
                 <p class="text-secondary small mb-0 mt-0.5" style="font-size: 0.8125rem; color: #94a3b8 !important; line-height: 1.45;">
                     {% if user.get('is_guest') %}
-                    Preferences are limited in Guest Mode. Connect a tracker to unlock watch progress & recommendations.
+                    <span role="status">Preferences are limited in Guest Mode. {{ guest_settings_notice or "Connect a tracker to sign in to your settings." }}</span> A tracker also unlocks watch progress &amp; recommendations.
                     {% else %}
                     Manage your tracking connections, catalogs, and addon preferences.
                     {% endif %}
                 </p>
             </div>
         </div>
+        <button type="button" class="as-btn as-whats-new" data-bs-toggle="modal" data-bs-target="#whatsNewModal"
+                onclick="fetchGitHubReleases()">What’s new in 1.6.0</button>
     </div>
 
     {% set sections = (
@@ -50,6 +52,11 @@
     ) %}
     <div class="as-shell" id="settings-shell">
         <aside class="as-sidebar" id="settings-menu">
+            <label for="settings-search" class="visually-hidden">Search settings</label>
+            <input class="form-control as-input mb-3" id="settings-search" type="search" autocomplete="off"
+                   placeholder="Search settings…" aria-controls="settings-search-results">
+            <ul class="as-search-results" id="settings-search-results" aria-label="Matching settings" hidden></ul>
+            <p id="settings-search-status" class="as-row-help" role="status" hidden></p>
             <nav aria-label="Settings sections">
                 {% for group, items in sections %}
                 <div class="as-nav-group">
@@ -76,7 +83,6 @@
         <main class="as-content" id="settings-content">
             <button type="button" class="as-btn as-back" id="settings-back">‹ Settings</button>
             <h1 class="as-section-head" id="settings-heading" tabindex="-1">Accounts</h1>
-{% if guest_settings_notice %}<p role="status">{{ guest_settings_notice }}</p>{% endif %}
             <form method="POST" action="{{ url_for('ui.configure') }}" id="prefs-form">
 
 {% include "configure/_fields.html" %}
@@ -114,3 +120,4 @@
 
 {% include "configure/_catalog_modal.html" %}
 {% include "configure/_account_modals.html" %}
+{% if starter_eligible %}{% include 'configure/_starter.html' %}{% endif %}

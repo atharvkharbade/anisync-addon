@@ -1,0 +1,29 @@
+<div class="modal fade" id="configure-starter" tabindex="-1" aria-labelledby="configure-starter-title" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 class="modal-title fs-5" id="configure-starter-title">What would you like AniSync to do?</h2>
+            </div>
+            <div class="modal-body">
+                <fieldset class="as-starter-choices">
+                    <legend class="visually-hidden">Choose your starting settings</legend>
+                    {% for value, title, detail in [
+                        ('lists', 'Tracker lists and recommendations', 'Show your lists and picks based on what you watch.'),
+                        ('sync', 'Just sync my progress', 'Update trackers as you watch, with fewer rows in your app.'),
+                        ('discovery', 'Discovery only', 'Show public anime rows and keep your tracker connected.')
+                    ] %}
+                    <label class="as-note">
+                        <input class="form-check-input me-2" type="radio" name="starter_preset" value="{{ value }}"
+                               {% if loop.first %}checked{% endif %}>
+                        <strong>{{ title }}</strong><span class="as-row-help d-block">{{ detail }}</span>
+                    </label>
+                    {% endfor %}
+                </fieldset>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="as-btn" data-bs-dismiss="modal">Skip</button>
+                <button type="button" class="as-btn as-btn--primary" id="apply-configure-starter">Apply and save</button>
+            </div>
+        </div>
+    </div>
+</div>

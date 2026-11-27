@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-    <title>AniSync - Configure</title>
+    <title>{% block title %}AniSync · Settings{% endblock %}</title>
     <meta name="description" content="An anime addon offering tracking, rich metadata, recommendations, and much more!">
     <meta name="apple-mobile-web-app-title" content="AniSync">
 
@@ -358,7 +358,7 @@
                 .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer" class="release-link" style="color: #38bdf8; text-decoration: none; font-size: 0.78rem; background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.2); padding: 1px 6px; border-radius: 4px; transition: all 0.15s ease;">$1</a>')
                 // Bold: **text**
                 .replace(/\*\*([^*]+)\*\*/g, '<strong class="text-white fw-semibold">$1</strong>')
-                // Inline code: `text` -> neutral subtle dark-glass chip
+                // Inline code: `text` -> neutral code chip
                 .replace(/`([^`]+)`/g, '<code class="release-code" style="background: rgba(255, 255, 255, 0.07); color: #e2e8f0; border: 1px solid rgba(255, 255, 255, 0.12); padding: 2px 6px; border-radius: 5px; font-family: monospace; font-size: 0.78rem; font-weight: 500;">$1</code>');
         }
 

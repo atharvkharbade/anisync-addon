@@ -2,7 +2,15 @@ import secrets
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
-from app.routes.auth.access import PROOF, SETTINGS_ATTEMPT, can_edit_settings, owning_user, session_uid, settings_target
+from app.routes.auth.access import (
+    CONFIGURE_STARTER,
+    PROOF,
+    SETTINGS_ATTEMPT,
+    can_edit_settings,
+    owning_user,
+    session_uid,
+    settings_target,
+)
 from app.services.db import db
 from app.services.db.playback_grants import (
     AUTHORITY,
@@ -164,5 +172,6 @@ def resolve_or_create_user(session_obj, attempt: dict, provider: str, tracker_id
     session_obj.pop("tracker_attempt_binding", None)
     if not original:
         session_obj["is_new_user"] = True
+        session_obj[CONFIGURE_STARTER] = str(uid)
     if hasattr(session_obj, "permanent"):
         session_obj.permanent = True

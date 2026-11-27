@@ -51,11 +51,11 @@
                                 <input type="password" id="rpdb_api_key" name="rpdb_api_key" class="gemini-input"
                                     value="{{ user.get('rpdb_api_key', '') }}"
                                     placeholder="RPDB API key here" autocomplete="new-password">
-                                <button type="button" class="gemini-btn" id="toggle-rpdb-visibility"
+                                <button type="button" class="gemini-btn" id="toggle-rpdb-visibility" aria-label="Toggle RPDB key visibility"
                                     style="border-right: 1px solid #2a2a2a; padding-right: 0.75rem; margin-right: 0.75rem;">
                                     <i class="fa-regular fa-eye"></i>
                                 </button>
-                                <button type="button" class="gemini-btn p-0" id="validate-rpdb-btn"
+                                <button type="button" class="gemini-btn p-0" id="validate-rpdb-btn" aria-label="Test RPDB key"
                                     title="Validate Key">
                                     <i id="rpdb-check-icon"
                                         class="fa-solid {% if user.get('rpdb_api_key') %}{% if user.get('rpdb_key_valid') == False %}fa-circle-xmark text-danger{% else %}fa-circle-check text-success{% endif %}{% else %}fa-circle-check text-secondary{% endif %}"
@@ -93,11 +93,11 @@
                                 <input type="password" id="top_poster_key" name="top_poster_key" class="gemini-input"
                                     value="{{ user.get('top_poster_key', '') }}"
                                     placeholder="TOP Posters API key here" autocomplete="new-password">
-                                <button type="button" class="gemini-btn" id="toggle-top-visibility"
+                                <button type="button" class="gemini-btn" id="toggle-top-visibility" aria-label="Toggle TOP Posters key visibility"
                                     style="border-right: 1px solid #2a2a2a; padding-right: 0.75rem; margin-right: 0.75rem;">
                                     <i class="fa-regular fa-eye"></i>
                                 </button>
-                                <button type="button" class="gemini-btn p-0" id="validate-top-btn" title="Validate Key">
+                                <button type="button" class="gemini-btn p-0" id="validate-top-btn" aria-label="Test TOP Posters key" title="Validate Key">
                                     <i id="top-check-icon"
                                         class="fa-solid {% if user.get('top_poster_key') %}{% if user.get('top_key_valid') == False %}fa-circle-xmark text-danger{% else %}fa-circle-check text-success{% endif %}{% else %}fa-circle-check text-secondary{% endif %}"
                                         style="font-size: 1.1rem; transition: color 0.2s;"></i>
@@ -177,7 +177,7 @@
 
                         <!-- Dynamic Poster Showcase Card Flanked by Previous / Next Navigation Arrows -->
                         <div class="artwork-poster-stage">
-                            <button type="button" class="btn-poster-nav btn-poster-prev" id="btnPreviewPrev" onclick="navigateArtworkSample(-1)" title="Previous Anime">
+                            <button type="button" class="btn-poster-nav btn-poster-prev" id="btnPreviewPrev" onclick="navigateArtworkSample(-1)" title="Previous Anime" aria-label="Previous Anime">
                                 <i class="fa-solid fa-chevron-left"></i>
                             </button>
                             <div class="artwork-poster-card" id="artworkPreviewCard">
@@ -188,7 +188,7 @@
                                 </div>
                                 <img id="artworkPreviewImg" src="https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx113415-LHBAeoZDIsnF.jpg" alt="Preview Poster" class="artwork-poster-img" referrerpolicy="no-referrer">
                             </div>
-                            <button type="button" class="btn-poster-nav btn-poster-next" id="btnPreviewNext" onclick="navigateArtworkSample(1)" title="Next Anime">
+                            <button type="button" class="btn-poster-nav btn-poster-next" id="btnPreviewNext" onclick="navigateArtworkSample(1)" title="Next Anime" aria-label="Next Anime">
                                 <i class="fa-solid fa-chevron-right"></i>
                             </button>
                         </div>
@@ -265,11 +265,11 @@
                         <input type="password" id="fanart_personal_key" name="fanart_personal_key" class="gemini-input"
                             value="{{ user.get('fanart_personal_key', '') }}"
                             placeholder="Fanart API key here" autocomplete="new-password">
-                        <button type="button" class="gemini-btn" id="toggle-fanart-visibility"
+                        <button type="button" class="gemini-btn" id="toggle-fanart-visibility" aria-label="Toggle Fanart.tv key visibility"
                             style="border-right: 1px solid #2a2a2a; padding-right: 0.75rem; margin-right: 0.75rem;">
                             <i class="fa-regular fa-eye"></i>
                         </button>
-                        <button type="button" class="gemini-btn p-0" id="validate-fanart-btn" title="Validate Key">
+                        <button type="button" class="gemini-btn p-0" id="validate-fanart-btn" aria-label="Test Fanart.tv key" title="Validate Key">
                             <i id="fanart-check-icon"
                                 class="fa-solid {% if user.get('fanart_personal_key') %}{% if user.get('fanart_key_valid') == False %}fa-circle-xmark text-danger{% else %}fa-circle-check text-success{% endif %}{% else %}fa-circle-check text-secondary{% endif %}"
                                 style="font-size: 1.1rem; transition: color 0.2s;"></i>

@@ -10,7 +10,7 @@
     --as-hairline-strong: rgba(255, 255, 255, .16);
     --as-primary: #fafafa;
     --as-primary-fg: #131416;
-    --as-violet: #9b87f5;
+    --as-violet: #8b5cf6;
     --as-danger: #7f1d1d;
     --bs-body-bg: var(--as-bg);
     --bs-body-color: var(--as-fg);
@@ -636,4 +636,111 @@ body .as-list-row:hover {
 
 #tab-tracking #tracking_events_threshold {
     max-width: 7rem;
+}
+
+.as-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .75rem;
+    flex-wrap: wrap;
+}
+
+.as-whats-new {
+    border-radius: 999px;
+    font-size: .8rem;
+}
+
+.as-search-results {
+    list-style: none;
+    display: grid;
+    gap: .3rem;
+    padding: 0;
+    margin: 0 0 .75rem;
+    max-height: 50vh;
+    overflow: auto;
+}
+
+.as-search-results[hidden],
+#settings-search-status:empty {
+    display: none;
+}
+
+.as-search-results button {
+    width: 100%;
+    justify-content: start;
+    text-align: left;
+    font-size: .85rem;
+}
+
+.as-starter-choices {
+    display: grid;
+    gap: .6rem;
+}
+
+.as-starter-choices label {
+    cursor: pointer;
+}
+
+.as-signin {
+    max-width: 30rem;
+}
+
+.as-signin-card {
+    text-align: center;
+}
+
+.as-signin-card h1 {
+    font-size: 1.5rem;
+    margin: .75rem 0 .25rem;
+}
+
+.as-signin-logo {
+    object-fit: contain;
+}
+
+.as-signin-methods {
+    list-style: none;
+    padding: 0;
+    margin: 1.25rem 0 0;
+    display: grid;
+    gap: .5rem;
+}
+
+.as-signin-methods .as-btn {
+    width: 100%;
+    min-height: 44px;
+    justify-content: center;
+}
+
+.as-signin-card .as-playback-accounts,
+.as-signin-card details {
+    text-align: left;
+}
+
+.as-configure :is(.gemini-btn, .preview-mode-btn, .btn-poster-nav) {
+    min-width: 44px;
+    min-height: 44px;
+}
+
+.as-configure .as-input:read-only {
+    opacity: .8;
+}
+
+body .as-configure .welcome-username {
+    color: var(--as-fg);
+    background: none;
+    -webkit-text-fill-color: currentColor;
+}
+
+body .navbar .btn-whats-new {
+    color: var(--as-fg);
+    background: var(--as-muted);
+    border-color: var(--as-hairline-strong);
+}
+
+body .as-configure :is(.artwork-preview-panel, .guest-avatar-box) {
+    border-color: var(--as-hairline);
+    background: var(--as-card);
+    box-shadow: none;
 }

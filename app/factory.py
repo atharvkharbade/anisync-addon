@@ -88,6 +88,12 @@ def create_app() -> App:
             run_legacy_settings_migration()
         except Exception:
             _http_logger.exception("Failed to run legacy settings migration")
+        try:
+            from app.services.db.trending_readd import run_trending_readd
+
+            run_trending_readd()
+        except Exception:
+            _http_logger.exception("Failed to re-add Trending")
 
         # Ensure Fribb mappings are populated and schema is up-to-date in the background
         from app.lib.id_resolver import ensure_fribb_mappings

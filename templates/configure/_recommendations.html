@@ -93,11 +93,11 @@
                             <input type="password" id="gemini_api_key" name="gemini_api_key" class="gemini-input"
                                 value="{{ user.get('gemini_api_key', '') }}"
                                 placeholder="Gemini API key here" autocomplete="new-password">
-                            <button type="button" class="gemini-btn" id="toggle-gemini-visibility"
+                            <button type="button" class="gemini-btn" id="toggle-gemini-visibility" aria-label="Toggle Gemini key visibility"
                                 style="border-right: 1px solid #2a2a2a; padding-right: 0.75rem; margin-right: 0.75rem;">
                                 <i class="fa-regular fa-eye" id="gemini-eye-icon"></i>
                             </button>
-                            <button type="button" class="gemini-btn p-0" id="validate-gemini-btn"
+                            <button type="button" class="gemini-btn p-0" id="validate-gemini-btn" aria-label="Test Gemini key"
                                 title="Validate Key">
                                 <i id="gemini-check-icon"
                                     class="fa-solid {% if user.get('gemini_api_key') %}{% if user.get('gemini_key_valid') == False %}fa-circle-xmark text-danger{% else %}fa-circle-check text-success{% endif %}{% else %}fa-circle-check text-secondary{% endif %}"
@@ -132,11 +132,11 @@
                             <input type="password" id="deepseek_api_key" name="deepseek_api_key" class="gemini-input"
                                 value="{{ user.get('deepseek_api_key', '') }}"
                                 placeholder="DeepSeek API key here" autocomplete="new-password">
-                            <button type="button" class="gemini-btn" id="toggle-deepseek-visibility"
+                            <button type="button" class="gemini-btn" id="toggle-deepseek-visibility" aria-label="Toggle DeepSeek key visibility"
                                 style="border-right: 1px solid #2a2a2a; padding-right: 0.75rem; margin-right: 0.75rem;">
                                 <i class="fa-regular fa-eye" id="deepseek-eye-icon"></i>
                             </button>
-                            <button type="button" class="gemini-btn p-0" id="validate-deepseek-btn"
+                            <button type="button" class="gemini-btn p-0" id="validate-deepseek-btn" aria-label="Test DeepSeek key"
                                 title="Validate Key">
                                 <i id="deepseek-check-icon"
                                     class="fa-solid {% if user.get('deepseek_api_key') %}{% if user.get('deepseek_key_valid') == False %}fa-circle-xmark text-danger{% else %}fa-circle-check text-success{% endif %}{% else %}fa-circle-check text-secondary{% endif %}"

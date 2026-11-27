@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from app.services.db.playback_grants import exact_user, identity_digest, owns_account
 
 SETTINGS_ATTEMPT = "settings_signin"
+CONFIGURE_STARTER = "configure_starter_uid"
 PROOF = "playback_auth"
 
 

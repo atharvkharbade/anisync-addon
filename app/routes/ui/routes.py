@@ -26,6 +26,7 @@ from app.lib.notices import (
 )
 from app.lib.simkl_credentials import simkl_version_for_token
 from app.routes.auth.access import (
+    CONFIGURE_STARTER,
     PROOF,
     SETTINGS_ATTEMPT,
     can_edit_settings,
@@ -151,6 +152,7 @@ def _start_guest_settings(user: dict) -> None:
     session.pop("install_link_csrf", None)
     session.pop(SETTINGS_ATTEMPT, None)
     session.pop("tracker_attempt_binding", None)
+    session.pop(CONFIGURE_STARTER, None)
 
 
 async def _settings_signin(user: dict):
@@ -273,6 +275,7 @@ async def configure(user_id: str = ""):
             "configure.html",
             user=normalize_slot_settings(user, for_configure=True),
             new_episode_badge_enabled=new_episode_badge_enabled(user),
+            starter_eligible=session.pop(CONFIGURE_STARTER, None) == str(uid) and not user.get("is_guest"),
             kitsu_connected=kitsu_grant is not None,
             kitsu_expired=bool(kitsu_grant and kitsu_grant.get("token_expired")),
             playback_grants=playback_grants,
