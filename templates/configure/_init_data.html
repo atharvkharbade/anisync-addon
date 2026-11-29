@@ -38,3 +38,6 @@
   "globalPosterProvider": {{ (user.get('poster_provider') or 'none') | tojson }}
 }
 </script>
+{% if starter %}
+<script id="starter-lineups" type="application/json">{{ starter | tojson }}</script>
+{% endif %}

@@ -17,6 +17,7 @@
             function refresh() {
                 if (savedPayload === undefined) return;
                 const dirty = snapshot(preferencesPayload(prefsForm)) !== savedPayload;
+                prefsForm.dataset.dirty = String(dirty);
                 if (dirty !== unloadWarning) {
                     unloadWarning = dirty;
                     if (dirty) window.addEventListener('beforeunload', beforeUnload);
@@ -30,11 +31,22 @@
                 });
             }
 
+            function reportSaveFailure(message, signInUrl) {
+                statusMessage = 'Save failed';
+                return document.dispatchEvent(new CustomEvent('configure:save-failed', {
+                    cancelable: true, detail: {message, signInUrl},
+                }));
+            }
+
             document.addEventListener('configure:ready', () => {
                 savedPayload = snapshot(preferencesPayload(prefsForm));
                 refresh();
             }, {once: true});
             saveButtons.forEach(button => button.addEventListener('click', () => prefsForm.requestSubmit()));
+            document.addEventListener('configure:discard-for-setup', () => {
+                window.removeEventListener('beforeunload', beforeUnload);
+                unloadWarning = false;
+            });
             for (const type of ['input', 'change', 'click', 'dragend', 'configure:changed']) {
                 document.addEventListener(type, refresh);
             }
@@ -44,6 +56,7 @@
                 if (saving) return;
                 const formData = preferencesPayload(prefsForm);
                 saving = true;
+                prefsForm.dataset.saving = 'true';
                 statusMessage = 'Saving…';
                 refresh();
 
@@ -58,7 +71,9 @@
                     });
                     const result = await response.json();
                     if (result.sign_in_url) {
-                        window.location.assign(result.sign_in_url);
+                        if (reportSaveFailure(result.message, result.sign_in_url)) {
+                            window.location.assign(result.sign_in_url);
+                        }
                         return;
                     }
                     if (result.status === 'success' || result.status === 'warning') {
@@ -192,16 +207,19 @@
                         } catch (statusUpdateErr) {
                             console.warn("Could not update key validation badges post-save:", statusUpdateErr);
                         }
+                        document.dispatchEvent(new CustomEvent('configure:save-complete', {detail: result}));
                     } else {
-                        statusMessage = 'Save failed';
-                        showToast(result.message || "Failed to save preferences", "error");
+                        const message = result.message || "Failed to save preferences";
+                        reportSaveFailure(message);
+                        showToast(message, "error");
                     }
                 } catch (err) {
                     console.error(err);
-                    statusMessage = 'Save failed';
+                    reportSaveFailure("Failed to save preferences");
                     showToast("Failed to save preferences", "error");
                 } finally {
                     saving = false;
+                    delete prefsForm.dataset.saving;
                     refresh();
                 }
             });

@@ -1,35 +1,4 @@
 document.addEventListener('DOMContentLoaded', () => {
-    const starter = document.getElementById('configure-starter');
-    if (starter && window.bootstrap) {
-        const modal = window.bootstrap.Modal.getOrCreateInstance(starter);
-        starter.addEventListener('hidden.bs.modal', () => switchTab('accounts', {focus: true}), {once: true});
-        document.getElementById('apply-configure-starter').addEventListener('click', () => {
-            const preset = starter.querySelector('input:checked').value;
-            const preferences = {
-                enable_catalogs: preset === 'lists',
-                enable_recommendations: preset === 'lists',
-                enable_discovery_catalogs: preset === 'discovery',
-                enable_search: true,
-            };
-            for (const tracker of ['mal', 'anilist', 'simkl', 'kitsu']) {
-                preferences[tracker + '_sync_progress'] = preset !== 'discovery';
-            }
-            for (const [id, value] of Object.entries(preferences)) {
-                const input = document.getElementById(id);
-                if (!input || input.disabled || input.checked === value) continue;
-                input.checked = value;
-                input.dispatchEvent(new Event('change', {bubbles: true}));
-            }
-            // Save after the dialog finishes closing so a migrated response can open Install.
-            starter.addEventListener('hidden.bs.modal', () => {
-                document.getElementById('prefs-form').requestSubmit();
-            }, {once: true});
-            modal.hide();
-        });
-        switchTab('accounts');
-        modal.show();
-    }
-
     const search = document.getElementById('settings-search');
     const results = document.getElementById('settings-search-results');
     const status = document.getElementById('settings-search-status');

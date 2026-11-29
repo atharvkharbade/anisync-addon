@@ -84,11 +84,7 @@
                         Configure your preferred anime title language for catalog cards and search results.
                     </p>
                     <div style="max-width: 400px;">
-                        {{ setting_select('title_language', 'Catalog title language', user.get('title_language', 'english'), [
-                        ('english', 'English'),
-                        ('romaji', 'Romaji'),
-                        ('japanese', 'Japanese')
-                    ]) }}
+                        {{ setting_select('title_language', 'Catalog title language', user.get('title_language', 'english'), catalog_title_languages) }}
                         <p class="text-secondary small mt-1 mb-0" style="padding-left: 0.85rem; font-size: 0.75rem; font-weight: 600; color: rgba(255, 255, 255, 0.75) !important; line-height: 1.4;"><i class="fa-solid fa-circle-info me-1"></i>Uses the romanized Japanese title if your preferred title is unavailable.</p>
                     </div>
                 </div>

@@ -1,0 +1,102 @@
+<section id="configure-setup" class="as-setup" aria-labelledby="setup-title"
+         data-first-run="{{ 'true' if starter_eligible else 'false' }}" hidden>
+    <header class="as-setup-header">
+        <div>
+            <h1 id="setup-title" tabindex="-1">Let’s set up AniSync</h1>
+            <p>Pick a starting point. You can change these settings later.</p>
+        </div>
+        <div class="as-setup-actions">
+            <div>
+                <label for="setup-metadata-language">Metadata language</label>
+                <select id="setup-metadata-language" class="form-select as-select">
+                    {% for code, language in supported_metadata_languages.items() %}
+                    <option value="{{ code }}"{% if code == cur_metadata_language %} selected{% endif %}>{{ language.label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <button id="setup-skip" type="button" class="as-btn">Skip</button>
+        </div>
+    </header>
+
+    <div id="setup-choices" class="as-setup-content">
+        <fieldset>
+            <legend>Starting lineup</legend>
+            <div class="as-setup-grid">
+                {% for lineup in starter.lineups %}
+                <label class="as-setup-card">
+                    <span class="as-setup-option">
+                        <input type="radio" name="setup-lineup" value="{{ lineup.id }}"{% if lineup.id == 'balanced' %} checked{% endif %}>
+                        <strong>{{ lineup.label }}</strong>
+                        {% if lineup.id == 'balanced' %}<span class="as-setup-suggested">Suggested</span>{% endif %}
+                    </span>
+                    <span>{{ lineup.catalogs }} catalogs · {{ lineup.home }} on your home screen</span>
+                    <span class="as-row-help">
+                        {{ lineup.rows[:4] | map(attribute='label') | join(', ') }}
+                        {% if lineup.catalogs > 4 %} and {{ lineup.catalogs - 4 }} more{% endif %}
+                    </span>
+                </label>
+                {% endfor %}
+            </div>
+        </fieldset>
+        <fieldset>
+            <legend>Titles shown in</legend>
+            <div class="as-setup-grid">
+                {% for value, title in catalog_title_languages %}
+                <label class="as-setup-card as-setup-option">
+                    <input type="radio" name="setup-title-language" value="{{ value }}"
+                           {% if value == user.get('title_language', 'english') %}checked{% endif %}>
+                    <strong>{{ title }}</strong>
+                </label>
+                {% endfor %}
+            </div>
+        </fieldset>
+        {% if starter.syncTrackers %}
+        <fieldset>
+            <legend>Update my tracker lists automatically</legend>
+            <div class="as-setup-grid as-setup-grid--two">
+                {% for value, title in [('yes', 'Yes'), ('no', 'No')] %}
+                <label class="as-setup-card as-setup-option">
+                    <input type="radio" name="setup-sync" value="{{ value }}">
+                    <strong>{{ title }}</strong>
+                </label>
+                {% endfor %}
+            </div>
+        </fieldset>
+        {% endif %}
+        {% if setup_offers_playback %}
+        <fieldset>
+            <legend>Add more <span class="as-row-help">(optional)</span></legend>
+            <label class="as-setup-card as-setup-option">
+                <input type="checkbox" id="setup-playback">
+                <strong>Sign in with Stremio or Nuvio</strong>
+            </label>
+        </fieldset>
+        {% endif %}
+    </div>
+
+    <div id="setup-preview" class="as-setup-content" hidden>
+        <h2 id="setup-preview-title" tabindex="-1">Here is what you’ll get</h2>
+        <p class="as-setup-preview-copy"><span id="setup-preview-total"></span> Switch off anything you don’t want.</p>
+        <p id="setup-replace-notice" class="as-note" hidden>This replaces your current lineup.</p>
+        <div id="setup-preview-rows" class="as-setup-groups"></div>
+    </div>
+    <div class="as-setup-footer">
+        <p id="setup-summary" class="as-setup-summary" aria-live="polite"></p>
+        <p id="setup-feedback" role="status" hidden></p>
+        <a id="setup-sign-in" class="as-btn" target="_blank" rel="noopener" hidden>Sign in again</a>
+        <div class="as-setup-actions">
+            <button id="setup-back" type="button" class="as-btn" hidden>Back</button>
+            <button id="setup-next" type="button" class="as-btn as-btn--primary">Preview and apply</button>
+            <button id="setup-apply" type="button" class="as-btn as-btn--primary" hidden>Apply catalogs</button>
+        </div>
+    </div>
+</section>
+<dialog id="setup-unsaved" class="as-card as-setup-unsaved" aria-labelledby="setup-unsaved-title">
+        <h2 id="setup-unsaved-title">You have unsaved changes</h2>
+        <p>Save or discard your changes before running setup again.</p>
+        <div class="as-setup-actions">
+            <button type="button" id="setup-save-first" class="as-btn as-btn--primary">Save and continue</button>
+            <button type="button" id="setup-discard-first" class="as-btn">Discard and continue</button>
+            <button type="button" id="setup-keep-editing" class="as-btn">Keep editing</button>
+        </div>
+</dialog>

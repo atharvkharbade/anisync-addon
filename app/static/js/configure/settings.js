@@ -1597,6 +1597,8 @@
             }
         }
 
+        list?.addEventListener('configure:lineup-gates', () => syncCatalogManagement(true));
+
         if (enableCatalogsCheckbox) {
             enableCatalogsCheckbox.addEventListener("change", () => syncCatalogManagement(false));
         }

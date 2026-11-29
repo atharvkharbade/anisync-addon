@@ -102,6 +102,7 @@ def finish_signin(provider: str, identity: str, uid: str, created: bool, enabled
     session.pop(CONFIGURE_STARTER, None)
     if created:
         session["is_new_user"] = True
+        session[CONFIGURE_STARTER] = uid
     if hasattr(session, "permanent"):
         session.permanent = True
 

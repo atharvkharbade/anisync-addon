@@ -1,5 +1,8 @@
 {% from "configure/_macros.html" import setting_select, preference_switch %}
 <section class="anisync-tab-pane as-section" id="tab-catalogs" aria-labelledby="tab-btn-catalogs">
+    {% if starter %}
+    <button id="run-setup-again" type="button" class="as-btn mb-3">Run setup again</button>
+    {% endif %}
     {% if not user.get('is_guest') %}
     <div class="as-card">
         <h3>Your lists</h3>
@@ -33,14 +36,8 @@
     </div>
 
     <!-- Catalogs Management Card -->
-    {% if kitsu_connected or user.get('mal_access_token') or user.get('anilist_token') or user.get('simkl_access_token') or
-    user.get('enable_recommendations', False) or user.get('enable_discovery_catalogs', True if user.get('is_guest') else False) or
-    user.get('enable_search', True) %}
-    <div class="card-dark p-3 p-sm-4 mb-3" id="catalog-management-card" {% if not
-        kitsu_connected and not user.get('mal_access_token') and not user.get('anilist_token') and not
-        user.get('simkl_access_token') and not user.get('enable_recommendations', False) and not
-        user.get('enable_discovery_catalogs', True if user.get('is_guest') else False) and not
-        user.get('enable_search', True) %}style="display: none;" {% endif %}>
+    {% if catalog_editor_visible %}
+    <div class="card-dark p-3 p-sm-4 mb-3" id="catalog-management-card">
         <div class="as-row flex-wrap">
             <h3 class="mb-0">Catalog order &amp; visibility</h3>
             <label class="as-btn">
@@ -71,49 +68,7 @@
         <input type="hidden" id="sorted_catalogs" name="sorted_catalogs" value="">
 
         <div id="drag-drop-catalog-list" class="mb-4">
-            {%
-            set default_order = [
-            ('anisync_search', 'Search', 'search'),
-            ('mal_watching', 'MAL: Watching', 'mal'),
-            ('mal_plan_to_watch', 'MAL: Plan to Watch', 'mal'),
-            ('mal_completed', 'MAL: Completed', 'mal'),
-            ('mal_on_hold', 'MAL: On Hold', 'mal'),
-            ('mal_dropped', 'MAL: Dropped', 'mal'),
-            ('anilist_watching', 'AniList: Watching', 'anilist'),
-            ('anilist_planning', 'AniList: Planning', 'anilist'),
-            ('anilist_completed', 'AniList: Completed', 'anilist'),
-            ('anilist_paused', 'AniList: Paused', 'anilist'),
-            ('anilist_dropped', 'AniList: Dropped', 'anilist'),
-            ('anilist_repeating', 'AniList: Repeating', 'anilist'),
-            ('simkl_watching', 'Simkl: Watching', 'simkl'),
-            ('simkl_plantowatch', 'Simkl: Plan to Watch', 'simkl'),
-            ('simkl_completed', 'Simkl: Completed', 'simkl'),
-            ('simkl_hold', 'Simkl: On Hold', 'simkl'),
-            ('simkl_dropped', 'Simkl: Dropped', 'simkl'),
-            ('kitsu_current', 'Kitsu: Watching', 'kitsu'),
-            ('kitsu_planned', 'Kitsu: Plan to Watch', 'kitsu'),
-            ('kitsu_completed', 'Kitsu: Completed', 'kitsu'),
-            ('kitsu_on_hold', 'Kitsu: On Hold', 'kitsu'),
-            ('kitsu_dropped', 'Kitsu: Dropped', 'kitsu'),
-            ('comb_watching', 'Watching', 'combined'),
-            ('comb_plan_to_watch', 'Plan to Watch', 'combined'),
-            ('comb_completed', 'Completed', 'combined'),
-            ('comb_paused_on_hold', 'On Hold', 'combined'),
-            ('comb_dropped', 'Dropped', 'combined'),
-            ('anisync_rec', 'Top Picks', 'rec'),
-            ('anisync_loved', 'Inspired by your Favorites', 'rec'),
-            ('anisync_item_1', 'Because you watched (Slot 1)', 'rec'),
-            ('anisync_item_2', 'Because you watched (Slot 2)', 'rec'),
-            ('anisync_item_3', 'Because you watched (Slot 3)', 'rec'),
-            ('anisync_spotlight', 'Spotlight', 'discovery'),
-            ('anisync_schedule', 'Weekly Release Calendar', 'discovery'),
-            ('anisync_seasonal', 'Seasonal Showcase', 'discovery'),
-            ('anisync_trending', 'Trending', 'discovery'),
-            ('anisync_top_airing', 'Top Airing', 'discovery'),
-            ('anisync_highest_rated', 'Highest Rated', 'discovery'),
-            ('anisync_most_popular', 'Most Popular', 'discovery')
-            ]
-            %}
+            {% set default_order = catalog_editor_rows %}
 
             {% set saved_order = user.get('catalogs_order') or user.get('catalogs') or [] %}
             {% set active_user_order = [] %}

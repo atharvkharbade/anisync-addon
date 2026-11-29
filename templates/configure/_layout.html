@@ -1,4 +1,5 @@
 <div class="as-configure">
+    {% if starter %}{% include "configure/_setup.html" %}{% endif %}
 
     <!-- Sleek Hero Welcome Bar -->
     <div class="as-header welcome-hero-bar p-3 p-sm-3.5 mb-3 mb-md-4">
@@ -121,4 +122,3 @@
 
 {% include "configure/_catalog_modal.html" %}
 {% include "configure/_account_modals.html" %}
-{% if starter_eligible %}{% include 'configure/_starter.html' %}{% endif %}

@@ -25,6 +25,12 @@ from app.lib.notices import (
     SIGN_IN_TITLE,
 )
 from app.lib.simkl_credentials import simkl_version_for_token
+from app.lib.starter_lineups import (
+    CATALOG_EDITOR_ROWS,
+    CATALOG_TITLE_LANGUAGES,
+    build_starter_lineups,
+    has_catalog_editor,
+)
 from app.routes.auth.access import (
     CONFIGURE_STARTER,
     PROOF,
@@ -137,6 +143,7 @@ async def guest_login():
         return redirect(url_for("ui.index"))
     _start_guest_settings(guest_user)
     session["is_new_user"] = True
+    session[CONFIGURE_STARTER] = str(guest_user["uid"])
     return redirect(url_for("ui.configure"))
 
 
@@ -261,6 +268,18 @@ async def configure(user_id: str = ""):
     from app.services.recommendations.slots import normalize_slot_settings
 
     kitsu_grant = get_kitsu_grant(user, {"token_expired": 1})
+    kitsu_connected = kitsu_grant is not None
+    kitsu_expired = bool(kitsu_grant and kitsu_grant.get("token_expired"))
+    simkl_reconnect_needed = bool(user.get("simkl_needs_reconnect") or simkl_reconnect_reason)
+    starter_eligible = session.pop(CONFIGURE_STARTER, None) == str(uid)
+    configure_user = normalize_slot_settings(user, for_configure=True)
+    catalog_editor_visible = has_catalog_editor(user, kitsu_connected)
+    starter = None
+    if catalog_editor_visible:
+        starter = build_starter_lineups(
+            configure_user, kitsu_connected=kitsu_connected, kitsu_expired=kitsu_expired,
+            simkl_reconnect_needed=simkl_reconnect_needed,
+        )
     playback_grants = {}
     playback_owner = False
     if not user.get("is_guest"):
@@ -276,12 +295,19 @@ async def configure(user_id: str = ""):
     resp = await make_response(
         await _render(
             "configure.html",
-            user=normalize_slot_settings(user, for_configure=True),
+            user=configure_user,
             new_episode_badge_enabled=new_episode_badge_enabled(user),
-            starter_eligible=session.pop(CONFIGURE_STARTER, None) == str(uid) and not user.get("is_guest"),
+            starter_eligible=starter_eligible,
+            starter=starter,
+            setup_offers_playback=not user.get("is_guest") and not any(
+                (grant or {}).get("login_enabled") for grant in playback_grants.values()
+            ),
+            catalog_editor_visible=catalog_editor_visible,
+            catalog_editor_rows=CATALOG_EDITOR_ROWS,
+            catalog_title_languages=CATALOG_TITLE_LANGUAGES,
             tracker_claim=pending_tracker_claim(session, user),
-            kitsu_connected=kitsu_grant is not None,
-            kitsu_expired=bool(kitsu_grant and kitsu_grant.get("token_expired")),
+            kitsu_connected=kitsu_connected,
+            kitsu_expired=kitsu_expired,
             playback_grants=playback_grants,
             playback_owner=playback_owner,
             install_reset_csrf=session.setdefault("install_link_csrf", secrets.token_urlsafe(32)) if playback_owner else None,
@@ -293,7 +319,7 @@ async def configure(user_id: str = ""):
             guest_settings_notice=GUEST_SETTINGS_NOTICE if user.get("is_guest") else None,
             nuvio_config=nuvio.browser_config(),
             nuvio_watched_sync_available=Config.NUVIO_WATCHED_SYNC_ENABLED,
-            simkl_reconnect_needed=bool(user.get("simkl_needs_reconnect") or simkl_reconnect_reason),
+            simkl_reconnect_needed=simkl_reconnect_needed,
             simkl_reconnect_reason=simkl_reconnect_reason,
             manifest_url=manifest_url,
             manifest_magnet=manifest_magnet,

@@ -1,3 +1,30 @@
+function applyCatalogLineup(list, lineup) {
+    const gates = [...document.querySelectorAll(
+        '#enable_catalogs, #enable_recommendations, #enable_discovery_catalogs, #enable_search'
+    )];
+    const rows = [...list.querySelectorAll('.catalog-order-item')];
+    const byId = new Map(rows.map(row => [row.dataset.id, row]));
+    const selected = new Set(lineup.map(row => row.id));
+    if (lineup.some(row => !byId.has(row.id))) return;
+
+    const beforeGates = new Set(gates.filter(gate => gate.checked).map(gate => gate.id));
+    const beforeRows = new Set(rows.filter(row => row.querySelector('.catalog-checkbox').checked)
+        .map(row => row.dataset.id));
+    function update(gateIds, ordered, checked) {
+        gates.forEach(gate => { gate.checked = gateIds.has(gate.id); });
+        list.dispatchEvent(new Event('configure:lineup-gates'));
+        ordered.forEach(row => {
+            row.querySelector('.catalog-checkbox').checked = checked.has(row.dataset.id);
+            list.append(row);
+        });
+        document.dispatchEvent(new Event('configure:changed'));
+    }
+
+    const order = [...lineup.map(row => byId.get(row.id)), ...rows.filter(row => !selected.has(row.dataset.id))];
+    update(new Set(lineup.map(row => row.gate)), order, selected);
+    return () => update(beforeGates, rows, beforeRows);
+}
+
 function initCatalogEditor(list, updateOrder) {
     if (!list) return;
     const rowSelector = '.catalog-order-item:not(.d-none):not(.as-catalog-filtered)';
