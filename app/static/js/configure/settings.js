@@ -268,8 +268,35 @@
         // Initialize all badges on load
         Object.keys(defaultCatalogNames).forEach(updateCatalogRowBadge);
 
+        let catalogModalDraftBackup = null;
+        let applyCatalogModalDraft = false;
+        const catalogModal = document.getElementById('catalogConfigModal');
+        document.getElementById('btnModalApply')?.addEventListener('click', () => {
+            applyCatalogModalDraft = true;
+            bootstrap.Modal.getInstance(catalogModal)?.hide();
+        });
+        catalogModal?.addEventListener('hide.bs.modal', () => {
+            if (!activeModalCatalogId) return;
+            if (!applyCatalogModalDraft) {
+                if (catalogModalDraftBackup === null) delete catalogConfigs[activeModalCatalogId];
+                else catalogConfigs[activeModalCatalogId] = catalogModalDraftBackup;
+                updateCatalogRowBadge(activeModalCatalogId);
+            }
+            updateFormValues();
+            document.dispatchEvent(new Event('configure:changed'));
+            activeModalCatalogId = null;
+            catalogModalDraftBackup = null;
+            applyCatalogModalDraft = false;
+        });
+
         window.openCatalogConfigModal = function (catId) {
+            catalogModalDraftBackup = JSON.parse(JSON.stringify(catalogConfigs[catId] || null));
             activeModalCatalogId = catId;
+            renderCatalogConfigModal(catId);
+            bootstrap.Modal.getOrCreateInstance(catalogModal).show();
+        };
+
+        function renderCatalogConfigModal(catId) {
             const cfg = catalogConfigs[catId] || {};
             const defName = defaultCatalogNames[catId] || catId;
 
@@ -334,35 +361,38 @@
             // Load and render actual anime items for this catalog
             loadCatalogPreviewItems(catId);
 
-            const modalEl = document.getElementById('catalogConfigModal');
-            if (modalEl) {
-                const bsModal = bootstrap.Modal.getOrCreateInstance(modalEl);
-                bsModal.show();
-            }
-        };
+        }
 
         function updatePlacementUI(placement) {
             document.querySelectorAll('#modalPlacementGroup .modal-segmented-btn').forEach(btn => {
-                btn.classList.toggle('active', btn.getAttribute('data-placement') === placement);
+                const isActive = btn.getAttribute('data-placement') === placement;
+                btn.classList.toggle('active', isActive);
+                btn.setAttribute('aria-pressed', String(isActive));
             });
         }
 
         function updateShapeUI(shape) {
             document.querySelectorAll('#modalShapeGroup .modal-segmented-btn').forEach(btn => {
-                btn.classList.toggle('active', btn.getAttribute('data-shape') === shape);
+                const isActive = btn.getAttribute('data-shape') === shape;
+                btn.classList.toggle('active', isActive);
+                btn.setAttribute('aria-pressed', String(isActive));
             });
         }
 
         function updatePosterArtUI(enabled) {
             document.querySelectorAll('#modalPosterArtGroup .modal-segmented-btn').forEach(btn => {
-                btn.classList.toggle('active', (btn.getAttribute('data-art') === 'true') === Boolean(enabled));
+                const isActive = (btn.getAttribute('data-art') === 'true') === Boolean(enabled);
+                btn.classList.toggle('active', isActive);
+                btn.setAttribute('aria-pressed', String(isActive));
             });
         }
 
         function updateAudioUI(audioMode, lang) {
             const isDubbed = (audioMode === 'dubbed');
             document.querySelectorAll('#modalAudioGroup .modal-segmented-btn').forEach(btn => {
-                btn.classList.toggle('active', (btn.getAttribute('data-audio') === 'dubbed') === isDubbed);
+                const isActive = (btn.getAttribute('data-audio') === 'dubbed') === isDubbed;
+                btn.classList.toggle('active', isActive);
+                btn.setAttribute('aria-pressed', String(isActive));
             });
             const dubLangSec = document.getElementById('modalDubLanguageSection');
             if (dubLangSec) {
@@ -407,7 +437,9 @@
 
             document.querySelectorAll('#modalSortOrderGroup .modal-segmented-btn').forEach(btn => {
                 const btnOrder = btn.getAttribute('data-order');
-                btn.classList.toggle('active', btnOrder === order);
+                const isActive = btnOrder === order;
+                btn.classList.toggle('active', isActive);
+                btn.setAttribute('aria-pressed', String(isActive));
                 const textSpan = btn.querySelector('.modal-sort-order-text');
                 if (textSpan) {
                     textSpan.textContent = (btnOrder === 'desc') ? 'Desc' : 'Asc';
@@ -420,7 +452,9 @@
 
         function updateShuffleUI(shuffle) {
             document.querySelectorAll('#modalShuffleGroup .modal-segmented-btn').forEach(btn => {
-                btn.classList.toggle('active', (btn.getAttribute('data-shuffle') === 'true') === shuffle);
+                const isActive = (btn.getAttribute('data-shuffle') === 'true') === shuffle;
+                btn.classList.toggle('active', isActive);
+                btn.setAttribute('aria-pressed', String(isActive));
             });
             const sortSection = document.getElementById('modalSortSection');
             const sortNote = document.getElementById('modalSortDisabledNote');
@@ -1401,7 +1435,7 @@
                 dubbed: false,
                 dub_language: 'english'
             };
-            openCatalogConfigModal(activeModalCatalogId);
+            renderCatalogConfigModal(activeModalCatalogId);
             updateCatalogRowBadge(activeModalCatalogId);
             showToast(`Reset settings for ${defName}`, 'info');
         };

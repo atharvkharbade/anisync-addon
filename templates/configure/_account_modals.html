@@ -18,7 +18,7 @@
 <!-- Delete User Records Modal -->
 <div class="modal fade" id="deleteAccountModal" tabindex="-1" aria-labelledby="deleteAccountModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
-        <div class="modal-content" style="background: #111113; border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 16px; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.9), 0 0 30px rgba(239, 68, 68, 0.15); color: #f1f5f9; backdrop-filter: blur(20px);">
+        <div class="modal-content">
             <div class="modal-header border-0 pb-0 pt-4 px-4">
                 <div class="d-flex align-items-center gap-3">
                     <div style="width: 42px; height: 42px; border-radius: 12px; background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.3); display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
@@ -26,17 +26,16 @@
                     </div>
                     <div>
                         <h5 class="modal-title fw-bold text-white mb-0" id="deleteAccountModalLabel" style="font-size: 1.15rem;">Delete User Records?</h5>
-                        <div class="text-secondary" style="font-size: 0.78rem; color: #94a3b8 !important;">Permanent Data Erasure</div>
                     </div>
                 </div>
                 <button type="button" class="btn-close btn-close-white opacity-75" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body px-4 py-3">
-                <p class="text-secondary small mb-3" style="color: #cbd5e1 !important; font-size: 0.9rem; line-height: 1.5;">
+                <p class="as-row-help mb-3">
                     Are you sure you want to delete your user records? The following actions will take place immediately:
                 </p>
-                <div class="p-3 rounded-3 mb-3" style="background: rgba(255, 255, 255, 0.02); border: 1px solid rgba(255, 255, 255, 0.08);">
-                    <ul class="text-secondary small mb-0 ps-3" style="color: #cbd5e1 !important; font-size: 0.85rem; line-height: 1.7;">
+                <div class="mb-3">
+                    <ul class="as-row-help mb-0 ps-3">
                         {% if user.get('is_guest') %}
                         <li>Deactivate your installed manifest URL.</li>
                         {% else %}
@@ -59,13 +58,13 @@
                 </div>
             </div>
             <div class="modal-footer border-0 pt-2 pb-4 px-4 d-flex justify-content-end gap-2">
-                <button type="button" class="btn btn-secondary btn-sm px-3.5 py-2" data-bs-dismiss="modal" style="background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 8px; font-weight: 500; color: #cbd5e1; font-size: 0.85rem;">
+                <button type="button" class="as-btn" data-bs-dismiss="modal">
                     Cancel
                 </button>
                 <form action="{{ url_for('ui.delete_account') }}" method="POST" class="d-inline mb-0" id="deleteAccountForm" onsubmit="try { localStorage.removeItem('anisync_active_tab'); Object.keys(localStorage).forEach(function(k){ if(k.startsWith('anisync_active_tab')) localStorage.removeItem(k); }); } catch(e){}">
                     <input type="hidden" name="user_id" value="{{ user.get('uid', '') }}">
                     <input type="hidden" name="manifest_token" value="{{ user.get('manifest_token', '') }}">
-                    <button type="submit" class="btn btn-danger btn-sm px-4 py-2" style="background: #dc2626; border: 1px solid #ef4444; border-radius: 8px; font-weight: 600; font-size: 0.85rem; box-shadow: 0 4px 16px rgba(220, 38, 38, 0.45);">
+                    <button type="submit" class="as-btn as-btn--danger px-4">
                         <i class="fa-solid fa-trash-can me-2"></i>Delete Records
                     </button>
                 </form>
@@ -101,27 +100,3 @@
     </div>
 </div>
 {% endif %}
-
-<div class="modal fade" id="install-options" tabindex="-1" aria-labelledby="install-options-title" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h2 class="modal-title fs-5" id="install-options-title">Install AniSync</h2>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-            </div>
-            <div class="modal-body d-grid gap-2">
-                <a class="as-btn as-btn--primary" href="{{ manifest_magnet }}" id="direct_install_btn">Stremio app</a>
-                <a class="as-btn" href="https://web.stremio.com/#/addons?addon={{ manifest_url | urlencode }}"
-                   id="stremio-web-install" target="_blank" rel="noopener noreferrer">Stremio Web</a>
-                {% set nuvio_grant = (playback_grants|default({})).get('nuvio') %}
-                {% if nuvio_grant and not nuvio_grant.expired and nuvio_config %}
-                <button class="as-btn" type="button" id="nuvio-install-dialog">Install to Nuvio profile</button>
-                <p id="nuvio-install-status" class="as-row-help" role="status"></p>
-                {% else %}
-                <p class="as-row-help">For Nuvio, copy the link and paste it into Settings → Addons.</p>
-                {% endif %}
-                <button type="button" class="as-btn" data-copy-install>Copy link</button>
-            </div>
-        </div>
-    </div>
-</div>

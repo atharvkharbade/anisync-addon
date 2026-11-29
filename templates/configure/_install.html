@@ -2,7 +2,10 @@
             <div class="anisync-tab-pane as-section" id="tab-install" role="region" aria-labelledby="tab-btn-install">
                 
                 <section class="as-card">
-                    <h3>Install AniSync</h3>
+                    <h2><i class="fa-solid fa-download as-section-icon me-2" aria-hidden="true"></i>Install AniSync</h2>
+                    <p class="as-note as-note--warn as-install-unsaved" role="status">
+                        Save your changes before reinstalling AniSync.
+                    </p>
                     <p class="as-note as-note--warn" role="status" data-reinstall-banner hidden>
                         Reinstall AniSync to apply catalog or playback permission changes.
                     </p>
@@ -10,12 +13,21 @@
                         <label for="manifest_url" class="manifest-label">Manifest URL</label>
                         <input type="text" id="manifest_url" class="form-control as-input" value="{{ manifest_url }}" readonly>
                     </div>
-                    <div class="d-flex flex-wrap gap-2">
-                        <button type="button" class="as-btn as-btn--primary" data-bs-toggle="modal" data-bs-target="#install-options">
-                            Install
-                        </button>
+                    {% set nuvio_grant = (playback_grants|default({})).get('nuvio') %}
+                    <div class="as-install-actions">
+                        <a class="as-btn as-btn--primary" href="{{ manifest_magnet }}" id="direct_install_btn">Open in Stremio</a>
+                        <a class="as-btn" href="https://web.stremio.com/#/addons?addon={{ manifest_url | urlencode }}"
+                           id="stremio-web-install" target="_blank" rel="noopener noreferrer">Stremio Web</a>
+                        {% if nuvio_grant and not nuvio_grant.expired and nuvio_config %}
+                        <button class="as-btn" type="button" id="nuvio-install-dialog">Install to Nuvio profile</button>
+                        {% endif %}
                         <button type="button" class="as-btn" data-copy-install>Copy link</button>
                     </div>
+                    {% if nuvio_grant and not nuvio_grant.expired and nuvio_config %}
+                    <p id="nuvio-install-status" class="as-row-help" role="status"></p>
+                    {% else %}
+                    <p class="as-row-help">For Nuvio, copy the link and paste it into Settings → Addons.</p>
+                    {% endif %}
                     {% if install_reset_csrf %}
                     <div class="mt-3">
                         <button type="button" class="as-btn" data-bs-toggle="modal" data-bs-target="#installResetModal">
@@ -35,14 +47,14 @@
 
                 {% if playback_owner %}
                 <!-- Danger Zone Card -->
-                <div class="card-dark p-3 p-sm-4 mb-3" style="background: rgba(220, 38, 38, 0.03); border: 1px solid rgba(239, 68, 68, 0.22); border-radius: 12px;">
-                    <h6 class="fw-bold mb-2 d-flex align-items-center" style="color: #ef4444; font-size: 1rem;">
+                <div class="as-card as-card--danger">
+                    <h2>
                         <i class="fa-solid fa-triangle-exclamation me-2"></i><span>Danger Zone</span>
-                    </h6>
-                    <p class="text-secondary small mb-3" style="color: #a1a1aa !important; line-height: 1.5; font-size: 0.85rem;">
+                    </h2>
+                    <p class="as-row-help mb-3">
                         Permanently delete your user records, {% if not user.get('is_guest') %}disconnect connected accounts, and {% endif %}clear all saved catalog preferences.
                     </p>
-                    <button type="button" class="btn btn-sm text-white px-3.5 py-2 fw-semibold d-inline-flex align-items-center" data-bs-toggle="modal" data-bs-target="#deleteAccountModal" style="background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 8px; font-size: 0.85rem; color: #f87171 !important;">
+                    <button type="button" class="as-btn as-btn--danger" data-bs-toggle="modal" data-bs-target="#deleteAccountModal">
                         <i class="fa-solid fa-trash-can me-2"></i><span>Delete User Records</span>
                     </button>
                 </div>

@@ -3,15 +3,15 @@
     <div class="anisync-tab-pane as-section" id="tab-metadata" role="region" aria-labelledby="tab-btn-metadata">
         
             <!-- Metadata Preferences Card -->
-            <div class="card-dark p-3 p-sm-4 mb-3">
-                <h6 class="fw-semibold mb-3"><i class="fa-solid fa-database me-2" style="color: #38bdf8;"></i>Metadata Preferences</h6>
-                <p class="text-secondary small mb-3" style="font-size: 0.78rem; line-height: 1.4;">
+            <div class="as-card p-3 p-sm-4 mb-3">
+                <h2 class="fw-semibold mb-3"><i class="fa-solid fa-database as-section-icon me-2" aria-hidden="true"></i>Metadata Preferences</h2>
+                <p class="as-row-help mb-3">
                     Select your preferred metadata provider (Kitsu, MAL, AniList, TheTVDB), catalog title language, and metadata localization language.
                 </p>
 
                 <!-- Metadata Provider Option -->
                 <div class="mb-4">
-                    <label class="form-label small fw-semibold text-light mb-1">Primary Metadata Provider</label>
+                    <label for="metadata_provider" class="form-label small fw-semibold text-light mb-1">Primary Metadata Provider</label>
                     <div style="max-width: 400px;">
                         {{ setting_select('metadata_provider', 'Metadata provider', user.get('metadata_provider', 'kitsu'), [
                         ('kitsu', 'Kitsu'),
@@ -20,7 +20,7 @@
                         ('tvdb', 'TheTVDB'),
                         ('custom', 'Custom')
                     ]) }}
-                        <p class="text-secondary small mt-1 mb-0" style="padding-left: 0.85rem; font-size: 0.75rem; font-weight: 600; color: rgba(255, 255, 255, 0.75) !important; line-height: 1.4;"><i class="fa-solid fa-circle-info me-1"></i>Falls back to Kitsu if metadata is missing from selected provider.</p>
+                        <p class="as-row-help mt-1 mb-0"><i class="fa-solid fa-circle-info me-1"></i>Falls back to Kitsu if metadata is missing from selected provider.</p>
                     </div>
 
                     <!-- Custom Metadata Options Container -->
@@ -29,8 +29,8 @@
                         <div class="row g-3">
                             <!-- 1. Series Synopsis -->
                             <div class="col-12 col-md-6">
-                                <label class="form-label small fw-semibold text-light mb-1 d-flex align-items-center">
-                                    <i class="fa-solid fa-file-lines text-primary me-2" style="font-size: 0.82rem; width: 14px; text-align: center;"></i>Series Synopsis
+                                <label for="meta_synopsis_provider" class="form-label small fw-semibold text-light mb-1 d-flex align-items-center">
+                                    <i class="fa-solid fa-file-lines text-primary me-2"></i>Series Synopsis
                                 </label>
                                 {{ setting_select('meta_synopsis_provider', 'Series synopsis', user.get('meta_synopsis_provider', 'kitsu'), [
                                     ('kitsu', 'Kitsu'),
@@ -38,15 +38,15 @@
                                     ('mal', 'MyAnimeList'),
                                     ('tvdb', 'TheTVDB')
                                 ]) }}
-                                <p class="text-secondary small mb-0" style="font-size: 0.73rem; line-height: 1.35; padding-left: 0.25rem;">
+                                <p class="as-row-help mb-0">
                                     Primary source for series descriptions and community rating scores.
                                 </p>
                             </div>
 
                             <!-- 2. Episode Summaries -->
                             <div class="col-12 col-md-6">
-                                <label class="form-label small fw-semibold text-light mb-1 d-flex align-items-center">
-                                    <i class="fa-solid fa-list-ol text-warning me-2" style="font-size: 0.82rem; width: 14px; text-align: center;"></i>Episode Summaries
+                                <label for="meta_episodes_provider" class="form-label small fw-semibold text-light mb-1 d-flex align-items-center">
+                                    <i class="fa-solid fa-list-ol text-info me-2"></i>Episode Summaries
                                 </label>
                                 {{ setting_select('meta_episodes_provider', 'Episode summaries', user.get('meta_episodes_provider', 'anizp'), [
                                     ('anizp', 'AniZip'),
@@ -54,22 +54,22 @@
                                     ('mal', 'MyAnimeList'),
                                     ('tvdb', 'TheTVDB')
                                 ]) }}
-                                <p class="text-secondary small mb-0" style="font-size: 0.73rem; line-height: 1.35; padding-left: 0.25rem;">
+                                <p class="as-row-help mb-0">
                                     Source for episode titles, descriptions, and thumbnail screenshots.
                                 </p>
                             </div>
 
                             <!-- 5. Airing Countdowns -->
                             <div class="col-12 col-md-6">
-                                <label class="form-label small fw-semibold text-light mb-1 d-flex align-items-center">
-                                    <i class="fa-solid fa-clock text-danger me-2" style="font-size: 0.82rem; width: 14px; text-align: center;"></i>Airing Countdowns
+                                <label for="meta_airing_provider" class="form-label small fw-semibold text-light mb-1 d-flex align-items-center">
+                                    <i class="fa-solid fa-clock text-info me-2"></i>Airing Countdowns
                                 </label>
                                 {{ setting_select('meta_airing_provider', 'Airing countdowns', user.get('meta_airing_provider', 'anilist'), [
                                     ('kitsu', 'Kitsu'),
                                     ('anilist', 'AniList'),
                                     ('mal', 'MyAnimeList')
                                 ]) }}
-                                <p class="text-secondary small mb-0" style="font-size: 0.73rem; line-height: 1.35; padding-left: 0.25rem;">
+                                <p class="as-row-help mb-0">
                                     Source for weekly episode release schedules and live countdown headers.
                                 </p>
                             </div>
@@ -79,13 +79,13 @@
 
                 <!-- Catalog Title Language Option -->
                 <div class="pt-3 border-top border-secondary border-opacity-10">
-                    <label class="form-label small fw-semibold text-light mb-1">Catalog Title Language</label>
-                    <p class="text-secondary small mb-2" style="font-size: 0.78rem; line-height: 1.4;">
+                    <label for="title_language" class="form-label small fw-semibold text-light mb-1">Catalog Title Language</label>
+                    <p class="as-row-help mb-2">
                         Configure your preferred anime title language for catalog cards and search results.
                     </p>
                     <div style="max-width: 400px;">
                         {{ setting_select('title_language', 'Catalog title language', user.get('title_language', 'english'), catalog_title_languages) }}
-                        <p class="text-secondary small mt-1 mb-0" style="padding-left: 0.85rem; font-size: 0.75rem; font-weight: 600; color: rgba(255, 255, 255, 0.75) !important; line-height: 1.4;"><i class="fa-solid fa-circle-info me-1"></i>Uses the romanized Japanese title if your preferred title is unavailable.</p>
+                        <p class="as-row-help mt-1 mb-0"><i class="fa-solid fa-circle-info me-1"></i>Uses the romanized Japanese title if your preferred title is unavailable.</p>
                     </div>
                 </div>
 
@@ -108,10 +108,10 @@
                 {% if cur_meta_lang not in meta_lang_list %}{% set cur_meta_lang = 'eng' %}{% endif %}
 
                 <div class="pt-3 mt-3 border-top border-secondary border-opacity-10">
-                    <label class="form-label small fw-semibold text-light mb-1 d-flex align-items-center">
+                    <label for="metadata_language" class="form-label small fw-semibold text-light mb-1 d-flex align-items-center">
                         <span>Metadata Language</span>
                     </label>
-                    <p class="text-secondary small mb-2" style="font-size: 0.78rem; line-height: 1.4;">
+                    <p class="as-row-help mb-2">
                         Configure your preferred language for series titles, synopses, and episode summaries on Stremio detail pages.
                     </p>
                     <div style="max-width: 400px;">
@@ -120,7 +120,7 @@
                         <option value="{{ code }}"{% if code == cur_meta_lang %} selected{% endif %}>{{ language['label'] }}</option>
                         {% endfor %}
                     </select>
-                        <p class="text-secondary small mt-1 mb-0" style="padding-left: 0.85rem; font-size: 0.75rem; font-weight: 600; color: rgba(255, 255, 255, 0.75) !important; line-height: 1.4;"><i class="fa-solid fa-circle-info me-1"></i>Falls back to English when a translation is missing.</p>
+                        <p class="as-row-help mt-1 mb-0"><i class="fa-solid fa-circle-info me-1"></i>Falls back to English when a translation is missing.</p>
                     </div>
                 </div>
             

@@ -23,7 +23,10 @@
                     if (dirty) window.addEventListener('beforeunload', beforeUnload);
                     else window.removeEventListener('beforeunload', beforeUnload);
                 }
-                saveButtons.forEach(button => { button.disabled = saving; });
+                saveButtons.forEach(button => {
+                    button.disabled = saving;
+                    button.dataset.dirty = String(dirty);
+                });
                 statuses.forEach(status => {
                     status.dataset.dirty = String(dirty);
                     status.textContent = saving || statusMessage === 'Save failed'

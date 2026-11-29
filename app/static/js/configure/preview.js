@@ -253,17 +253,17 @@
             }
         }
 
-        // Preload initial anime sample pair immediately
-        preloadArtworkPair(CURATED_POSTER_SAMPLES[sampleAnimeIndex]);
-
         function setArtworkPreviewShape(shape) {
             if (artworkPreviewShape === shape) return;
             artworkPreviewShape = shape;
             const btnPortrait = document.getElementById('btnPreviewPortrait');
             const btnLandscape = document.getElementById('btnPreviewLandscape');
             if (btnPortrait && btnLandscape) {
-                btnPortrait.classList.toggle('active', shape === 'portrait');
-                btnLandscape.classList.toggle('active', shape === 'landscape');
+                for (const [button, value] of [[btnPortrait, 'portrait'], [btnLandscape, 'landscape']]) {
+                    const isActive = shape === value;
+                    button.classList.toggle('active', isActive);
+                    button.setAttribute('aria-pressed', String(isActive));
+                }
             }
             updateArtworkLivePreview();
         }
@@ -274,8 +274,11 @@
             const btnAiring = document.getElementById('btnPreviewAiring');
             const btnNormal = document.getElementById('btnPreviewNormal');
             if (btnAiring && btnNormal) {
-                btnAiring.classList.toggle('active', state === 'airing');
-                btnNormal.classList.toggle('active', state === 'normal');
+                for (const [button, value] of [[btnAiring, 'airing'], [btnNormal, 'normal']]) {
+                    const isActive = state === value;
+                    button.classList.toggle('active', isActive);
+                    button.setAttribute('aria-pressed', String(isActive));
+                }
             }
             updateArtworkLivePreview();
         }
@@ -383,6 +386,7 @@
         let lastArtworkPreviewStateKey = '';
 
         function updateArtworkLivePreview(force = false) {
+            if (!document.getElementById('tab-artwork')?.classList.contains('active')) return;
             const cardEl = document.getElementById('artworkPreviewCard');
             const imgEl = document.getElementById('artworkPreviewImg');
             const spinnerEl = document.getElementById('artworkPreviewSpinner');
@@ -408,6 +412,7 @@
             const customPattern = (document.getElementById('custom_poster_pattern')?.value || '').trim();
 
             const isLandscape = (artworkPreviewShape === 'landscape');
+            const shapeChanged = cardEl.classList.contains('landscape') !== isLandscape;
             cardEl.classList.toggle('landscape', isLandscape);
 
             // Guests only preview Poster Art Cover Provider without new episode overlays
@@ -460,8 +465,10 @@
             lastArtworkPreviewStateKey = stateKey;
 
             if (spinnerEl) spinnerEl.classList.remove('d-none');
+            if (shapeChanged) imgEl.classList.add('is-shape-changing');
 
             imgEl.onerror = function() {
+                imgEl.classList.remove('is-shape-changing');
                 if (spinnerEl) spinnerEl.classList.add('d-none');
                 const safeUrl = isLandscape ? safeCurated.banner : safeCurated.cover;
                 if (isAiring && !imgEl.dataset.fallbackRetried) {
@@ -479,6 +486,7 @@
                 }
             };
             imgEl.onload = function() {
+                imgEl.classList.remove('is-shape-changing');
                 imgEl.dataset.fallbackRetried = "";
                 if (spinnerEl) spinnerEl.classList.add('d-none');
             };
@@ -499,4 +507,3 @@
         if (typeof initUserWatchlistPreview === "function") {
             initUserWatchlistPreview();
         }
-        updateArtworkLivePreview();

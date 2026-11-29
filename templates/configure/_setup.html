@@ -1,21 +1,15 @@
-<section id="configure-setup" class="as-setup" aria-labelledby="setup-title"
+<section id="configure-setup" class="as-setup" role="main" aria-labelledby="setup-title"
          data-first-run="{{ 'true' if starter_eligible else 'false' }}" hidden>
     <header class="as-setup-header">
-        <div>
-            <h1 id="setup-title" tabindex="-1">Let’s set up AniSync</h1>
-            <p>Pick a starting point. You can change these settings later.</p>
+        <div class="as-setup-progress">
+            <span class="as-setup-progress-track" aria-hidden="true"><span></span><span></span></span>
+            <span id="setup-step-text" role="status">Step 1 of 2 · Starting point</span>
         </div>
-        <div class="as-setup-actions">
-            <div>
-                <label for="setup-metadata-language">Metadata language</label>
-                <select id="setup-metadata-language" class="form-select as-select">
-                    {% for code, language in supported_metadata_languages.items() %}
-                    <option value="{{ code }}"{% if code == cur_metadata_language %} selected{% endif %}>{{ language.label }}</option>
-                    {% endfor %}
-                </select>
-            </div>
+        <div class="as-setup-title-row">
+            <h1 id="setup-title" tabindex="-1">Let’s set up AniSync</h1>
             <button id="setup-skip" type="button" class="as-btn">Skip</button>
         </div>
+        <p class="as-setup-intro">Pick a starting point. You can change these settings later.</p>
     </header>
 
     <div id="setup-choices" class="as-setup-content">
@@ -39,15 +33,30 @@
             </div>
         </fieldset>
         <fieldset>
-            <legend>Titles shown in</legend>
-            <div class="as-setup-grid">
-                {% for value, title in catalog_title_languages %}
-                <label class="as-setup-card as-setup-option">
-                    <input type="radio" name="setup-title-language" value="{{ value }}"
-                           {% if value == user.get('title_language', 'english') %}checked{% endif %}>
-                    <strong>{{ title }}</strong>
-                </label>
-                {% endfor %}
+            <legend>Language</legend>
+            <div class="as-setup-language">
+                <div role="group" aria-labelledby="setup-titles-label">
+                    <p class="as-setup-language-label" id="setup-titles-label">Titles shown in</p>
+                    <p class="as-row-help mb-2">Catalog card titles</p>
+                    <div class="as-setup-language-options">
+                        {% for value, title in catalog_title_languages %}
+                        <label class="as-setup-card as-setup-option">
+                            <input type="radio" name="setup-title-language" value="{{ value }}"
+                                   {% if value == user.get('title_language', 'english') %}checked{% endif %}>
+                            <strong>{{ title }}</strong>
+                        </label>
+                        {% endfor %}
+                    </div>
+                </div>
+                <div>
+                    <label class="as-setup-language-label" for="setup-metadata-language">Metadata language</label>
+                    <p class="as-row-help mb-2">Synopses &amp; episode descriptions</p>
+                    <select id="setup-metadata-language" class="form-select as-select">
+                        {% for code, language in supported_metadata_languages.items() %}
+                        <option value="{{ code }}"{% if code == cur_metadata_language %} selected{% endif %}>{{ language.label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
             </div>
         </fieldset>
         {% if starter.syncTrackers %}
@@ -83,7 +92,7 @@
     <div class="as-setup-footer">
         <p id="setup-summary" class="as-setup-summary" aria-live="polite"></p>
         <p id="setup-feedback" role="status" hidden></p>
-        <a id="setup-sign-in" class="as-btn" target="_blank" rel="noopener" hidden>Sign in again</a>
+        <a id="setup-sign-in" class="as-btn" target="_blank" rel="noopener noreferrer" hidden>Sign in again</a>
         <div class="as-setup-actions">
             <button id="setup-back" type="button" class="as-btn" hidden>Back</button>
             <button id="setup-next" type="button" class="as-btn as-btn--primary">Preview and apply</button>

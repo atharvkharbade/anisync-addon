@@ -5,13 +5,17 @@ document.addEventListener('DOMContentLoaded', () => {
     const index = [];
     for (const button of sectionButtons()) {
         const section = document.getElementById('tab-' + button.dataset.tab);
-        const nodes = section.querySelectorAll('.as-row, .form-check, select[aria-label], h3, h6');
+        const nodes = section.querySelectorAll('.as-row, .form-check, select[aria-label], h2, h3, h6');
         index.push({button, title: button.dataset.label});
         for (const target of nodes) {
             if (target.closest('#drag-drop-catalog-list')) continue;
-            const title = target.getAttribute('aria-label') || target.querySelector('label strong, label span, label')?.textContent
-                || (target.matches('h3, h6') ? target.textContent : '');
+            const title = target.getAttribute('aria-label')
+                || (target.querySelector('label strong') || target.querySelector('label span') || target.querySelector('label'))?.textContent
+                || (target.matches('h2, h3, h6') ? target.textContent : '');
             if (title?.trim()) index.push({button, title: title.trim(), target});
+        }
+        for (const target of section.querySelectorAll('.catalog-order-item[data-id]')) {
+            index.push({button, target, catalog: true});
         }
     }
 
@@ -21,9 +25,13 @@ document.addEventListener('DOMContentLoaded', () => {
         results.hidden = status.hidden = !query;
         if (!query) return;
         const terms = query.split(/\s+/);
-        const matches = index.filter(({button, title, target}) => {
-            const text = [button.dataset.label, title, target?.textContent].join(' ').toLowerCase();
-            return terms.every(term => text.includes(term));
+        const matches = index.flatMap(entry => {
+            const {button, target, catalog} = entry;
+            if (catalog && target.matches('.d-none, .as-catalog-filtered')) return [];
+            const title = catalog ? target.querySelector('.catalog-item-title').textContent.trim() : entry.title;
+            const keywords = catalog ? target.dataset.defaultName : target?.textContent;
+            const text = [button.dataset.label, title, keywords].join(' ').toLowerCase();
+            return terms.every(term => text.includes(term)) ? [{...entry, title}] : [];
         }).slice(0, 10);
         status.textContent = matches.length ? '' : 'No matching settings.';
         for (const {button, title, target} of matches) {

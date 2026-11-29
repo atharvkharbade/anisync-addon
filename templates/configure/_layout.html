@@ -7,7 +7,7 @@
             {% set welcome_picture = user.get('picture') or (user.get('kitsu_avatar') if kitsu_connected else '') %}
             {% if welcome_picture %}
             <div class="welcome-avatar-wrap flex-shrink-0">
-                <img src="{{ welcome_picture }}" width="40" height="40" class="rounded-circle welcome-avatar"
+                <img src="{{ welcome_picture }}" width="40" height="40" alt="" class="rounded-circle welcome-avatar"
                     style="object-fit:cover;" onerror="this.parentElement.style.display='none'">
             </div>
             {% elif user.get('is_guest') %}
@@ -31,22 +31,20 @@
                     Configure <span class="welcome-username">AniSync</span>
                     {% endif %}
                 </h3>
-                <p class="text-secondary small mb-0 mt-0.5" style="font-size: 0.8125rem; color: #94a3b8 !important; line-height: 1.45;">
+                <p class="as-row-help">
                     {% if user.get('is_guest') %}
-                    <span role="status">Preferences are limited in Guest Mode. {{ guest_settings_notice or "Connect a tracker to sign in to your settings." }}</span> A tracker also unlocks watch progress &amp; recommendations.
+                    <span role="status">Preferences are limited in Guest Mode. {{ guest_settings_notice or "Connect a tracker to sign in to your settings." }}</span> Connect a tracker or sign in with Stremio or Nuvio in Accounts for personalized recommendations.
                     {% else %}
                     Manage your tracking connections, catalogs, and addon preferences.
                     {% endif %}
                 </p>
             </div>
         </div>
-        <button type="button" class="as-btn as-whats-new" data-bs-toggle="modal" data-bs-target="#whatsNewModal"
-                onclick="fetchGitHubReleases()">What’s new in 1.6.0</button>
     </div>
 
     {% set sections = (
         ('Setup', [('accounts', 'Accounts', 'fa-link')]),
-        ('Content', [('catalogs', 'Catalogs', 'fa-layer-group'), ('recommendations', 'Recommendations', 'fa-wand-magic-sparkles'), ('search', 'Search', 'fa-magnifying-glass')]),
+        ('Content', [('catalogs', 'Catalogs', 'fa-layer-group'), ('recommendations', 'Recommendations', 'fa-wand-magic-sparkles')]),
         ('Watching', [('tracking', 'Tracking & Sync', 'fa-rotate')]),
         ('Look', [('metadata', 'Metadata', 'fa-sliders'), ('artwork', 'Artwork', 'fa-palette')]),
         ('', [('install', 'Install', 'fa-download')])
@@ -77,13 +75,17 @@
             <div class="as-sidebar-save">
                 <button type="button" class="as-btn as-btn--primary" data-preferences-save>Save</button>
                 <p class="as-save-status" data-save-status role="status"></p>
-                <p class="as-row-help" data-reinstall-banner role="status" hidden>Reinstall needed</p>
+                <div class="as-reinstall" data-reinstall-banner role="status" hidden><button type="button" class="as-reinstall-action" data-open-install>Reinstall needed</button></div>
+            </div>
+            <div class="as-settings-footer">
                 <a class="as-row-help" href="{{ url_for('ui.privacy_page') }}">What gets logged</a>
             </div>
         </aside>
         <main class="as-content" id="settings-content">
-            <button type="button" class="as-btn as-back" id="settings-back">‹ Settings</button>
-            <h1 class="as-section-head" id="settings-heading" tabindex="-1">Accounts</h1>
+            <div class="as-mobile-header">
+                <button type="button" class="as-btn as-back" id="settings-back">‹ Settings</button>
+                <h1 class="as-section-head" id="settings-heading" tabindex="-1">Accounts</h1>
+            </div>
             {% if tracker_claim %}{% include "configure/_tracker_claim.html" %}{% endif %}
             <form method="POST" action="{{ url_for('ui.configure') }}" id="prefs-form">
 
@@ -92,7 +94,6 @@
 {% include "configure/_artwork.html" %}
 {% include "configure/_catalogs.html" %}
 {% include "configure/_recommendations.html" %}
-{% include "configure/_search.html" %}
 {% include "configure/_tracking.html" %}
 {% include "configure/_metadata.html" %}
 {% include "configure/_install.html" %}
@@ -113,7 +114,7 @@
     <div class="as-bottom-bar">
         <div class="me-auto">
             <p class="as-save-status" data-save-status role="status"></p>
-            <p class="as-row-help" data-reinstall-banner role="status" hidden>Reinstall needed</p>
+            <div class="as-reinstall" data-reinstall-banner role="status" hidden><button type="button" class="as-reinstall-action" data-open-install>Reinstall needed</button><span class="as-reinstall-current">Reinstall needed</span></div>
         </div>
         <button type="button" class="as-btn as-btn--primary" data-preferences-save>Save</button>
         <button type="button" class="as-btn" data-open-install>Install</button>

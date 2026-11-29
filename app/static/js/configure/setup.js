@@ -7,6 +7,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const editor = document.getElementById('drag-drop-catalog-list');
     const choices = document.getElementById('setup-choices');
     const preview = document.getElementById('setup-preview');
+    const stepText = document.getElementById('setup-step-text');
     const groups = document.getElementById('setup-preview-rows');
     const summary = document.getElementById('setup-summary');
     const metadata = document.getElementById('setup-metadata-language');
@@ -100,12 +101,15 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function setStep(showPreview) {
+        view.dataset.step = showPreview ? 'preview' : 'choices';
+        stepText.textContent = showPreview ? 'Step 2 of 2 · Review catalogs' : 'Step 1 of 2 · Starting point';
         choices.hidden = showPreview;
         preview.hidden = !showPreview;
         back.hidden = apply.hidden = !showPreview;
         next.hidden = showPreview;
         setFeedback();
-        document.getElementById(showPreview ? 'setup-preview-title' : 'setup-title').focus();
+        document.getElementById(showPreview ? 'setup-preview-title' : 'setup-title').focus({preventScroll: true});
+        window.scrollTo(0, 0);
         updateSummary();
     }
 

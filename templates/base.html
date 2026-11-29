@@ -2,55 +2,49 @@
 <html lang="en" data-bs-theme="dark">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>{% block title %}AniSync · Settings{% endblock %}</title>
     <meta name="description" content="An anime addon offering tracking, rich metadata, recommendations, and much more!">
     <meta name="apple-mobile-web-app-title" content="AniSync">
 
-    <link rel="icon" href="/favicon.ico" sizes="any">
-    <link rel="icon" type="image/svg+xml" href="/logo.svg">
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <link rel="icon" href="/favicon.ico?v={{ config['APP_VERSION'] }}" sizes="any">
+    <link rel="icon" type="image/svg+xml" href="{{ static_asset('img/logo.svg') }}">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v={{ config['APP_VERSION'] }}">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" rel="stylesheet">
     <style>
-        body { background-color: #0d0d0d; color: #e0e0e0; min-height: 100vh; font-size: 1rem; line-height: 1.5; }
-        .navbar-brand { font-weight: 700; letter-spacing: 0.03em; font-size: 1.25rem; }
-        .github-link { color: #a1a1aa; transition: all 0.2s ease; text-decoration: none; font-weight: 500; font-size: 0.875rem; }
-        .github-link:hover { color: #f59e0b; }
+        body { background-color: #0d0d0d; color: #e0e0e0; min-height: 100vh; font-size: var(--as-text-base); line-height: 1.5; }
+        .navbar-brand { font-weight: 700; letter-spacing: 0.03em; font-size: var(--as-text-lg); }
+        .github-link { color: #a1a1aa; transition: color 0.2s ease, background-color 0.2s ease, border-color 0.2s ease; text-decoration: none; font-weight: 500; font-size: var(--as-text-sm); }
+        .github-link:hover { color: var(--as-fg); }
         .btn-logout {
-            background: rgba(239, 68, 68, 0.08);
-            border: 1px solid rgba(239, 68, 68, 0.25);
-            color: #f87171 !important;
-            font-size: 0.875rem;
+            background: var(--as-muted);
+            border: 1px solid var(--as-hairline-strong);
+            color: var(--as-fg);
+            font-size: var(--as-text-sm);
             font-weight: 500;
             padding: 0.35rem 0.85rem;
             border-radius: 8px;
-            transition: all 0.2s ease;
+            transition: color 0.2s ease, background-color 0.2s ease, border-color 0.2s ease;
             display: inline-flex;
             align-items: center;
         }
         .btn-logout:hover {
-            background: rgba(239, 68, 68, 0.18);
-            border-color: rgba(239, 68, 68, 0.45);
-            color: #ef4444 !important;
+            background: var(--as-hover);
+            border-color: var(--as-accent-border);
+            color: var(--as-accent-bright);
             box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
         }
         .card-dark { background: #161616; border: 1px solid #2a2a2a; border-radius: 12px; }
-        .btn-mal { background: #2e51a2; color: #fff; border: none; }
-        .btn-mal:hover, .btn-mal:active { background: #3a64cc; color: #fff; }
-        .btn-anilist { background: #02a9ff; color: #fff; border: none; }
-        .btn-anilist:hover, .btn-anilist:active { background: #0090df; color: #fff; }
-        .btn-simkl { background: #e27d00; color: #fff; border: none; }
-        .btn-simkl:hover, .btn-simkl:active { background: #ff941a; color: #fff; }
-        .manifest-box, .manifest-box:focus, .manifest-box:active { background: #1a1a1a !important; border: 1px solid #333 !important; color: #f0c040 !important; font-family: monospace; font-size: 0.75rem; box-shadow: none !important; z-index: 1 !important; }
+        .manifest-box, .manifest-box:focus, .manifest-box:active { background: #1a1a1a !important; border: 1px solid #333 !important; color: var(--as-fg) !important; font-family: monospace; font-size: var(--as-text-xs); box-shadow: none !important; z-index: 1 !important; }
         .input-group > .btn { position: relative; z-index: 2 !important; }
-        footer { border-top: 1px solid #1e1e1e; color: #555; font-size: 0.875rem; }
+        footer { border-top: 1px solid #1e1e1e; color: #555; font-size: var(--as-text-sm); }
         .flash-wrap { margin-top: 15px; }
         @media (max-width: 576px) {
             .flash-wrap { margin-top: 10px; }
             .card-dark { border-radius: 10px; }
             .navbar { padding-left: 1rem !important; padding-right: 1rem !important; }
-            .btn { font-size: 0.875rem; }
+            .btn { font-size: var(--as-text-sm); }
         }
 
         /* Toast Container & Notification Styles */
@@ -74,7 +68,7 @@
             border-radius: 10px;
             padding: 10px 18px;
             color: #f1f5f9;
-            font-size: 0.875rem;
+            font-size: var(--as-text-sm);
             font-weight: 500;
             display: flex;
             align-items: center;
@@ -87,7 +81,7 @@
             pointer-events: auto;
             transform: translateY(-100%) scale(0.92);
             opacity: 0;
-            transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+            transition: color 0.3s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.3s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.3s cubic-bezier(0.16, 1, 0.3, 1);
         }
         .custom-toast.show {
             transform: translateY(0) scale(1);
@@ -112,36 +106,15 @@
                 transform: translateY(0) scale(1);
             }
         }
-        @keyframes pulse-border-mal {
-            0% { box-shadow: 0 0 0 0 rgba(46, 81, 162, 0.7); }
-            70% { box-shadow: 0 0 0 10px rgba(46, 81, 162, 0); }
-            100% { box-shadow: 0 0 0 0 rgba(46, 81, 162, 0); }
-        }
-        @keyframes pulse-border-anilist {
-            0% { box-shadow: 0 0 0 0 rgba(2, 169, 255, 0.7); }
-            70% { box-shadow: 0 0 0 10px rgba(2, 169, 255, 0); }
-            100% { box-shadow: 0 0 0 0 rgba(2, 169, 255, 0); }
-        }
-        @keyframes pulse-border-simkl {
-            0% { box-shadow: 0 0 0 0 rgba(226, 125, 0, 0.7); }
-            70% { box-shadow: 0 0 0 10px rgba(226, 125, 0, 0); }
-            100% { box-shadow: 0 0 0 0 rgba(226, 125, 0, 0); }
-        }
-        .btn-pulse-mal {
-            animation: pulse-border-mal 2.2s infinite;
-        }
-        .btn-pulse-anilist {
-            animation: pulse-border-anilist 2.2s infinite;
-        }
         .btn-whats-new {
             background: rgba(255, 255, 255, 0.06);
             border: 1px solid rgba(255, 255, 255, 0.14);
             color: #e2e8f0;
-            font-size: 0.875rem;
+            font-size: var(--as-text-sm);
             font-weight: 500;
             padding: 0.35rem 0.85rem;
             border-radius: 8px;
-            transition: all 0.2s ease;
+            transition: color 0.2s ease, background-color 0.2s ease, border-color 0.2s ease;
             display: inline-flex;
             align-items: center;
         }
@@ -151,21 +124,21 @@
             color: #ffffff;
         }
         .btn-kofi {
-            background: rgba(255, 94, 91, 0.12);
-            border: 1px solid rgba(255, 94, 91, 0.3);
-            color: #ff5e5b;
-            font-size: 0.875rem;
+            background: var(--as-muted);
+            border: 1px solid var(--as-hairline-strong);
+            color: var(--as-muted-fg);
+            font-size: var(--as-text-sm);
             font-weight: 500;
             padding: 0.35rem 0.85rem;
             border-radius: 8px;
-            transition: all 0.2s ease;
+            transition: color 0.2s ease, background-color 0.2s ease, border-color 0.2s ease;
             text-decoration: none;
             display: inline-flex;
             align-items: center;
         }
         .btn-kofi:hover {
-            background: #ff5e5b;
-            border-color: #ff5e5b;
+            background: var(--as-hover);
+            border-color: var(--as-muted-fg);
             color: #ffffff;
             box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
         }
@@ -173,36 +146,45 @@
             color: #ffffff !important;
         }
         .kofi-footer-link {
-            color: #ff5e5b;
+            color: var(--as-muted-fg);
             text-decoration: none;
-            font-size: 0.875rem;
+            font-size: var(--as-text-sm);
             background: transparent;
             border: none;
             padding: 0;
             cursor: pointer;
-            transition: color 0.2s ease, filter 0.2s ease;
+            transition: color 0.2s ease;
         }
         .kofi-footer-link:hover {
-            color: #ff7875;
-            filter: drop-shadow(0 0 8px rgba(255, 94, 91, 0.4));
+            color: var(--as-fg);
         }
+        .navbar :is(.navbar-brand, .btn-whats-new, .btn-logout),
+        footer :is(a, button) {
+            min-width: 44px;
+            min-height: 44px;
+            display: inline-flex;
+            align-items: center;
+        }
+        footer :is(a, button) { padding-inline: 8px; }
     </style>
+    {% block head_styles %}{% endblock %}
     <link rel="stylesheet" href="{{ static_asset('css/configure.css') }}">
 </head>
+<body>
 {% if session.get('user') %}
     <nav class="navbar navbar-dark py-2.5 px-3 px-sm-4" style="background:#111;border-bottom:1px solid #222;">
         <div class="container-fluid d-flex align-items-center justify-content-between p-0">
             <a class="navbar-brand d-flex align-items-center" href="/">
-                <img src="/logo.png" width="24" height="24" class="me-2" style="object-fit: contain;">
+                <img src="{{ static_asset('img/logo.png') }}" width="24" height="24" alt="AniSync Logo" class="me-2" style="object-fit: contain;">
                 <span>AniSync</span>
             </a>
             <div class="d-flex gap-2 align-items-center">
-                <button type="button" class="btn btn-whats-new d-inline-flex align-items-center justify-content-center" data-bs-toggle="modal" data-bs-target="#whatsNewModal" onclick="fetchGitHubReleases();">
-                    <i class="fa-regular fa-bell text-warning"></i><span class="d-none d-sm-inline font-semibold ms-2">What's New</span>
+                <button type="button" aria-label="What's New" class="btn btn-whats-new d-inline-flex align-items-center justify-content-center" data-bs-toggle="modal" data-bs-target="#whatsNewModal" onclick="fetchGitHubReleases();">
+                    <i class="fa-regular fa-bell" aria-hidden="true"></i><span class="d-none d-sm-inline font-semibold ms-2">What's New</span>
                 </button>
-                <a href="javascript:void(0)" onclick="document.getElementById('logout-form').submit();" class="btn btn-logout d-inline-flex align-items-center justify-content-center">
+                <button type="submit" form="logout-form" class="btn btn-logout d-inline-flex align-items-center justify-content-center" aria-label="Log out">
                     <i class="fa-solid fa-right-from-bracket"></i><span class="d-none d-sm-inline ms-2">Logout</span>
-                </a>
+                </button>
                 <form id="logout-form" action="{{ url_for('auth.logout') }}" method="POST" style="display:none;"></form>
             </div>
         </div>
@@ -212,10 +194,10 @@
     <!-- What's New Modal -->
     <div class="modal fade" id="whatsNewModal" tabindex="-1" aria-labelledby="whatsNewModalLabel" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg">
-            <div class="modal-content text-start" style="background: #141416; border: 1px solid rgba(255, 255, 255, 0.12); color: #e2e8f0; border-radius: 14px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6);">
+            <div class="modal-content text-start">
                 <div class="modal-header border-bottom border-white border-opacity-10 px-4 py-3">
                     <div class="d-flex align-items-center gap-2">
-                        <i class="fa-regular fa-bell text-warning fs-5"></i>
+                        <i class="fa-regular fa-bell fs-5"></i>
                         <h5 class="modal-title fw-bold text-white mb-0" id="whatsNewModalLabel">What's New in AniSync</h5>
                     </div>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
@@ -227,7 +209,7 @@
                     </div>
                 </div>
                 <div class="modal-footer border-top border-white border-opacity-10 px-4 py-2.5 d-flex justify-content-between">
-                    <a href="https://github.com/atharvkharbade/anisync-addon/releases" target="_blank" class="small text-secondary text-decoration-none">
+                    <a href="https://github.com/atharvkharbade/anisync-addon/releases" target="_blank" rel="noopener noreferrer" class="small text-secondary text-decoration-none">
                         <i class="fa-brands fa-github me-1"></i>View on GitHub
                     </a>
                     <button type="button" class="btn btn-secondary btn-sm px-3" data-bs-dismiss="modal">Close</button>
@@ -239,30 +221,30 @@
     <!-- Support AniSync Modal (Global) -->
     <div class="modal fade" id="supportModal" tabindex="-1" aria-labelledby="supportModalLabel" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered">
-            <div class="modal-content text-start" style="background: #141416; border: 1px solid rgba(255, 255, 255, 0.08); color: #e2e8f0; border-radius: 14px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6);">
+            <div class="modal-content text-start">
                 <div class="modal-header border-bottom border-white border-opacity-10 px-4 py-3">
                     <div class="d-flex align-items-center gap-2">
-                        <i class="fa-solid fa-heart fs-5" style="color: #ff5e5b;"></i>
+                        <i class="fa-solid fa-heart fs-5" style="color: var(--as-muted-fg);"></i>
                         <h5 class="modal-title fw-bold text-white mb-0" id="supportModalLabel">Support AniSync</h5>
                     </div>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body px-4 py-4">
-                    <p class="text-secondary mb-4" style="font-size: 0.875rem; line-height: 1.65; text-align: left;">
+                    <p class="text-secondary mb-4" style="font-size: var(--as-text-sm); line-height: 1.65; text-align: left;">
                         AniSync is a solo passion project that I build, use, and maintain daily for the community. If you enjoy using it and want to support the time and effort that goes into it, buying a coffee is always appreciated!
                     </p>
                     <div class="text-center pt-1 mb-4">
-                        <a href="https://ko-fi.com/atharvkharbade" target="_blank" rel="noopener noreferrer" class="btn fw-semibold px-4 py-2.5 text-white" style="background: linear-gradient(135deg, #ff5e5b, #e04845); border: none; border-radius: 8px; font-size: 0.875rem; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5); transition: all 0.2s ease;">
+                        <a href="https://ko-fi.com/atharvkharbade" target="_blank" rel="noopener noreferrer" class="as-btn as-btn--primary">
                             <i class="fa-solid fa-mug-hot me-2"></i>Buy Me a Coffee on Ko-fi
                         </a>
                     </div>
-                    <div class="p-3 rounded-3 mt-3.5 text-start" style="background: rgba(255, 255, 255, 0.025); border: 1px solid rgba(255, 255, 255, 0.06);">
+                    <div class="pt-3 text-start as-supporters">
                         <div class="d-flex align-items-center gap-2 mb-2.5">
-                            <i class="fa-solid fa-heart" style="color: #ff5e5b; font-size: 0.9rem;"></i>
-                            <span class="fw-semibold text-white" style="font-size: 0.875rem;">Supporters</span>
+                            <i class="fa-solid fa-heart" style="color: var(--as-muted-fg); font-size: var(--as-text-base);"></i>
+                            <span class="fw-semibold text-white" style="font-size: var(--as-text-sm);">Supporters</span>
                         </div>
                         <div class="d-flex flex-wrap gap-2">
-                            <span class="badge px-3 py-1.5 rounded-pill font-monospace" style="background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.1); color: #f8fafc; font-size: 0.8125rem; font-weight: 500;">
+                            <span class="badge px-3 py-1.5 rounded-pill font-monospace" style="background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.1); color: #f8fafc; font-size: var(--as-text-sm); font-weight: 500;">
                                 DnT
                             </span>
                         </div>
@@ -279,20 +261,19 @@
         {% block content %}{% endblock %}
     </div>
 
-    <footer class="text-center py-4 mt-2" style="border-top: 1px solid rgba(255, 255, 255, 0.08); color: #94a3b8;">
+    <footer class="text-center py-3 mt-2" style="border-top: 1px solid rgba(255, 255, 255, 0.08); color: #94a3b8;">
         <div class="container d-flex flex-column align-items-center justify-content-center text-center">
-            <p class="mb-2.5 text-secondary fw-medium w-100 text-center" style="font-size: 0.875rem; letter-spacing: 0.01em;">Elevating your tracking experience.</p>
-            <a class="link-secondary mb-2" href="{{ url_for('ui.privacy_page') }}">Privacy &amp; logging</a>
+            <p class="mb-2.5 text-secondary fw-medium w-100 text-center" style="font-size: var(--as-text-sm); letter-spacing: 0.01em;">Elevating your tracking experience.</p>
             <div class="d-flex justify-content-center align-items-center flex-wrap gap-3 w-100 text-center">
-                <a href="https://github.com/atharvkharbade/anisync-addon" target="_blank" class="github-link d-inline-flex align-items-center gap-2">
+                <a href="https://github.com/atharvkharbade/anisync-addon" target="_blank" rel="noopener noreferrer" class="github-link d-inline-flex align-items-center gap-2">
                     <i class="fa-brands fa-github fs-6"></i> GitHub
                 </a>
-                <span style="color: #334155; font-size: 0.75rem;">•</span>
+                <span aria-hidden="true" style="color: var(--as-subtle-fg); font-size: var(--as-text-xs);">•</span>
                 <button type="button" class="kofi-footer-link d-inline-flex align-items-center gap-2" data-bs-toggle="modal" data-bs-target="#supportModal">
-                    <i class="fa-solid fa-mug-hot fs-6" style="color: #ff5e5b;"></i><span>Ko-fi</span>
+                    <i class="fa-solid fa-mug-hot fs-6" style="color: var(--as-muted-fg);"></i><span>Ko-fi</span>
                 </button>
-                <span style="color: #334155; font-size: 0.75rem;">•</span>
-                <a href="https://github.com/atharvkharbade/anisync-addon/issues" target="_blank" class="github-link d-inline-flex align-items-center gap-2">
+                <span aria-hidden="true" style="color: var(--as-subtle-fg); font-size: var(--as-text-xs);">•</span>
+                <a href="https://github.com/atharvkharbade/anisync-addon/issues" target="_blank" rel="noopener noreferrer" class="github-link d-inline-flex align-items-center gap-2">
                     <i class="fa-solid fa-circle-exclamation fs-6"></i> Issues
                 </a>
             </div>
@@ -355,11 +336,11 @@
             if (!str) return '';
             return str
                 // Markdown Links: [text](url) -> formatted anchor tag
-                .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer" class="release-link" style="color: #38bdf8; text-decoration: none; font-size: 0.78rem; background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.2); padding: 1px 6px; border-radius: 4px; transition: all 0.15s ease;">$1</a>')
+                .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer" class="release-link" style="color: var(--as-accent-bright); text-decoration: none; font-size: var(--as-text-xs); background: var(--as-accent-soft); border: 1px solid var(--as-accent-border); padding: 1px 6px; border-radius: 4px; transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;">$1</a>')
                 // Bold: **text**
                 .replace(/\*\*([^*]+)\*\*/g, '<strong class="text-white fw-semibold">$1</strong>')
                 // Inline code: `text` -> neutral code chip
-                .replace(/`([^`]+)`/g, '<code class="release-code" style="background: rgba(255, 255, 255, 0.07); color: #e2e8f0; border: 1px solid rgba(255, 255, 255, 0.12); padding: 2px 6px; border-radius: 5px; font-family: monospace; font-size: 0.78rem; font-weight: 500;">$1</code>');
+                .replace(/`([^`]+)`/g, '<code class="release-code" style="background: rgba(255, 255, 255, 0.07); color: #e2e8f0; border: 1px solid rgba(255, 255, 255, 0.12); padding: 2px 6px; border-radius: 5px; font-family: monospace; font-size: var(--as-text-xs); font-weight: 500;">$1</code>');
         }
 
         let releasesLoaded = false;
@@ -380,7 +361,7 @@
                 if (trimmed.startsWith('#')) {
                     if (inList) { out += '</ul>'; inList = false; }
                     const headerText = formatMarkdownInline(trimmed.replace(/^#+\s*/, ''));
-                    out += `<h6 class="fw-bold text-white mt-3 mb-2" style="font-size: 0.95rem; letter-spacing: 0.02em;">${headerText}</h6>`;
+                    out += `<h6 class="fw-bold text-white mt-3 mb-2" style="font-size: var(--as-text-base); letter-spacing: 0.02em;">${headerText}</h6>`;
                     return;
                 }
 
@@ -430,13 +411,13 @@
                         <div class="${isLast ? '' : 'mb-4 pb-3 border-bottom border-white border-opacity-10'}">
                             <div class="d-flex align-items-center justify-content-between mb-2 flex-wrap gap-2">
                                 <div class="d-flex align-items-center gap-2">
-                                    <h6 class="fw-bold text-white mb-0" style="font-size: 1.125rem;">
+                                    <h6 class="fw-bold text-white mb-0" style="font-size: var(--as-text-lg);">
                                         ${r.tag_name} ${r.name && r.name !== r.tag_name ? '<span class="text-secondary font-monospace fs-7 fw-normal ms-1">— ' + r.name + '</span>' : ''}
                                     </h6>
                                 </div>
                                 <div class="d-flex align-items-center gap-2">
                                     <small class="text-secondary opacity-75 me-1">${pubDate}</small>
-                                    <a href="${releaseUrl}" target="_blank" class="btn btn-sm btn-outline-secondary py-0.5 px-2 font-monospace text-nowrap" style="font-size: 0.75rem; border-color: rgba(255,255,255,0.18); color: #cbd5e1;" title="View ${r.tag_name} on GitHub">
+                                    <a href="${releaseUrl}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-secondary py-0.5 px-2 font-monospace text-nowrap" style="font-size: var(--as-text-xs); border-color: rgba(255,255,255,0.18); color: #cbd5e1;" title="View ${r.tag_name} on GitHub">
                                         <i class="fa-solid fa-arrow-up-right-from-square me-1"></i>View Release
                                     </a>
                                 </div>
@@ -458,16 +439,24 @@
 
         function renderFallbackReleases(container) {
             container.innerHTML = `
+                <section class="mb-4 pb-3 border-bottom border-white border-opacity-10">
+                    <h6 class="fw-bold" style="font-size: var(--as-text-lg);">v1.6.0</h6>
+                    <ul class="text-secondary small mb-0 ps-3">
+                        <li>Seven settings sections with inline install actions and mobile navigation.</li>
+                        <li>A two-step setup wizard to choose and review your anime catalogs.</li>
+                        <li>Sign in with an anime tracker, Stremio, or Nuvio.</li>
+                    </ul>
+                </section>
                 <div class="mb-4 pb-3 border-bottom border-white border-opacity-10">
                     <div class="d-flex align-items-center justify-content-between mb-2 flex-wrap gap-2">
                         <div class="d-flex align-items-center gap-2">
-                            <h6 class="fw-bold text-white mb-0" style="font-size: 1.125rem;">
-                                v1.5.2 <span class="text-secondary font-monospace fs-7 fw-normal ms-1">(Latest)</span>
+                            <h6 class="fw-bold text-white mb-0" style="font-size: var(--as-text-lg);">
+                                v1.5.2
                             </h6>
                         </div>
                         <div class="d-flex align-items-center gap-2">
                             <small class="text-secondary opacity-75 me-1">Nov 06, 2026</small>
-                            <a href="https://github.com/atharvkharbade/anisync-addon/releases/tag/v1.5.2" target="_blank" class="btn btn-sm btn-outline-secondary py-0.5 px-2 font-monospace text-nowrap" style="font-size: 0.75rem; border-color: rgba(255,255,255,0.18); color: #cbd5e1;" title="View v1.5.2 on GitHub">
+                            <a href="https://github.com/atharvkharbade/anisync-addon/releases/tag/v1.5.2" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-secondary py-0.5 px-2 font-monospace text-nowrap" style="font-size: var(--as-text-xs); border-color: rgba(255,255,255,0.18); color: #cbd5e1;" title="View v1.5.2 on GitHub">
                                 <i class="fa-solid fa-arrow-up-right-from-square me-1"></i>View Release
                             </a>
                         </div>
@@ -483,13 +472,13 @@
                 <div class="mb-4 pb-3 border-bottom border-white border-opacity-10">
                     <div class="d-flex align-items-center justify-content-between mb-2 flex-wrap gap-2">
                         <div class="d-flex align-items-center gap-2">
-                            <h6 class="fw-bold text-white mb-0" style="font-size: 1.125rem;">
+                            <h6 class="fw-bold text-white mb-0" style="font-size: var(--as-text-lg);">
                                 v1.4.2
                             </h6>
                         </div>
                         <div class="d-flex align-items-center gap-2">
                             <small class="text-secondary opacity-75 me-1">Sep 06, 2026</small>
-                            <a href="https://github.com/atharvkharbade/anisync-addon/releases/tag/v1.4.2" target="_blank" class="btn btn-sm btn-outline-secondary py-0.5 px-2 font-monospace text-nowrap" style="font-size: 0.75rem; border-color: rgba(255,255,255,0.18); color: #cbd5e1;" title="View v1.4.2 on GitHub">
+                            <a href="https://github.com/atharvkharbade/anisync-addon/releases/tag/v1.4.2" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-secondary py-0.5 px-2 font-monospace text-nowrap" style="font-size: var(--as-text-xs); border-color: rgba(255,255,255,0.18); color: #cbd5e1;" title="View v1.4.2 on GitHub">
                                 <i class="fa-solid fa-arrow-up-right-from-square me-1"></i>View Release
                             </a>
                         </div>
@@ -504,13 +493,13 @@
                 <div class="mb-4 pb-3 border-bottom border-white border-opacity-10">
                     <div class="d-flex align-items-center justify-content-between mb-2 flex-wrap gap-2">
                         <div class="d-flex align-items-center gap-2">
-                            <h6 class="fw-bold text-white mb-0" style="font-size: 1.125rem;">
+                            <h6 class="fw-bold text-white mb-0" style="font-size: var(--as-text-lg);">
                                 v1.4.0 <span class="text-secondary font-monospace fs-7 fw-normal ms-1">— Multi-Tracker & Discovery</span>
                             </h6>
                         </div>
                         <div class="d-flex align-items-center gap-2">
                             <small class="text-secondary opacity-75 me-1">Aug 15, 2026</small>
-                            <a href="https://github.com/atharvkharbade/anisync-addon/releases/tag/v1.4.0" target="_blank" class="btn btn-sm btn-outline-secondary py-0.5 px-2 font-monospace text-nowrap" style="font-size: 0.75rem; border-color: rgba(255,255,255,0.18); color: #cbd5e1;" title="View v1.4.0 on GitHub">
+                            <a href="https://github.com/atharvkharbade/anisync-addon/releases/tag/v1.4.0" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-secondary py-0.5 px-2 font-monospace text-nowrap" style="font-size: var(--as-text-xs); border-color: rgba(255,255,255,0.18); color: #cbd5e1;" title="View v1.4.0 on GitHub">
                                 <i class="fa-solid fa-arrow-up-right-from-square me-1"></i>View Release
                             </a>
                         </div>
@@ -525,11 +514,11 @@
                 <div class="mb-4 pb-3 border-bottom border-white border-opacity-10">
                     <div class="d-flex align-items-center justify-content-between mb-2 flex-wrap gap-2">
                         <div class="d-flex align-items-center gap-2">
-                            <h6 class="fw-bold text-white mb-0" style="font-size: 1.125rem;">v1.3.0 <span class="text-secondary font-monospace fs-7 fw-normal ms-1">— Simkl & Watched Tags</span></h6>
+                            <h6 class="fw-bold text-white mb-0" style="font-size: var(--as-text-lg);">v1.3.0 <span class="text-secondary font-monospace fs-7 fw-normal ms-1">— Simkl & Watched Tags</span></h6>
                         </div>
                         <div class="d-flex align-items-center gap-2">
                             <small class="text-secondary opacity-75 me-1">Jun 17, 2026</small>
-                            <a href="https://github.com/atharvkharbade/anisync-addon/releases/tag/v1.3.0" target="_blank" class="btn btn-sm btn-outline-secondary py-0.5 px-2 font-monospace text-nowrap" style="font-size: 0.75rem; border-color: rgba(255,255,255,0.18); color: #cbd5e1;" title="View v1.3.0 on GitHub">
+                            <a href="https://github.com/atharvkharbade/anisync-addon/releases/tag/v1.3.0" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-secondary py-0.5 px-2 font-monospace text-nowrap" style="font-size: var(--as-text-xs); border-color: rgba(255,255,255,0.18); color: #cbd5e1;" title="View v1.3.0 on GitHub">
                                 <i class="fa-solid fa-arrow-up-right-from-square me-1"></i>View Release
                             </a>
                         </div>
@@ -542,11 +531,11 @@
                 <div>
                     <div class="d-flex align-items-center justify-content-between mb-2 flex-wrap gap-2">
                         <div class="d-flex align-items-center gap-2">
-                            <h6 class="fw-bold text-white mb-0" style="font-size: 1.125rem;">v1.0.0 <span class="text-secondary font-monospace fs-7 fw-normal ms-1">— Initial Launch</span></h6>
+                            <h6 class="fw-bold text-white mb-0" style="font-size: var(--as-text-lg);">v1.0.0 <span class="text-secondary font-monospace fs-7 fw-normal ms-1">— Initial Launch</span></h6>
                         </div>
                         <div class="d-flex align-items-center gap-2">
                             <small class="text-secondary opacity-75 me-1">Jun 5, 2026</small>
-                            <a href="https://github.com/atharvkharbade/anisync-addon/releases/tag/v1.0.0" target="_blank" class="btn btn-sm btn-outline-secondary py-0.5 px-2 font-monospace text-nowrap" style="font-size: 0.75rem; border-color: rgba(255,255,255,0.18); color: #cbd5e1;" title="View v1.0.0 on GitHub">
+                            <a href="https://github.com/atharvkharbade/anisync-addon/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-secondary py-0.5 px-2 font-monospace text-nowrap" style="font-size: var(--as-text-xs); border-color: rgba(255,255,255,0.18); color: #cbd5e1;" title="View v1.0.0 on GitHub">
                                 <i class="fa-solid fa-arrow-up-right-from-square me-1"></i>View Release
                             </a>
                         </div>
@@ -581,6 +570,8 @@
             }
         });
     </script>
+    <script src="{{ static_asset('js/custom-select.js') }}"></script>
+    <script src="{{ static_asset('js/password-toggle.js') }}"></script>
     {% block scripts %}{% endblock %}
 </body>
 </html>

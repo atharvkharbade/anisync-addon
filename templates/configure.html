@@ -1,14 +1,17 @@
 {% extends 'base.html' %}
 
-{% block content %}
+{% block head_styles %}
 <link rel="stylesheet" href="{{ static_asset('css/configure-legacy.css') }}">
+{% endblock %}
+
+{% block content %}
 {% include 'configure/_layout.html' %}
 {% endblock %}
 
 {% block scripts %}
 {% include 'configure/_init_data.html' %}
-<script src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.6/Sortable.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.6/Sortable.min.js"></script>
 {% for script in ('nav', 'form-state', 'catalog-editor', 'install', 'settings', 'recommendations', 'preview', 'settings-search', 'setup') %}
-<script src="{{ static_asset('js/configure/' ~ script ~ '.js') }}"></script>
+<script defer src="{{ static_asset('js/configure/' ~ script ~ '.js') }}"></script>
 {% endfor %}
 {% endblock %}

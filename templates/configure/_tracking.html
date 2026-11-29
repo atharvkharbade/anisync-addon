@@ -8,7 +8,7 @@
     </div>
     {% endif %}
     <div class="as-card" id="playback-events-card">
-        <h3>Playback events</h3>
+        <h3><i class="fa-solid fa-rotate as-section-icon me-2" aria-hidden="true"></i>Playback events</h3>
         {{ preference_switch('tracking_events_enabled', 'Use playback events', 'Let supported apps tell AniSync how far you watched.', user.get('tracking_events_enabled', false)) }}
         <p class="as-row-help" id="playback-events-availability" hidden>Enable progress sync for a tracker in Accounts to use playback events.</p>
         <label for="tracking_events_threshold">Watched threshold (%)</label>

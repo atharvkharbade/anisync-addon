@@ -124,6 +124,10 @@ def owns_account(user: dict, proof) -> bool:
         if not user.get(token_field) or str(user.get(id_field)) != identity:
             return False
         return tracker_authorities(uid).get(provider) == identity
+    if provider == "kitsu":
+        from app.services.db.kitsu_grants import get_kitsu_grant
+        grant = get_kitsu_grant(user)
+        return bool(grant and str(user.get("kitsu_user_id")) == identity)
     return False
 
 

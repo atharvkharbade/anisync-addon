@@ -1,5 +1,6 @@
     // Tracker disconnect handler (dynamic form avoids invalid HTML nested forms)
-    window.disconnectTracker = function(actionUrl) {
+    window.disconnectTracker = function(actionUrl, providerName) {
+        if (!window.confirm(`Disconnect ${providerName}? Progress sync with this tracker will pause.`)) return;
         const form = document.createElement('form');
         form.method = 'POST';
         form.action = actionUrl;
@@ -44,7 +45,7 @@
     };
 
 
-const sectionAliases = {trackers: 'accounts', appearance: 'artwork'};
+const sectionAliases = {trackers: 'accounts', appearance: 'artwork', search: 'catalogs'};
 const mobileSettings = window.matchMedia('(max-width: 767.98px)');
 let activeSection;
 
@@ -56,6 +57,12 @@ function sectionFromHash() {
     const name = window.location.hash.slice(1);
     const section = sectionAliases[name] || name;
     return sectionButtons().some(button => button.dataset.tab === section) ? section : null;
+}
+
+function normalizeSectionHash(section) {
+    if (section && window.location.hash === '#search') {
+        window.history.replaceState(null, '', '#' + section);
+    }
 }
 
 function readStoredSection() {
@@ -75,7 +82,18 @@ function readStoredSection() {
 function showSettingsMenu(focus = false) {
     const shell = document.getElementById('settings-shell');
     shell.dataset.mobileMenu = 'true';
+    shell.closest('.as-configure').classList.remove('as-in-section');
+    updateBottomBar();
     if (focus) document.getElementById('tab-btn-' + activeSection)?.focus();
+}
+
+function updateBottomBar() {
+    const bar = document.querySelector('.as-bottom-bar');
+    if (!bar) return;
+    const atInstall = activeSection === 'install' &&
+        document.getElementById('settings-shell')?.dataset.mobileMenu === 'false';
+    bar.dataset.atInstall = String(atInstall);
+    bar.querySelectorAll('[data-open-install]').forEach(button => { button.hidden = atInstall; });
 }
 
 function switchTab(section, {historyEntry = true, focus = false} = {}) {
@@ -85,7 +103,10 @@ function switchTab(section, {historyEntry = true, focus = false} = {}) {
     if (position < 0) return;
 
     activeSection = section;
-    document.getElementById('settings-shell').dataset.mobileMenu = 'false';
+    const shell = document.getElementById('settings-shell');
+    shell.dataset.mobileMenu = 'false';
+    shell.closest('.as-configure').classList.add('as-in-section');
+    updateBottomBar();
     buttons.forEach(button => {
         const current = button.dataset.tab === section;
         button.classList.toggle('is-active', current);
@@ -126,12 +147,16 @@ function switchTab(section, {historyEntry = true, focus = false} = {}) {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('disconnect-kitsu-form')?.addEventListener('submit', event => {
+        if (!window.confirm('Disconnect Kitsu? Progress sync with this tracker will pause.')) event.preventDefault();
+    });
     const buttons = sectionButtons();
     const hash = sectionFromHash();
     const stored = readStoredSection();
     const initial = hash || sectionAliases[stored] || stored;
     const valid = buttons.some(button => button.dataset.tab === initial);
     switchTab(valid ? initial : 'accounts', {historyEntry: false});
+    normalizeSectionHash(hash);
     if (mobileSettings.matches && !hash) showSettingsMenu();
 
     buttons.forEach((button, index) => {
@@ -153,6 +178,13 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         });
     });
+    document.getElementById('settings-content').addEventListener('keydown', event => {
+        if (event.key !== 'ArrowLeft' || event.defaultPrevented || document.querySelector('.modal.show')) return;
+        if (event.target.closest('input:not([type=checkbox]), textarea, select, [contenteditable]')) return;
+        event.preventDefault();
+        if (mobileSettings.matches) document.getElementById('settings-back').click();
+        else document.getElementById('tab-btn-' + activeSection)?.focus();
+    });
     document.getElementById('settings-back').addEventListener('click', () => {
         window.history.pushState(null, '', window.location.pathname + window.location.search);
         showSettingsMenu(true);
@@ -162,6 +194,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     window.addEventListener('hashchange', () => {
         const section = sectionFromHash();
+        normalizeSectionHash(section);
         if (section) switchTab(section, {historyEntry: false});
         else if (mobileSettings.matches) showSettingsMenu();
     });

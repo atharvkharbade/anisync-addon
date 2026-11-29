@@ -3,16 +3,16 @@
     <div class="anisync-tab-pane as-section" id="tab-artwork" role="region" aria-labelledby="tab-btn-artwork">
 
         <!-- Poster Art Customization Card -->
-        <div class="card-dark p-3 p-sm-4 mb-3">
+        <div class="as-card p-3 p-sm-4 mb-3">
             <div class="row g-4 align-items-start">
                 <!-- Left Column: Settings Controls -->
                 <div class="col-12 col-lg-5 col-xl-5 order-2 order-lg-1">
-                    <h6 class="fw-semibold mb-3"><i class="fa-solid fa-image text-warning me-2"></i>Poster Art Customization</h6>
+                    <h2 class="fw-semibold mb-3"><i class="fa-solid fa-image as-section-icon me-2" aria-hidden="true"></i>Poster Art Customization</h2>
                     <div id="poster-provider-section">
                         {% if not user.get('is_guest') %}
                         <!-- New Episode Overlay Design -->
                         <div style="max-width: 400px;" class="mb-4">
-                            <label class="rec-label mb-2 small text-secondary">New-episode badge style</label>
+                            <label for="badge_style" class="rec-label mb-2 small text-secondary">New-episode badge style</label>
                             <p class="text-secondary small mb-3" style="font-size: 0.78rem; line-height: 1.4;">
                                 Choose how the badge looks on portrait and landscape posters.
                             </p>
@@ -26,7 +26,7 @@
 
                         <!-- Divider & Poster Provider Section -->
                         <div class="{% if not user.get('is_guest') %}pt-3 border-top border-secondary border-opacity-10{% endif %}" style="max-width: 400px;">
-                            <label class="rec-label mb-2 small text-secondary">Poster art provider</label>
+                            <label for="poster_provider" class="rec-label mb-2 small text-secondary">Poster art provider</label>
                             <p class="text-secondary small mb-3" style="font-size: 0.78rem; line-height: 1.4;">
                                 Select a provider for custom poster art and ratings. You can use the preview to compare them.
                             </p>
@@ -45,9 +45,9 @@
                         <div id="rpdb-key-container"
                             class="poster-provider-field mt-3 {% if current_provider != 'rpdb' %}d-none{% endif %}"
                             style="max-width: 400px;">
-                            <label class="rec-label mb-2 small text-secondary">RPDB API Key</label>
+                            <label for="rpdb_api_key" class="rec-label mb-2 small text-secondary">RPDB API Key</label>
                             <div class="gemini-input-wrapper position-relative">
-                                <i class="fa-solid fa-key gemini-icon" style="color: #ffc107;"></i>
+                                <i class="fa-solid fa-key gemini-icon"></i>
                                 <input type="password" id="rpdb_api_key" name="rpdb_api_key" class="gemini-input"
                                     value="{{ user.get('rpdb_api_key', '') }}"
                                     placeholder="RPDB API key here" autocomplete="new-password">
@@ -75,7 +75,7 @@
                                     Not verified
                                     {% endif %}
                                 </span>
-                                <a href="https://ratingposterdb.com/" target="_blank"
+                                <a href="https://ratingposterdb.com/" target="_blank" rel="noopener noreferrer"
                                     class="small text-info text-decoration-none" style="font-size:0.75rem;">
                                     Get RPDB API Key <i class="fa-solid fa-arrow-up-right-from-square ms-1"
                                         style="font-size: 0.65rem;"></i>
@@ -87,9 +87,9 @@
                         <div id="top-poster-container"
                             class="poster-provider-field mt-3 {% if current_provider != 'top_poster' %}d-none{% endif %}"
                             style="max-width: 400px;">
-                            <label class="rec-label mb-2 small text-secondary">TOP Posters API Key</label>
+                            <label for="top_poster_key" class="rec-label mb-2 small text-secondary">TOP Posters API Key</label>
                             <div class="gemini-input-wrapper position-relative">
-                                <i class="fa-solid fa-key gemini-icon" style="color: #ef4444;"></i>
+                                <i class="fa-solid fa-key gemini-icon"></i>
                                 <input type="password" id="top_poster_key" name="top_poster_key" class="gemini-input"
                                     value="{{ user.get('top_poster_key', '') }}"
                                     placeholder="TOP Posters API key here" autocomplete="new-password">
@@ -116,7 +116,7 @@
                                     Not verified
                                     {% endif %}
                                 </span>
-                                <a href="https://top-posters.com/" target="_blank"
+                                <a href="https://top-posters.com/" target="_blank" rel="noopener noreferrer"
                                     class="small text-info text-decoration-none" style="font-size:0.75rem;">
                                     Get TOP Posters API Key <i class="fa-solid fa-arrow-up-right-from-square ms-1"
                                         style="font-size: 0.65rem;"></i>
@@ -124,34 +124,32 @@
                             </div>
                         </div>
 
-                        <details class="as-advanced mt-3"><summary>Advanced · Custom poster URL</summary>
                         <div id="custom-pattern-container"
                             class="poster-provider-field mt-3 {% if current_provider != 'custom' %}d-none{% endif %}"
                             style="max-width: 400px;">
-                            <label class="rec-label mb-2 small text-secondary">Custom Poster URL</label>
+                            <label for="custom_poster_pattern" class="rec-label mb-2 small text-secondary">Custom Poster URL</label>
                             <div class="gemini-input-wrapper position-relative">
                                 <input type="text" id="custom_poster_pattern" name="custom_poster_pattern"
                                     class="gemini-input" value="{{ user.get('custom_poster_pattern', '') }}"
                                     placeholder="https://domain.com/poster/{imdb_id}.jpg">
                             </div>
                             <p class="text-secondary small mt-2 mb-0 d-flex flex-wrap align-items-center" style="font-size: 0.74rem; line-height: 1.5; gap: 4px;">
-                                <span class="me-1 text-secondary" style="font-size: 0.73rem;">Tags:</span>
-                                <code style="background: rgba(255, 255, 255, 0.03); color: #94a3b8; font-size: 0.7rem; border: 1px solid rgba(255, 255, 255, 0.06); padding: 1px 5px; border-radius: 4px; font-family: monospace;">{id}</code>
-                                <code style="background: rgba(255, 255, 255, 0.03); color: #94a3b8; font-size: 0.7rem; border: 1px solid rgba(255, 255, 255, 0.06); padding: 1px 5px; border-radius: 4px; font-family: monospace;">{imdb_id}</code>
-                                <code style="background: rgba(255, 255, 255, 0.03); color: #94a3b8; font-size: 0.7rem; border: 1px solid rgba(255, 255, 255, 0.06); padding: 1px 5px; border-radius: 4px; font-family: monospace;">{mal_id}</code> <code>{title}</code>
-                                <code style="background: rgba(255, 255, 255, 0.03); color: #94a3b8; font-size: 0.7rem; border: 1px solid rgba(255, 255, 255, 0.06); padding: 1px 5px; border-radius: 4px; font-family: monospace;">{kitsu_id}</code>
-                                <code style="background: rgba(255, 255, 255, 0.03); color: #94a3b8; font-size: 0.7rem; border: 1px solid rgba(255, 255, 255, 0.06); padding: 1px 5px; border-radius: 4px; font-family: monospace;">{anilist_id}</code>
-                                <code style="background: rgba(255, 255, 255, 0.03); color: #94a3b8; font-size: 0.7rem; border: 1px solid rgba(255, 255, 255, 0.06); padding: 1px 5px; border-radius: 4px; font-family: monospace;">{simkl_id}</code>
-                                <code style="background: rgba(255, 255, 255, 0.03); color: #94a3b8; font-size: 0.7rem; border: 1px solid rgba(255, 255, 255, 0.06); padding: 1px 5px; border-radius: 4px; font-family: monospace;">{tmdb_id}</code>
-                                <code style="background: rgba(255, 255, 255, 0.03); color: #94a3b8; font-size: 0.7rem; border: 1px solid rgba(255, 255, 255, 0.06); padding: 1px 5px; border-radius: 4px; font-family: monospace;">{tvdb_id}</code>
-                                <code style="background: rgba(255, 255, 255, 0.03); color: #94a3b8; font-size: 0.7rem; border: 1px solid rgba(255, 255, 255, 0.06); padding: 1px 5px; border-radius: 4px; font-family: monospace;">{shape}</code>
-                                <code style="background: rgba(255, 255, 255, 0.03); color: #94a3b8; font-size: 0.7rem; border: 1px solid rgba(255, 255, 255, 0.06); padding: 1px 5px; border-radius: 4px; font-family: monospace;">{endpoint}</code>
+                                <span class="me-1 text-secondary" style="font-size: var(--as-text-xs);">Tags:</span>
+                                <code class="as-code-chip">{id}</code>
+                                <code class="as-code-chip">{imdb_id}</code>
+                                <code class="as-code-chip">{mal_id}</code> <code class="as-code-chip">{title}</code>
+                                <code class="as-code-chip">{kitsu_id}</code>
+                                <code class="as-code-chip">{anilist_id}</code>
+                                <code class="as-code-chip">{simkl_id}</code>
+                                <code class="as-code-chip">{tmdb_id}</code>
+                                <code class="as-code-chip">{tvdb_id}</code>
+                                <code class="as-code-chip">{shape}</code>
+                                <code class="as-code-chip">{endpoint}</code>
                             </p>
-                            <p class="text-secondary small mt-2 mb-0" style="font-size: 0.72rem; color: rgba(255, 255, 255, 0.5); line-height: 1.5;">
+                            <p class="text-secondary small mt-2 mb-0" style="font-size: var(--as-text-xs); color: rgba(255, 255, 255, 0.5); line-height: 1.5;">
                                 <i class="fa-solid fa-circle-info me-1 text-info opacity-75"></i>Custom providers (like btttr.cc) supply portrait posters. Landscape catalogs automatically use default backdrop banners.
                             </p>
                         </div>
-                        </details>
                     </div>
                 </div>
 
@@ -165,11 +163,11 @@
 
                         <!-- Centered Shape Switcher: Portrait vs Landscape (Directly above poster) -->
                         <div class="d-flex justify-content-center w-100 mb-2">
-                            <div class="preview-mode-switch" id="previewShapeToggle">
-                                <button type="button" class="preview-mode-btn active" id="btnPreviewPortrait" onclick="setArtworkPreviewShape('portrait')" title="Portrait">
+                            <div class="preview-mode-switch" id="previewShapeToggle" role="group" aria-label="Preview shape">
+                                <button type="button" class="preview-mode-btn active" aria-pressed="true" id="btnPreviewPortrait" onclick="setArtworkPreviewShape('portrait')" title="Portrait">
                                     Portrait
                                 </button>
-                                <button type="button" class="preview-mode-btn" id="btnPreviewLandscape" onclick="setArtworkPreviewShape('landscape')" title="Landscape">
+                                <button type="button" class="preview-mode-btn" aria-pressed="false" id="btnPreviewLandscape" onclick="setArtworkPreviewShape('landscape')" title="Landscape">
                                     Landscape
                                 </button>
                             </div>
@@ -182,11 +180,11 @@
                             </button>
                             <div class="artwork-poster-card" id="artworkPreviewCard">
                                 <div id="artworkPreviewSpinner" class="artwork-preview-spinner d-none">
-                                    <div class="spinner-border spinner-border-sm text-warning" role="status">
+                                    <div class="spinner-border spinner-border-sm text-secondary" role="status">
                                         <span class="visually-hidden">Loading...</span>
                                     </div>
                                 </div>
-                                <img id="artworkPreviewImg" src="https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx113415-LHBAeoZDIsnF.jpg" alt="Preview Poster" class="artwork-poster-img" referrerpolicy="no-referrer">
+                                <img id="artworkPreviewImg" loading="lazy" width="220" height="330" src="https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx113415-LHBAeoZDIsnF.jpg" alt="Preview Poster" class="artwork-poster-img" referrerpolicy="no-referrer">
                             </div>
                             <button type="button" class="btn-poster-nav btn-poster-next" id="btnPreviewNext" onclick="navigateArtworkSample(1)" title="Next Anime" aria-label="Next Anime">
                                 <i class="fa-solid fa-chevron-right"></i>
@@ -196,11 +194,11 @@
                         <!-- Bottom Footer Toolbar: Episode State Switch -->
                         {% if not user.get('is_guest') %}
                         <div class="d-flex align-items-center justify-content-center w-100 mt-2">
-                            <div class="preview-mode-switch" id="previewEpisodeToggle">
-                                <button type="button" class="preview-mode-btn active" id="btnPreviewAiring" onclick="setArtworkPreviewState('airing')" title="New Episode">
+                            <div class="preview-mode-switch" id="previewEpisodeToggle" role="group" aria-label="Preview episode state">
+                                <button type="button" class="preview-mode-btn active" aria-pressed="true" id="btnPreviewAiring" onclick="setArtworkPreviewState('airing')" title="New Episode">
                                     New Episode
                                 </button>
-                                <button type="button" class="preview-mode-btn" id="btnPreviewNormal" onclick="setArtworkPreviewState('normal')" title="Poster Art">
+                                <button type="button" class="preview-mode-btn" aria-pressed="false" id="btnPreviewNormal" onclick="setArtworkPreviewState('normal')" title="Poster Art">
                                     Poster Art
                                 </button>
                             </div>
@@ -222,7 +220,7 @@
         <div class="row g-3">
             <!-- 3. Base poster source -->
             <div class="col-12 col-md-6">
-                <label class="form-label small fw-semibold text-light mb-1 d-flex align-items-center">
+                <label for="meta_poster_provider" class="form-label small fw-semibold text-light mb-1 d-flex align-items-center">
                     <i class="fa-solid fa-image text-info me-2" style="font-size: 0.82rem; width: 14px; text-align: center;"></i>Base poster source
                 </label>
                 {{ setting_select('meta_poster_provider', 'Base poster source', user.get('meta_poster_provider', 'anilist'), [
@@ -231,15 +229,15 @@
                     ('mal', 'MyAnimeList'),
                     ('tvdb', 'TheTVDB')
                 ]) }}
-                <p class="text-secondary small mb-0" style="font-size: 0.73rem; line-height: 1.35; padding-left: 0.25rem;">
+                <p class="text-secondary small mb-0" style="font-size: var(--as-text-xs); line-height: 1.35; padding-left: 0.25rem;">
                     Source for catalog cards, search results, and cover posters.
                 </p>
             </div>
 
             <!-- 4. Backdrop Wallpaper -->
             <div class="col-12 col-md-6">
-                <label class="form-label small fw-semibold text-light mb-1 d-flex align-items-center">
-                    <i class="fa-solid fa-panorama text-success me-2" style="font-size: 0.82rem; width: 14px; text-align: center;"></i>Backdrop Wallpaper
+                <label for="meta_backdrop_provider" class="form-label small fw-semibold text-light mb-1 d-flex align-items-center">
+                    <i class="fa-solid fa-panorama text-info me-2" style="font-size: 0.82rem; width: 14px; text-align: center;"></i>Backdrop Wallpaper
                 </label>
                 {# Legacy "anilist" maps to TheTVDB, "fanart" maps to Cinemeta #}
                 {% set cur_backdrop = (user.get('meta_backdrop_provider') or 'cinemeta')|lower %}
@@ -252,16 +250,16 @@
                     ('tvdb', 'TheTVDB'),
                     ('kitsu', 'Kitsu')
                 ]) }}
-                <p class="text-secondary small mb-0" style="font-size: 0.73rem; line-height: 1.35; padding-left: 0.25rem;">
+                <p class="text-secondary small mb-0" style="font-size: var(--as-text-xs); line-height: 1.35; padding-left: 0.25rem;">
                     Source for anime background wallpapers and detail page backdrop art.
                 </p>
                 <!-- Fanart.tv Personal Key Container (shown when fanarttv is selected) -->
                 <div id="fanart-key-container" class="mt-2 {% if cur_backdrop != 'fanarttv' %}d-none{% endif %}">
-                    <label class="form-label small fw-semibold text-secondary mb-1 d-inline-flex align-items-center">
+                    <label for="fanart_personal_key" class="form-label small fw-semibold text-secondary mb-1 d-inline-flex align-items-center">
                         Fanart.tv API Key<span class="text-secondary fw-normal small" style="margin-left: 7px; font-size: 0.8rem;">(Optional)</span>
                     </label>
                     <div class="gemini-input-wrapper position-relative">
-                        <i class="fa-solid fa-key gemini-icon" style="color: #3b82f6;"></i>
+                        <i class="fa-solid fa-key gemini-icon"></i>
                         <input type="password" id="fanart_personal_key" name="fanart_personal_key" class="gemini-input"
                             value="{{ user.get('fanart_personal_key', '') }}"
                             placeholder="Fanart API key here" autocomplete="new-password">
@@ -277,19 +275,19 @@
                     </div>
                     <div class="d-flex justify-content-between align-items-center mt-1">
                         <span id="fanart-validation-status"
-                            class="small {% if user.get('fanart_personal_key') %}{% if user.get('fanart_key_valid') == False %}text-danger{% else %}text-success fw-medium{% endif %}{% else %}text-secondary{% endif %}" style="font-size: 0.73rem;">
+                            class="small {% if user.get('fanart_personal_key') %}{% if user.get('fanart_key_valid') == False %}text-danger{% else %}text-success fw-medium{% endif %}{% else %}text-secondary{% endif %}" style="font-size: var(--as-text-xs);">
                             {% if user.get('fanart_personal_key') %}
                                 {% if user.get('fanart_key_valid') == False %}Invalid Fanart.tv API key{% else %}API key verified ✓{% endif %}
                             {% else %}
                                 Not verified
                             {% endif %}
                         </span>
-                        <a href="https://fanart.tv/get-an-api-key/" target="_blank"
-                            class="small text-info text-decoration-none" style="font-size: 0.73rem;">
+                        <a href="https://fanart.tv/get-an-api-key/" target="_blank" rel="noopener noreferrer"
+                            class="small text-info text-decoration-none" style="font-size: var(--as-text-xs);">
                             Get Fanart.tv API Key <i class="fa-solid fa-arrow-up-right-from-square ms-1" style="font-size: 0.65rem;"></i>
                         </a>
                     </div>
-                    <p class="text-secondary small mt-1 mb-0" style="font-size: 0.72rem; line-height: 1.35;">
+                    <p class="text-secondary small mt-1 mb-0" style="font-size: var(--as-text-xs); line-height: 1.35;">
                         Add your own key if you often reach the shared request limit.
                     </p>
                 </div>

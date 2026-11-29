@@ -30,8 +30,23 @@
     {% if playback_guest %}<p>Sign in with Stremio or Nuvio to get recommendations.</p>{% endif %}
     {% for provider, label in playback_providers|default([('stremio', 'Stremio'), ('nuvio', 'Nuvio')]) %}
     {% set grant = (playback_grants|default({})).get(provider) %}
-    <details class="as-card" {% if grant or playback_guest %}open{% endif %}>
-        <summary>{{ ('Sign in with ' if playback_entry or playback_guest else '') ~ label }}</summary>
+    <details class="as-playback-provider" {% if grant %}open{% endif %}>
+        <summary>
+            {% if provider == 'stremio' %}
+            <img src="{{ static_asset('img/stremio.png') }}" class="as-playback-icon as-stremio-icon" alt="" aria-hidden="true">
+            {% elif provider == 'nuvio' %}
+            <img src="{{ static_asset('img/nuvio.png') }}" class="as-playback-icon as-nuvio-icon" alt="" aria-hidden="true">
+            {% else %}
+            <i class="fa-solid as-playback-icon fa-circle-play" aria-hidden="true"></i>
+            {% endif %}
+            <span>{{ ('Sign in with ' if not grant and (playback_entry or playback_guest) else '') ~ label }}</span>
+            {% if grant %}
+            <span class="as-account-status {{ 'as-account-status--warn' if grant.expired else 'as-account-status--ok' }}">
+                {{ 'Reconnect required' if grant.expired else 'Connected' }}
+            </span>
+            {% endif %}
+            <i class="fa-solid fa-chevron-right as-playback-chevron" aria-hidden="true"></i>
+        </summary>
         <form id="{{ provider }}-signin" autocomplete="off">
             {% if grant %}
             <p>
@@ -56,7 +71,7 @@
             {% if (not grant or grant.expired or playback_owner) and (not grant or not grant.login_enabled or playback_owner) %}
             {% if provider == 'stremio' or nuvio_config %}
             <fieldset id="{{ provider }}-credentials">
-                <legend>{{ 'Reconnect ' if grant else 'Connect ' }}{{ label }}</legend>
+                <legend class="visually-hidden">{{ label }} credentials</legend>
                 <p>
                     {% if provider == 'stremio' %}
                     AniSync sends your password once to Stremio. AniSync can read your library and update its own installed catalog names.
@@ -64,26 +79,32 @@
                     Your password goes directly to Nuvio. AniSync receives a session so it can read your watch history and install the addon.
                     {% endif %}
                 </p>
-                {% if provider == 'stremio' %}
-                <label for="stremio-method">Sign-in method</label>
-                <select class="form-select as-select" id="stremio-method">
-                    <option value="password">Email and password</option>
-                    <option value="key">Existing Stremio auth key</option>
-                </select>
-                {% endif %}
                 <div id="{{ provider }}-email-login">
                     <label for="{{ provider }}-email">Email</label>
                     <input class="form-control as-input" id="{{ provider }}-email" type="email" autocomplete="username" maxlength="320" required>
                     <label for="{{ provider }}-password">Password</label>
-                    <input class="form-control as-input" id="{{ provider }}-password" type="password" autocomplete="current-password" maxlength="4096" required>
+                    <div class="as-password-field">
+                        <input class="form-control as-input" id="{{ provider }}-password" type="password" autocomplete="current-password" maxlength="4096" required>
+                        <button type="button" class="as-password-toggle" aria-label="Show password" title="Show password">
+                            <i class="fa-regular fa-eye" aria-hidden="true"></i>
+                        </button>
+                    </div>
                 </div>
                 {% if provider == 'stremio' %}
                 <div id="stremio-key-login" hidden>
                     <label for="stremio-auth-key">Stremio auth key</label>
-                    <input class="form-control as-input" id="stremio-auth-key" type="password" maxlength="4096" disabled>
+                    <div class="as-password-field">
+                        <input class="form-control as-input" id="stremio-auth-key" type="password" maxlength="4096" disabled>
+                        <button type="button" class="as-password-toggle" aria-label="Show auth key" title="Show auth key">
+                            <i class="fa-regular fa-eye" aria-hidden="true"></i>
+                        </button>
+                    </div>
+                </div>
+                <div class="as-auth-toggle-row">
+                    <button type="button" class="as-text-toggle" id="stremio-method-toggle">Sign in with an auth key instead</button>
                 </div>
                 {% endif %}
-                <button class="as-btn as-btn--primary" type="submit">{{ 'Reconnect' if grant else 'Sign in with ' ~ label }}</button>
+                <button class="as-btn as-btn--primary mt-2" type="submit">{{ 'Reconnect' if grant else 'Sign in with ' ~ label }}</button>
             </fieldset>
             <fieldset id="{{ provider }}-profile-picker" hidden disabled>
                 <legend>{{ label }} profile</legend>
@@ -92,11 +113,18 @@
                 {% if provider == 'stremio' %}
                 <div id="stremio-pin-row" hidden>
                     <label for="stremio-pin">Profile PIN</label>
-                    <input class="form-control as-input" id="stremio-pin" type="password" inputmode="numeric" maxlength="128" disabled>
+                    <div class="as-password-field">
+                        <input class="form-control as-input" id="stremio-pin" type="password" inputmode="numeric" maxlength="128" disabled>
+                        <button type="button" class="as-password-toggle" aria-label="Show PIN" title="Show PIN">
+                            <i class="fa-regular fa-eye" aria-hidden="true"></i>
+                        </button>
+                    </div>
                 </div>
                 {% endif %}
-                <button class="as-btn as-btn--primary" type="submit">Use this profile</button>
-                <button class="as-btn" type="button" id="{{ provider }}-cancel">Start over</button>
+                <div class="d-flex align-items-center gap-2 mt-3">
+                    <button class="as-btn as-btn--primary" type="submit">Use this profile</button>
+                    <button class="as-btn as-btn--ghost" type="button" id="{{ provider }}-cancel">Start over</button>
+                </div>
             </fieldset>
             {% elif not grant %}
             <p>Nuvio sign-in is unavailable on this instance.</p>
@@ -200,18 +228,22 @@
             get('stremio-pin').required = ask;
         }
         if (provider === 'stremio' && credentials) {
-            const method = get('stremio-method');
-            method.addEventListener('change', () => {
-                const keyed = method.value === 'key';
-                get('stremio-key-login').hidden = !keyed;
-                get('stremio-email-login').hidden = keyed;
-                get('stremio-email').disabled = keyed;
-                password.disabled = keyed;
-                get('stremio-auth-key').disabled = !keyed;
-                get('stremio-auth-key').required = keyed;
-                password.value = '';
-                get('stremio-auth-key').value = '';
-            });
+            const methodToggle = get('stremio-method-toggle');
+            if (methodToggle) {
+                let keyed = false;
+                methodToggle.addEventListener('click', () => {
+                    keyed = !keyed;
+                    get('stremio-key-login').hidden = !keyed;
+                    get('stremio-email-login').hidden = keyed;
+                    get('stremio-email').disabled = keyed;
+                    password.disabled = keyed;
+                    get('stremio-auth-key').disabled = !keyed;
+                    get('stremio-auth-key').required = keyed;
+                    password.value = '';
+                    get('stremio-auth-key').value = '';
+                    methodToggle.textContent = keyed ? 'Use email and password instead' : 'Sign in with an auth key instead';
+                });
+            }
             profile.addEventListener('change', updatePin);
         }
         get(provider + '-cancel')?.addEventListener('click', () => {
@@ -286,6 +318,8 @@
         });
 
         get(provider + '-disconnect')?.addEventListener('click', async (event) => {
+            const label = provider === 'stremio' ? 'Stremio' : 'Nuvio';
+            if (!window.confirm(`Disconnect ${label}? Progress sync with this app will pause.`)) return;
             const button = event.currentTarget;
             button.disabled = true;
             try {

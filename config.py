@@ -25,7 +25,7 @@ def _env_date(name: str) -> date | None:
 
 
 class Config:
-    APP_VERSION = os.getenv("APP_VERSION", "1.5.3")
+    APP_VERSION = os.getenv("APP_VERSION", "1.6.0")
     JSON_SORT_KEYS = False
     FLASK_HOST = os.getenv("FLASK_RUN_HOST", "localhost")
     FLASK_PORT = os.getenv("FLASK_RUN_PORT", "5000")

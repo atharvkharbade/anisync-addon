@@ -116,6 +116,105 @@ async def connect_kitsu():
     return await _connect_response(True, 200)
 
 
+@auth_bp.post("/signin-kitsu")
+async def signin_kitsu():
+    if not _same_origin():
+        return {"ok": False, "error": SIGN_IN_FAILED}, 403
+    try:
+        if request.content_length is not None and request.content_length > 16_384:
+            return {"ok": False, "error": SIGN_IN_FAILED}, 413
+        data = await request.get_json(silent=True) if request.is_json else await request.form
+        username = data.get("username") if hasattr(data, "get") else None
+        password = data.get("password") if hasattr(data, "get") else None
+        if not isinstance(username, str) or not username.strip() or len(username) > 320:
+            return await _connect_response(False, 400)
+        if not isinstance(password, str) or not password or len(password) > 4096:
+            return await _connect_response(False, 400)
+        if not _allowed_attempt(username):
+            return {"ok": False, "error": SIGN_IN_FAILED}, 429
+
+        try:
+            token_data = await kitsu_api.password_login(username.strip(), password)
+        finally:
+            del password, data
+
+        fields = kitsu_api.grant_fields(token_data)
+        profile = await kitsu_api.get_self(fields["access_token"])
+        kitsu_user_id = str(profile["id"])
+
+        import secrets
+        from app.routes.auth.helpers import finish_tracker_signin
+        from app.services.db import db
+        from app.services.db.kitsu_grants import KITSU_CATALOGS, token_fields
+        from app.services.db.playback_grants import remember_tracker_authority
+
+        users_col = db.get_collection("users")
+        matched = users_col.find_one({"kitsu_user_id": kitsu_user_id, "is_guest": {"$ne": True}})
+        is_new = matched is None
+
+        if matched:
+            user = matched
+            uid = str(user["uid"])
+            previous = get_kitsu_grant(user)
+            if not link_kitsu(user, profile, fields, previous):
+                return await _connect_response(False, 409)
+            if previous:
+                invalidate_kitsu_cache(uid, previous["link_id"])
+        else:
+            current_uid = (session.get("user") or {}).get("uid")
+            if current_uid:
+                users_col.delete_one({"uid": str(current_uid), "is_guest": True})
+
+            while True:
+                uid = str(100000000 + secrets.randbelow(900000000))
+                if not users_col.find_one({"uid": uid}):
+                    break
+
+            link_id = secrets.token_hex(16)
+            user = {
+                "uid": uid,
+                "manifest_token": secrets.token_urlsafe(24),
+                "allow_legacy_uid": False,
+                "created_at": datetime.now(UTC).replace(tzinfo=None),
+                "enable_catalogs": True,
+                "enable_recommendations": False,
+                "enable_discovery_catalogs": False,
+                "sync_unlisted": True,
+                "title_language": "english",
+                "metadata_language": "eng",
+                "metadata_provider": "kitsu",
+                "meta_synopsis_provider": "kitsu",
+                "meta_episodes_provider": "anizp",
+                "meta_poster_provider": "anilist",
+                "meta_backdrop_provider": "cinemeta",
+                "meta_artwork_provider": "anilist",
+                "meta_airing_provider": "anilist",
+                "catalogs": ["anisync_search"],
+                "catalogs_order": [*KITSU_CATALOGS],
+                "kitsu_user_id": kitsu_user_id,
+                "kitsu_username": profile.get("username", ""),
+                "kitsu_avatar": profile.get("avatar", ""),
+                "kitsu_link_id": link_id,
+                "kitsu_enabled": True,
+                "kitsu_sync_progress": True,
+            }
+            users_col.insert_one(user)
+            grants().insert_one({
+                "_id": uid,
+                "link_id": link_id,
+                **token_fields(fields),
+            })
+
+        finish_tracker_signin(session, uid, "kitsu", kitsu_user_id, created=is_new)
+        remember_tracker_authority(uid, user, trusted_link=("kitsu", kitsu_user_id))
+
+    except Exception as error:
+        logger.info("Kitsu signin failed: %s", type(error).__name__)
+        return await _connect_response(False, 400)
+
+    return await _connect_response(True, 200)
+
+
 @auth_bp.post("/disconnect-kitsu")
 async def disconnect_kitsu():
     if not _same_origin():
