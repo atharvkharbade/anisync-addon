@@ -264,7 +264,19 @@ async def _run_claimed(uid: str, provider: str, key: str, owner: str) -> None:
     except LinkConflict:
         return
     except stremio.InvalidKey:
-        status = "failed"
+        if provider == "stremio":
+            from app.services.stremio_renewal import renew_stremio_session
+            new_key = await renew_stremio_session(grant)
+            if new_key:
+                try:
+                    async with asyncio.timeout_at(deadline):
+                        await _sync(provider, grant, mode, result, before_write)
+                except Exception:
+                    status = "failed"
+            else:
+                status = "failed"
+        else:
+            status = "failed"
     except (TimeoutError, anilist.AnilistRecommendationDeferred):
         result.retry = True
         status = "partial"

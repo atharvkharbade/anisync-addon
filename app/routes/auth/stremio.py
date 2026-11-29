@@ -35,16 +35,23 @@ def _public_profile(profile: stremio.Profile) -> dict:
 
 def _connect(
     key: str, user: dict, profile: stremio.Profile, local_key: bool, target: str | None, signin_uid: str | None,
+    email: str | None = None, enc_password: str | None = None, profile_pin: str | None = None,
 ):
     account_id, profile_id = stremio.account_identity(user)
     if profile.primary and profile_id or not profile.primary and profile.id != profile_id:
         raise stremio.StremioError()
     identity = identity_digest(account_id, profile_id or "primary")
-    uid, created, enabled = bind(PROVIDER, identity, {
+    fields = {
         "auth_key": key, "account_id": account_id, "profile_id": profile_id, "profile_name": profile.name,
         "email_hint": private_hint(user.get("email")), "can_manage_addons": profile.can_manage_addons,
         "local_key": local_key,
-    }, target, session.get(PROOF), expected_signin_uid=signin_uid)
+    }
+    if email and enc_password:
+        fields["email"] = email
+        fields["encrypted_password"] = enc_password
+    if profile_pin:
+        fields["profile_pin"] = profile_pin
+    uid, created, enabled = bind(PROVIDER, identity, fields, target, session.get(PROOF), expected_signin_uid=signin_uid)
     finish_signin(PROVIDER, identity, uid, created, enabled)
     request_push(uid)
     refresh_recommendations(uid)
@@ -65,20 +72,23 @@ async def connect_stremio():
         if not limit_attempt(PROVIDER, bucket):
             return response(429)
         local_key = not key
+        enc_password = None
         if local_key:
+            from app.services.crypto import encrypt_credential
             key = await stremio.login(email, password)
+            enc_password = encrypt_credential(password)
         del data, password, bucket
         user = await stremio.get_user(key)
         profiles = stremio.profiles(user)
         if len(profiles) == 1:
-            return _connect(key, user, profiles[0], local_key, target, signin_uid)
+            return _connect(key, user, profiles[0], local_key, target, signin_uid, email=email if local_key else None, enc_password=enc_password)
         # The nonce is per browser session, including first requests with no previous cookie.
         binding = session.get("stremio_attempt_binding") or token_urlsafe(24)
         session["stremio_attempt_binding"] = binding
         attempt = token_urlsafe(24)
         collection = db.get_collection("stremio_signin_attempts")
         collection.delete_many({"binding": binding})
-        collection.insert_one({
+        attempt_doc = {
             "_id": identity_digest(attempt), "binding": binding, "target_uid": target, "signin_uid": signin_uid,
             "auth_key": key, "local_key": local_key, "account_id": stremio.account_identity(user)[0],
             "email_hint": private_hint(user.get("email")),
@@ -86,7 +96,11 @@ async def connect_stremio():
                 "primary": profile.primary, "can_manage_addons": profile.can_manage_addons,
             } for profile in profiles],
             "expires_at": datetime.now(UTC) + timedelta(minutes=5),
-        })
+        }
+        if local_key and email and enc_password:
+            attempt_doc["email"] = email
+            attempt_doc["encrypted_password"] = enc_password
+        collection.insert_one(attempt_doc)
         return response(202, ok=True, attempt=attempt, profiles=[_public_profile(p) for p in profiles])
     except Exception as error:
         return connect_error(error)
@@ -130,7 +144,12 @@ async def select_stremio_profile():
             if not collection.find_one_and_delete(where):
                 return response(409)
             session.pop("stremio_attempt_binding", None)
-            return _connect(key, user, profile, pending["local_key"], target, signin_uid)
+            email = pending.get("email")
+            enc_password = pending.get("encrypted_password")
+            return _connect(
+                key, user, profile, pending["local_key"], target, signin_uid,
+                email=email, enc_password=enc_password, profile_pin=pin if pin else None,
+            )
         finally:
             try:
                 release_write_lease(lease_key, owner)
@@ -138,6 +157,45 @@ async def select_stremio_profile():
                 logger.warning("Stremio profile lease release failed: %s", type(error).__name__)
     except Exception as error:
         return connect_error(error)
+
+
+@auth_bp.get("/stremio-callback")
+async def stremio_callback():
+    from quart import flash, redirect, request, url_for
+    key = (request.args.get("authKey") or request.args.get("key") or "").strip()
+    if not key:
+        flash("Stremio authentication was cancelled or returned no key.", "warning")
+        return redirect(url_for("ui.configure") if session.get("user") else "/")
+
+    try:
+        target, signin_uid = connection_target({})
+        user = await stremio.get_user(key)
+        profiles = stremio.profiles(user)
+        if len(profiles) == 1:
+            _connect(key, user, profiles[0], local_key=False, target=target, signin_uid=signin_uid)
+            flash(f"Connected to Stremio ({profiles[0].name})", "success")
+            return redirect(url_for("ui.configure") if session.get("user") else "/")
+
+        binding = session.get("stremio_attempt_binding") or token_urlsafe(24)
+        session["stremio_attempt_binding"] = binding
+        attempt = token_urlsafe(24)
+        collection = db.get_collection("stremio_signin_attempts")
+        collection.delete_many({"binding": binding})
+        collection.insert_one({
+            "_id": identity_digest(attempt), "binding": binding, "target_uid": target, "signin_uid": signin_uid,
+            "auth_key": key, "local_key": False, "account_id": stremio.account_identity(user)[0],
+            "email_hint": private_hint(user.get("email")),
+            "profiles": [_public_profile(p) | {
+                "primary": p.primary, "can_manage_addons": p.can_manage_addons,
+            } for p in profiles],
+            "expires_at": datetime.now(UTC) + timedelta(minutes=5),
+        })
+        dest = url_for("ui.configure") if session.get("user") else "/"
+        return redirect(f"{dest}?stremio_attempt={attempt}")
+    except Exception as error:
+        logger.warning(f"Stremio callback failed: {error}")
+        flash("Failed to connect Stremio account.", "danger")
+        return redirect(url_for("ui.configure") if session.get("user") else "/")
 
 
 @auth_bp.post("/disconnect-stremio")

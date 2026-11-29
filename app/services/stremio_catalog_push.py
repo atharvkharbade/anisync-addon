@@ -129,7 +129,16 @@ async def _run_replacement(user: dict, now: datetime, field: str = STREMIO_REPLA
             async with asyncio.timeout(24):
                 outcome = await _replace_install(grant, user, job, field)
         except stremio.InvalidKey:
-            expire("stremio", grant)
+            from app.services.stremio_renewal import renew_stremio_session
+            new_key = await renew_stremio_session(grant)
+            if new_key:
+                try:
+                    async with asyncio.timeout(24):
+                        outcome = await _replace_install(grant, user, job, field)
+                except Exception:
+                    expire("stremio", grant)
+            else:
+                expire("stremio", grant)
         except LinkConflict:
             outcome = "retry"
         except Exception as error:
@@ -203,9 +212,20 @@ async def _run_claimed(uid: str) -> None:
             async with asyncio.timeout(24):
                 outcome, digest = await _push(grant, user, filter_user_catalogs(user))
         except stremio.InvalidKey:
-            logger.warning("Stremio rejected the catalog push credential")
-            expire("stremio", grant)
-            outcome = "expired"
+            from app.services.stremio_renewal import renew_stremio_session
+            new_key = await renew_stremio_session(grant)
+            if new_key:
+                try:
+                    async with asyncio.timeout(24):
+                        outcome, digest = await _push(grant, user, filter_user_catalogs(user))
+                except Exception:
+                    logger.warning("Stremio rejected catalog push after renewal")
+                    expire("stremio", grant)
+                    outcome = "expired"
+            else:
+                logger.warning("Stremio rejected the catalog push credential")
+                expire("stremio", grant)
+                outcome = "expired"
         except Exception as error:
             logger.warning("Stremio catalog push failed: %s", type(error).__name__)
             outcome = "failed"

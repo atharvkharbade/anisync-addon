@@ -72,11 +72,27 @@
             {% if provider == 'stremio' or nuvio_config %}
             <fieldset id="{{ provider }}-credentials">
                 <legend class="visually-hidden">{{ label }} credentials</legend>
-                <p>
+                {% if provider == 'stremio' and not grant %}
+                <div class="mb-3" style="max-width: 28rem;">
+                    <button type="button" class="as-btn as-btn--primary w-100" id="stremio-web-login-btn">
+                        <img src="{{ static_asset('img/stremio.png') }}" width="20" height="20" alt="" aria-hidden="true">
+                        <span>Sign in with Stremio</span>
+                    </button>
+                    <p class="as-row-help mt-1 mb-0" style="font-size: var(--as-text-xs); color: var(--as-subtle-fg);">
+                        Quickest. AniSync receives an auth key, which can expire and ask you to sign in again.
+                    </p>
+                </div>
+                <div class="as-divider-row mb-3">
+                    <hr class="flex-grow-1 border-secondary opacity-25">
+                    <span class="text-secondary px-2" style="font-size: var(--as-text-xs);">or use email & password</span>
+                    <hr class="flex-grow-1 border-secondary opacity-25">
+                </div>
+                {% endif %}
+                <p class="as-row-help mb-3" style="font-size: var(--as-text-xs); color: var(--as-subtle-fg);">
                     {% if provider == 'stremio' %}
-                    AniSync sends your password once to Stremio. AniSync can read your library and update its own installed catalog names.
+                    Stored encrypted so AniSync can renew your Stremio auth key itself and the addon keeps working.
                     {% else %}
-                    Your password goes directly to Nuvio. AniSync receives a session so it can read your watch history and install the addon.
+                    Your password goes directly to Nuvio. Stored encrypted so AniSync can renew your session and the addon keeps working.
                     {% endif %}
                 </p>
                 <div id="{{ provider }}-email-login">
@@ -90,21 +106,7 @@
                         </button>
                     </div>
                 </div>
-                {% if provider == 'stremio' %}
-                <div id="stremio-key-login" hidden>
-                    <label for="stremio-auth-key">Stremio auth key</label>
-                    <div class="as-password-field">
-                        <input class="form-control as-input" id="stremio-auth-key" type="password" maxlength="4096" disabled>
-                        <button type="button" class="as-password-toggle" aria-label="Show auth key" title="Show auth key">
-                            <i class="fa-regular fa-eye" aria-hidden="true"></i>
-                        </button>
-                    </div>
-                </div>
-                <div class="as-auth-toggle-row">
-                    <button type="button" class="as-text-toggle" id="stremio-method-toggle">Sign in with an auth key instead</button>
-                </div>
-                {% endif %}
-                <button class="as-btn as-btn--primary mt-2" type="submit">{{ 'Reconnect' if grant else 'Sign in with ' ~ label }}</button>
+                <button class="as-btn as-btn--primary mt-2" type="submit">{{ 'Reconnect' if grant else 'Connect' }}</button>
             </fieldset>
             <fieldset id="{{ provider }}-profile-picker" hidden disabled>
                 <legend>{{ label }} profile</legend>
@@ -228,20 +230,12 @@
             get('stremio-pin').required = ask;
         }
         if (provider === 'stremio' && credentials) {
-            const methodToggle = get('stremio-method-toggle');
-            if (methodToggle) {
-                let keyed = false;
-                methodToggle.addEventListener('click', () => {
-                    keyed = !keyed;
-                    get('stremio-key-login').hidden = !keyed;
-                    get('stremio-email-login').hidden = keyed;
-                    get('stremio-email').disabled = keyed;
-                    password.disabled = keyed;
-                    get('stremio-auth-key').disabled = !keyed;
-                    get('stremio-auth-key').required = keyed;
-                    password.value = '';
-                    get('stremio-auth-key').value = '';
-                    methodToggle.textContent = keyed ? 'Use email and password instead' : 'Sign in with an auth key instead';
+            const webBtn = get('stremio-web-login-btn');
+            if (webBtn) {
+                webBtn.addEventListener('click', () => {
+                    const callback = window.location.origin + '/stremio-callback';
+                    const url = 'https://www.stremio.com/login?appName=AniSync&appCallback=' + encodeURIComponent(callback);
+                    window.location.href = url;
                 });
             }
             profile.addEventListener('change', updatePin);
@@ -266,10 +260,8 @@
                         pin.value = '';
                         await aniSync('/connect-stremio/profile', data);
                     } else {
-                        const key = get('stremio-auth-key');
-                        const data = key.disabled ? {email: get('stremio-email').value, password: password.value} : {auth_key: key.value};
+                        const data = {email: get('stremio-email').value, password: password.value};
                         password.value = '';
-                        key.value = '';
                         const result = await aniSync('/connect-stremio', data);
                         if (result.attempt) {
                             pending = result.attempt;

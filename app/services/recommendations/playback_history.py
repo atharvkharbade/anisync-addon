@@ -138,6 +138,10 @@ async def _fetch_stremio(grant: dict) -> PlaybackHistory:
     try:
         return stremio_rows(await stremio.datastore_get_library(grant["auth_key"]))
     except stremio.InvalidKey:
+        from app.services.stremio_renewal import renew_stremio_session
+        new_key = await renew_stremio_session(grant)
+        if new_key:
+            return stremio_rows(await stremio.datastore_get_library(new_key))
         expire("stremio", grant)
         raise
 

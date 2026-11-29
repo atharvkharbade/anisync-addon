@@ -1714,4 +1714,11 @@ body .form-switch .form-check-input:not(:checked) {
     text-decoration-color: #ffffff;
 }
 
+.as-divider-row {
+    display: flex;
+    align-items: center;
+    max-width: 28rem;
+}
+
+
 

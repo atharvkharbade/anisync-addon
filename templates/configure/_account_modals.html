@@ -87,13 +87,18 @@
                 <input class="form-control as-input mb-3" id="kitsu_login_username" name="username" form="connect-kitsu-form"
                        autocomplete="username" maxlength="320" required>
                 <label for="kitsu_login_password">Password</label>
-                <input class="form-control as-input" type="password" id="kitsu_login_password" name="password" form="connect-kitsu-form"
-                       autocomplete="current-password" maxlength="4096" required>
-                <p class="as-row-help">AniSync sends your password to Kitsu to get a sign-in token. AniSync never stores your password. If you signed up with Facebook, set a Kitsu password first.</p>
+                <div class="as-password-field mb-2">
+                    <input class="form-control as-input" type="password" id="kitsu_login_password" name="password" form="connect-kitsu-form"
+                           autocomplete="current-password" maxlength="4096" required>
+                    <button type="button" class="as-password-toggle" aria-label="Show password" title="Show password">
+                        <i class="fa-regular fa-eye" aria-hidden="true"></i>
+                    </button>
+                </div>
+                <p class="as-row-help">Your login is used directly with Kitsu to generate an authentication token. If you signed up with Facebook, set a Kitsu password first.</p>
             </div>
             <div class="modal-footer">
                 <button type="submit" class="as-btn as-btn--primary" form="connect-kitsu-form">
-                    {{ 'Reconnect' if kitsu_expired else 'Sign in' }}
+                    {{ 'Reconnect' if kitsu_expired else 'Connect' }}
                 </button>
             </div>
         </div>
