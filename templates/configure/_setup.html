@@ -17,17 +17,28 @@
             <legend>Starting lineup</legend>
             <div class="as-setup-grid">
                 {% for lineup in starter.lineups %}
-                <label class="as-setup-card">
-                    <span class="as-setup-option">
-                        <input type="radio" name="setup-lineup" value="{{ lineup.id }}"{% if lineup.id == 'balanced' %} checked{% endif %}>
-                        <strong>{{ lineup.label }}</strong>
-                        {% if lineup.id == 'balanced' %}<span class="as-setup-suggested">Suggested</span>{% endif %}
-                    </span>
-                    <span>{{ lineup.catalogs }} catalogs · {{ lineup.home }} on your home screen</span>
-                    <span class="as-row-help">
-                        {{ lineup.rows[:4] | map(attribute='label') | join(', ') }}
-                        {% if lineup.catalogs > 4 %} and {{ lineup.catalogs - 4 }} more{% endif %}
-                    </span>
+                <label class="as-setup-card as-setup-lineup-card">
+                    {% if lineup.posters %}
+                    <div class="as-setup-posters" aria-hidden="true">
+                        {% for poster in lineup.posters %}
+                        <div class="as-setup-poster-cell">
+                            <img src="{{ poster }}" alt="" loading="lazy" class="as-setup-poster-img" referrerpolicy="no-referrer">
+                        </div>
+                        {% endfor %}
+                    </div>
+                    {% endif %}
+                    <div class="as-setup-card-body">
+                        <span class="as-setup-option">
+                            <input type="radio" name="setup-lineup" value="{{ lineup.id }}"{% if lineup.id == 'balanced' %} checked{% endif %}>
+                            <strong>{{ lineup.label }}</strong>
+                            {% if lineup.id == 'balanced' %}<span class="as-setup-suggested">Suggested</span>{% endif %}
+                        </span>
+                        <span class="as-setup-counts">{{ lineup.catalogs }} catalogs · {{ lineup.home }} on your home screen</span>
+                        <span class="as-row-help">
+                            {{ lineup.rows[:4] | map(attribute='label') | join(', ') }}
+                            {% if lineup.catalogs > 4 %} and {{ lineup.catalogs - 4 }} more{% endif %}
+                        </span>
+                    </div>
                 </label>
                 {% endfor %}
             </div>

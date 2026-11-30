@@ -871,6 +871,89 @@ body .as-configure :is(.artwork-preview-panel, .guest-avatar-box) {
     border: 1px solid var(--as-hairline-strong);
     border-radius: 12px;
     cursor: pointer;
+    transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.as-setup-lineup-card {
+    padding: 0 !important;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    border-radius: 16px;
+    background: var(--as-card);
+    border: 1px solid var(--as-hairline-strong);
+    position: relative;
+}
+
+.as-setup-lineup-card:hover {
+    transform: translateY(-2px);
+    border-color: rgba(255, 255, 255, 0.25);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+}
+
+.as-setup-lineup-card:has(input:checked) {
+    background: var(--as-card);
+    border-color: var(--as-accent);
+    box-shadow: 0 0 0 1px var(--as-accent), 0 12px 32px rgba(255, 94, 91, 0.15);
+}
+
+.as-setup-posters {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    grid-template-rows: repeat(2, 1fr);
+    gap: 3px;
+    background: rgba(255, 255, 255, 0.04);
+    border-bottom: 1px solid var(--as-hairline-strong);
+    overflow: hidden;
+}
+
+.as-setup-poster-cell {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 460 / 645;
+    overflow: hidden;
+    background: rgba(255, 255, 255, 0.02);
+}
+
+.as-setup-poster-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center;
+    display: block;
+    opacity: 0.94;
+    transition: opacity 0.3s ease, transform 0.3s ease;
+}
+
+.as-setup-lineup-card:hover .as-setup-poster-img {
+    opacity: 1;
+}
+
+.as-setup-lineup-card .as-setup-card-body {
+    padding: 1.15rem 1.25rem 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    flex: 1;
+}
+
+.as-setup-lineup-card .as-setup-counts {
+    font-size: var(--as-text-sm, 0.875rem);
+    color: var(--as-fg);
+    font-weight: 500;
+}
+
+.as-setup-lineup-card .as-row-help {
+    font-size: var(--as-text-xs, 0.8125rem);
+    line-height: 1.45;
+    color: var(--as-muted-fg);
+}
+
+@media (max-width: 640px) {
+    .as-setup-posters {
+        grid-template-columns: repeat(6, 1fr);
+        grid-template-rows: 1fr;
+    }
 }
 
 .as-setup-card:has(input:checked) {
