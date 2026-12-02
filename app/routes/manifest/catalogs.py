@@ -1,8 +1,12 @@
 from app.lib.catalog_defaults import DISCOVERY_CATALOG_IDS
 from app.services.db.kitsu_grants import KITSU_CATALOGS, get_kitsu_grant
 from app.services.recommendations.slots import (
+    LEGACY_LIKED_ID,
+    LEGACY_LIKED_NAME,
     SLOT_IDS,
     STATIC_REC_IDS,
+    collapse_slot_ids,
+    live_row_names,
     normalize_slot_settings,
     read_or_assign_slots,
     slot_title,
@@ -158,6 +162,12 @@ CATALOGS = [
         "name": "Inspired by your Favorites",
         "extra": [{"name": "skip"}],
     },
+    {
+        "type": "anime",
+        "id": LEGACY_LIKED_ID,
+        "name": LEGACY_LIKED_NAME,
+        "extra": [{"name": "skip"}],
+    },
     *[
         {"type": "anime", "id": slot, "name": f"Recommendation Slot {index}", "extra": [{"name": "skip"}]}
         for index, slot in enumerate(SLOT_IDS, 1)
@@ -227,7 +237,7 @@ CATALOGS = [
     },
 ]
 
-REC_CATALOG_IDS = (*STATIC_REC_IDS, *SLOT_IDS)
+REC_CATALOG_IDS = (*STATIC_REC_IDS, LEGACY_LIKED_ID, *SLOT_IDS)
 
 def get_configured_catalog(cat: dict, catalog_configs: dict, catalog_shapes: dict, catalog_titles: dict, catalog_placements: dict) -> dict:
     c = cat.copy()
@@ -305,13 +315,18 @@ def filter_user_catalogs(user: dict) -> list[dict]:
     combine_enabled = user.get("combine_watchlists", False)
     slot_map = {}
     active_slots = ()
+    live_names = False
     if enable_recommendations:
         user = normalize_slot_settings(user)
         active_slots = visible_slot_ids(user)
         slot_map = read_or_assign_slots(user)
+        live_names = live_row_names(user.get("uid") or user.get("user_id"))
     user_catalogs = user.get("catalogs")
     if user_catalogs is not None:
         user_catalogs = [c if c != "anime_tracker_search" else "anisync_search" for c in user_catalogs]
+        if not live_names:
+            # Only the slots this user shows feed the fixed-name row; hidden ones must not switch it on.
+            user_catalogs = collapse_slot_ids([c for c in user_catalogs if c not in SLOT_IDS or c in active_slots])
 
     catalog_shapes = user.get("catalog_shapes", {}) or {}
     catalog_configs = user.get("catalog_configs", {}) or {}
@@ -320,7 +335,15 @@ def filter_user_catalogs(user: dict) -> list[dict]:
 
     def _configure(cat):
         cat_id = cat["id"]
+        if cat_id == LEGACY_LIKED_ID:
+            if live_names or not active_slots:
+                return None
+            # The fixed-name row stands in for the slots, so it wears the first slot's row settings.
+            configs = {**catalog_configs, cat_id: catalog_configs.get(active_slots[0]) or {}}
+            return get_configured_catalog(cat, configs, catalog_shapes, catalog_titles, catalog_placements)
         if cat_id in SLOT_IDS:
+            if not live_names:
+                return None
             row = slot_map.get(cat_id) or {}
             if cat_id not in active_slots or not row.get("items") or row.get("invalid"):
                 return None

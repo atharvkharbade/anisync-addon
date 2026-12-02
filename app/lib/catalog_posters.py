@@ -1,12 +1,13 @@
-"""A few poster thumbnails per Discover catalog, for the configure page's catalog list.
+"""What the configure page's catalog list shows for each row: Discover posters and rec row names.
 
-Read from the prefetched discovery cache only, so rendering never waits on an API.
-Adult titles are always left out: these are decorative previews, shown before the
-user's own filter applies.
+Discover posters come from the prefetched discovery cache only, so rendering never waits
+on an API. Adult titles are always left out: these are decorative previews, shown before
+the user's own filter applies.
 """
 
 from app.lib.catalog_defaults import DISCOVERY_CATALOG_IDS
 from app.lib.log import get_logger
+from app.lib.starter_lineups import CATALOG_EDITOR_ROWS
 from app.services.db import db
 
 logger = get_logger("catalog")
@@ -51,3 +52,66 @@ def discovery_poster_strips() -> dict[str, list[str]]:
     except Exception as error:
         logger.warning("Could not read catalog posters: %s", type(error).__name__)
     return strips
+
+
+# Shown until the first rebuild names a slot after one of the user's shows.
+UNNAMED_SLOT = "Because you watched a recent show"
+
+
+def recommendation_editor_rows(user: dict) -> tuple[bool, tuple]:
+    """The editor's rows with rec rows as the user's app will show them.
+
+    Users whose app re-reads row names get one row per slot, named after its show when it
+    has one. Everyone else gets the single fixed-name row their app keeps.
+    """
+    from app.services.recommendations.slots import (
+        LEGACY_LIKED_ID,
+        LEGACY_LIKED_NAME,
+        SLOT_IDS,
+        live_row_names,
+        slot_title,
+    )
+
+    if user.get("is_guest"):
+        return False, CATALOG_EDITOR_ROWS
+    live = live_row_names(user.get("uid"))
+    labels = {}
+    if live:
+        try:
+            from app.services.recommendations.cache import recommendations_cache_collection
+
+            cached = recommendations_cache_collection.find_one({"uid": str(user.get("uid"))}, {"slot_map": 1}) or {}
+            language = (user.get("title_language") or "english").lower()
+            for slot, row in (cached.get("slot_map") or {}).items():
+                title = slot_title(row, language) if row.get("items") and not row.get("invalid") else ""
+                if title and not (user.get("hide_nsfw", True) and row.get("is_adult")):
+                    labels[slot] = f"Because you {row.get('verb') or 'watched'} {title}"
+        except Exception as error:
+            logger.warning("Could not read recommendation row names: %s", type(error).__name__)
+    rows = []
+    for item_id, name, source in CATALOG_EDITOR_ROWS:
+        if item_id in SLOT_IDS:
+            if live:
+                rows.append((item_id, labels.get(item_id, UNNAMED_SLOT), source))
+            elif item_id == SLOT_IDS[0]:
+                rows.append((LEGACY_LIKED_ID, LEGACY_LIKED_NAME, source))
+            continue
+        rows.append((item_id, name, source))
+    return live, tuple(rows)
+
+
+def collapse_editor_slots(user: dict) -> dict:
+    """Saved slot choices, folded into the single fixed-name row the editor shows."""
+    from app.services.recommendations.slots import LEGACY_LIKED_ID, SLOT_IDS, collapse_slot_ids
+
+    user = dict(user)
+    configs = dict(user.get("catalog_configs") or {})
+    if SLOT_IDS[0] in configs:
+        configs[LEGACY_LIKED_ID] = configs[SLOT_IDS[0]]
+    user["catalog_configs"] = configs
+    shown = SLOT_IDS[: user.get("rec_item_slots") or 2]
+    if user.get("catalogs") is not None:
+        user["catalogs"] = collapse_slot_ids([c for c in user["catalogs"] if c not in SLOT_IDS or c in shown])
+    if user.get("catalogs_order") is not None:
+        user["catalogs_order"] = collapse_slot_ids(user["catalogs_order"])
+    return user

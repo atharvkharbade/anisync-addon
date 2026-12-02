@@ -255,9 +255,14 @@ body .modal-content :is(.modal-header, .modal-footer) {
     align-items: start;
 }
 
-.as-sidebar {
+/* The menu scrolls with the page; only Save and the reinstall card stay pinned. A sticky
+   menu taller than the window jumped whenever a section grew (opening Advanced, say). */
+.as-sidebar { align-self: stretch; }
+.as-sidebar-save {
     position: sticky;
     top: 1rem;
+    z-index: 1;
+    background: var(--as-bg);
 }
 
 .as-nav-group + .as-nav-group {
@@ -650,8 +655,9 @@ body .as-list-row:hover {
 .as-chip span {
     display: inline-flex;
     align-items: center;
-    padding: .4rem .75rem;
-    min-height: 44px;
+    padding: .25rem .7rem;
+    min-height: 32px;
+    font-size: var(--as-text-sm);
     border: 1px solid var(--as-hairline-strong);
     border-radius: 999px;
 }
@@ -2298,3 +2304,16 @@ body .as-number-unit .as-input { width: 5.5rem; min-height: 38px; height: 38px; 
 }
 #recommendations-options { margin-top: .9rem; border-top: 1px solid var(--as-hairline); padding-top: .9rem; }
 .as-aux-note { margin: .25rem .25rem 1rem; }
+/* Bootstrap floats legends and clears only the next sibling; a hidden input there left the
+   genre chips squeezed into a zero-width column beside the legend. */
+.as-section fieldset > legend { float: none; }
+#recommendations-options #gemini-key-section {
+    margin-top: .9rem;
+    padding-top: .9rem;
+    border-top: 1px solid var(--as-hairline);
+}
+/* AI provider and its key read as one group: label, dropdown, then the key field below. */
+.as-ai-provider { margin-top: .9rem; }
+.as-ai-provider + .as-key-field { margin-top: .4rem; }
+.as-key-label { display: block; margin-bottom: .4rem; font-weight: 600; font-size: var(--as-text-sm); }
+body .as-ai-provider .as-select { width: 100%; min-height: 38px; height: 38px; padding-block: .3rem; font-size: var(--as-text-sm); margin: 0 !important; }

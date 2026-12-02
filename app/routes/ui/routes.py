@@ -9,7 +9,7 @@ from quart import flash, make_response, redirect, render_template, request, sess
 from app.api import nuvio
 from app.lib.addon_url import manifest_url as build_manifest_url
 from app.lib.catalog_defaults import DISCOVERY_CATALOG_IDS, new_episode_badge_enabled
-from app.lib.catalog_posters import discovery_poster_strips
+from app.lib.catalog_posters import collapse_editor_slots, discovery_poster_strips, recommendation_editor_rows
 from app.lib.log import get_logger
 from app.lib.notices import (
     GUEST_SETTINGS_NOTICE,
@@ -275,6 +275,9 @@ async def configure(user_id: str = ""):
     starter_eligible = session.pop(CONFIGURE_STARTER, None) == str(uid)
     configure_user = normalize_slot_settings(user, for_configure=True)
     catalog_editor_visible = has_catalog_editor(user, kitsu_connected)
+    rec_live_names, catalog_rows = recommendation_editor_rows(configure_user) if catalog_editor_visible else (False, CATALOG_EDITOR_ROWS)
+    if catalog_editor_visible and not rec_live_names:
+        configure_user = collapse_editor_slots(configure_user)
     starter = None
     if catalog_editor_visible:
         starter = build_starter_lineups(
@@ -304,7 +307,8 @@ async def configure(user_id: str = ""):
                 (grant or {}).get("login_enabled") for grant in playback_grants.values()
             ),
             catalog_editor_visible=catalog_editor_visible,
-            catalog_editor_rows=CATALOG_EDITOR_ROWS,
+            catalog_editor_rows=catalog_rows,
+            rec_live_names=rec_live_names,
             catalog_posters=discovery_poster_strips() if catalog_editor_visible else {},
             catalog_title_languages=CATALOG_TITLE_LANGUAGES,
             tracker_claim=pending_tracker_claim(session, user),

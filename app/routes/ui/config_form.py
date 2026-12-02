@@ -156,6 +156,10 @@ def _catalog_form_changes(user, form, edit_kitsu):
         posted = json.loads(form.get("catalog_configs") or "{}")
     except (ValueError, TypeError):
         posted = {}
+    if isinstance(posted, dict) and isinstance(posted.get(LEGACY_LIKED_ID), dict):
+        # The fixed-name row stands in for every slot, so its settings are theirs.
+        for slot in SLOT_IDS:
+            posted.setdefault(slot, posted[LEGACY_LIKED_ID])
     if isinstance(posted, dict):
         for catalog_id, prefs in posted.items():
             if catalog_id in possible and isinstance(prefs, dict):

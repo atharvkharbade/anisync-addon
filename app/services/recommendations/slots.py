@@ -16,7 +16,10 @@ SLOT_IDS = ("anisync_item_1", "anisync_item_2", "anisync_item_3")
 LEGACY_LIKED_ID = "anisync_liked"
 STATIC_REC_IDS = ("anisync_rec", "anisync_loved")
 REC_ROUTE_IDS = (*STATIC_REC_IDS, *SLOT_IDS, LEGACY_LIKED_ID)
-SLOT_LIFETIME = timedelta(days=5)
+LEGACY_LIKED_NAME = "More from your Watchlist"
+# Named rows rotate about once a day. A little under 24 hours, so the daily rebuild's
+# catalog push always lands on a row that is due for a new show.
+SLOT_LIFETIME = timedelta(hours=20)
 OBSOLETE_CACHE_FIELDS = (
     "item_items",
     "item_seed_title",
@@ -40,6 +43,37 @@ def slot_count(value) -> int:
         return max(1, min(3, int(value)))
     except ValueError:
         return 2
+
+
+def live_row_names(uid) -> bool:
+    """Whether the user's app re-reads AniSync's row names after install.
+
+    Stremio only learns new names when AniSync pushes them to a linked account; Nuvio
+    re-reads the manifest URL on its own. Everyone else keeps the names from install day,
+    so they get one row with a fixed name instead of rows named after a show.
+    """
+    if not uid:
+        return False
+    from app.services.db.install_links import STREMIO_ELIGIBLE
+    from app.services.db.playback_grants import grants
+
+    try:
+        if grants("stremio").find_one({"_id": str(uid), **STREMIO_ELIGIBLE}, {"_id": 1}):
+            return True
+        return bool(grants("nuvio").find_one({"_id": str(uid), "expired": {"$ne": True}}, {"_id": 1}))
+    except Exception:
+        return False
+
+
+def collapse_slot_ids(catalogs: list[str]) -> list[str]:
+    """Show the slot rows as the single fixed-name row, where the first slot sat."""
+    collapsed = []
+    for catalog in catalogs:
+        if catalog in SLOT_IDS or catalog == LEGACY_LIKED_ID:
+            catalog = LEGACY_LIKED_ID
+        if catalog not in collapsed:
+            collapsed.append(catalog)
+    return collapsed
 
 
 def expand_slot_ids(catalogs: list[str], slots: tuple[str, ...]) -> list[str]:

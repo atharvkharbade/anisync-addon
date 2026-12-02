@@ -22,6 +22,7 @@ from app.services.recommendations.slots import (
     LEGACY_LIKED_ID,
     SLOT_IDS,
     normalize_slot_settings,
+    read_or_assign_slots,
     slot_count,
     union_slot_items,
     visible_slot_ids,
@@ -59,10 +60,12 @@ async def handle_recommendations_catalog(user, user_id, catalog_type, catalog_id
         user = normalize_slot_settings(user)
         metas = [item for item in row.get("items") or [] if matches_filters(item, user)]
     elif catalog_id == LEGACY_LIKED_ID:
-        slot_map = cache.get("slot_map") or {}
+        user = normalize_slot_settings(user)
+        # Apps that keep install-day row names never fetch the manifest again, so this row
+        # does the daily slot rotation itself rather than waiting for a manifest build.
+        slot_map = (read_or_assign_slots(user) if cache else {}) or cache.get("slot_map") or {}
         if cache.get("slots_ever_assigned") or slot_map:
             alias_union = True
-            user = normalize_slot_settings(user)
             rows = []
             for slot in visible_slot_ids(user):
                 row = slot_map.get(slot) or {}

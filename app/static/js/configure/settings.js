@@ -126,7 +126,7 @@
             if (catId === 'anisync_search') {
                 return ['default', 'score', 'release_date'];
             }
-            if ((['anisync_rec', 'anisync_loved'].includes(catId) || catId.startsWith('anisync_item_'))) {
+            if ((['anisync_rec', 'anisync_loved', 'anisync_liked'].includes(catId) || catId.startsWith('anisync_item_'))) {
                 return ['default', 'score', 'release_date', 'episodes', 'title'];
             }
             if (['anisync_top_airing', 'anisync_seasonal', 'anisync_schedule'].includes(catId)) {
@@ -308,7 +308,7 @@
             const nameInput = document.getElementById('modalInputTitle');
             if (nameInput) {
                 const currentName = (cfg.title !== undefined && cfg.title !== null && cfg.title.trim() !== '') ? cfg.title.trim() : defName;
-                nameInput.disabled = catId.startsWith('anisync_item_');
+                nameInput.disabled = catId.startsWith('anisync_item_') || catId === 'anisync_liked';
                 nameInput.value = currentName;
                 nameInput.placeholder = defName;
             }
@@ -1566,7 +1566,7 @@
             const recItems = document.querySelectorAll('.catalog-order-item[data-source="rec"]');
             recItems.forEach(item => {
                 const cb = item.querySelector('.catalog-checkbox');
-                const isSlot = item.dataset.id.startsWith('anisync_item_');
+                const isSlot = item.dataset.id.startsWith('anisync_item_') || item.dataset.id === 'anisync_liked';
                 if (!enableRecs) {
                     item.classList.add("d-none");
                     if (cb && !isSlot) cb.checked = false;
