@@ -17,7 +17,7 @@
         {% set enabled = user.get(id ~ '_enabled', true) %}
         {% set reconnect = id == 'simkl' and connected and simkl_reconnect_needed %}
         {% set activity = (user.get('last_sync') or {}).get(id) %}
-        <article class="as-card{% if not connected %} as-account-disconnected{% endif %}">
+        <article class="as-card as-account-card{% if not connected %} as-account-disconnected{% endif %}" data-provider="{{ id }}">
             <header class="as-account-head">
                 {% if logo %}<img src="{{ logo }}" width="32" height="32" alt="">{% else %}<span class="as-account-icon" aria-hidden="true"><i class="fa-solid fa-paw"></i></span>{% endif %}
                 <div>
@@ -61,19 +61,19 @@
             <div class="as-account-actions">
                 {% if id == 'kitsu' %}
                     {% if not connected or expired %}
-                    <button type="button" class="as-btn" data-bs-toggle="modal" data-bs-target="#kitsuLoginModal">
+                    <button type="button" class="as-btn as-btn--connect" data-bs-toggle="modal" data-bs-target="#kitsuLoginModal">
                         {{ 'Reconnect' if expired else 'Connect' }}
                     </button>
                     {% endif %}
                     {% if connected %}
-                    <button type="submit" class="as-btn" form="disconnect-kitsu-form">Disconnect</button>
+                    <button type="submit" class="as-btn as-btn--disconnect" form="disconnect-kitsu-form">Disconnect</button>
                     {% endif %}
                 {% else %}
-                    <a class="as-btn" href="{{ url_for('auth.authorize_' ~ id, intent='link' if playback_owner else 'signin') }}">
+                    <a class="as-btn as-btn--connect" href="{{ url_for('auth.authorize_' ~ id, intent='link' if playback_owner else 'signin') }}">
                         {{ 'Reconnect' if connected else 'Connect' }}
                     </a>
                     {% if connected %}
-                    <button type="button" class="as-btn" onclick='disconnectTracker({{ url_for("auth.disconnect_" ~ id)|tojson }}, {{ label|tojson }})'>Disconnect</button>
+                    <button type="button" class="as-btn as-btn--disconnect" onclick='disconnectTracker({{ url_for("auth.disconnect_" ~ id)|tojson }}, {{ label|tojson }})'>Disconnect</button>
                     {% endif %}
                 {% endif %}
             </div>

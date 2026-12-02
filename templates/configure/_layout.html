@@ -33,7 +33,7 @@
                 </h3>
                 <p class="as-row-help">
                     {% if user.get('is_guest') %}
-                    <span role="status">Preferences are limited in Guest Mode. {{ guest_settings_notice or "Connect a tracker to sign in to your settings." }}</span> Connect a tracker or sign in with Stremio or Nuvio in Accounts for personalized recommendations.
+                    <span role="status">Preferences are limited in Guest Mode. {{ guest_settings_notice or "Connect a tracker to sign in to your settings." }}</span> A tracker, Stremio or Nuvio account also unlocks personalized recommendations.
                     {% else %}
                     Manage your tracking connections, catalogs, and addon preferences.
                     {% endif %}

@@ -105,6 +105,7 @@ function switchTab(section, {historyEntry = true, focus = false} = {}) {
     activeSection = section;
     const shell = document.getElementById('settings-shell');
     shell.dataset.mobileMenu = 'false';
+    shell.dataset.section = section;
     shell.closest('.as-configure').classList.add('as-in-section');
     updateBottomBar();
     buttons.forEach(button => {

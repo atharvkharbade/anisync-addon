@@ -1,12 +1,12 @@
 :root[data-bs-theme="dark"] {
-    /* OLED canvas and neutral surfaces */
-    --as-bg: #000;
-    --as-surface: #0d0d0d;
-    --as-card: #0d0d0d;
-    --as-elevated: #161616;
-    --as-popover: #121212;
-    --as-muted: #1b1b1b;
-    --as-hover: #252525;
+    /* Charcoal canvas and neutral surfaces */
+    --as-bg: #0d0d0d;
+    --as-surface: #141416;
+    --as-card: #141416;
+    --as-elevated: #1a1a1d;
+    --as-popover: #18181b;
+    --as-muted: #1f1f23;
+    --as-hover: #2a2a2f;
 
     /* Foreground colors */
     --as-fg: #f4f4f4;
@@ -17,13 +17,13 @@
     --as-hairline: rgba(255, 255, 255, 0.08);
     --as-hairline-strong: rgba(255, 255, 255, 0.16);
 
-    /* White actions and selections */
-    --as-primary: #fafafa;
-    --as-primary-fg: #0a0a0a;
+    /* One cyan accent: primary actions, selection, focus. Everything else stays neutral. */
+    --as-primary: #38bdf8;
+    --as-primary-fg: #0b1220;
     --as-accent: var(--as-primary);
-    --as-accent-bright: #fff;
-    --as-accent-soft: rgba(255, 255, 255, 0.12);
-    --as-accent-border: rgba(255, 255, 255, 0.38);
+    --as-accent-bright: #7dd3fc;
+    --as-accent-soft: rgba(56, 189, 248, 0.12);
+    --as-accent-border: rgba(56, 189, 248, 0.45);
 
     /* Semantic Status */
     --as-ok: #34d399;
@@ -47,15 +47,15 @@
 
     /* Bootstrap 5.3 Dark Mode Overrides (CRITICAL: --bs-secondary-rgb fixes site-wide AA contrast) */
     --bs-body-bg: var(--as-bg);
-    --bs-body-bg-rgb: 0, 0, 0;
+    --bs-body-bg-rgb: 13, 13, 13;
     --bs-body-color: var(--as-fg);
     --bs-body-color-rgb: 244, 244, 244;
     --bs-secondary-color: var(--as-muted-fg);
     --bs-secondary-color-rgb: 170, 170, 170;
     --bs-secondary-rgb: 170, 170, 170;
     --bs-border-color: var(--as-hairline);
-    --bs-primary-rgb: 244, 244, 244;
-    --bs-info-rgb: 212, 212, 212;
+    --bs-primary-rgb: 56, 189, 248;
+    --bs-info-rgb: 125, 211, 252;
     --bs-link-color: var(--as-fg);
     --bs-link-color-rgb: 244, 244, 244;
     --bs-link-hover-color: #fff;
@@ -292,7 +292,7 @@ body .modal-content :is(.modal-header, .modal-footer) {
     text-align: center;
 }
 
-.as-nav-item.is-active > i,
+.as-nav-item.is-active > i { color: var(--as-accent); }
 .as-section-icon { color: var(--as-fg); }
 
 .as-nav-item:hover {
@@ -300,8 +300,8 @@ body .modal-content :is(.modal-header, .modal-footer) {
 }
 
 .as-nav-item.is-active {
-    background: var(--as-muted);
-    border-color: var(--as-hairline-strong);
+    background: var(--as-accent-soft);
+    border-color: var(--as-accent-border);
     color: var(--as-fg);
 }
 
@@ -398,6 +398,11 @@ body .modal-content :is(.modal-header, .modal-footer) {
 
     .as-bottom-bar .as-save-status {
         margin: 0 auto 0 0;
+    }
+
+    /* The fixed bar sits over the page end; keep the footer clear of it. */
+    body:has(.as-bottom-bar) footer {
+        padding-bottom: calc(5rem + env(safe-area-inset-bottom)) !important;
     }
 }
 
@@ -646,7 +651,7 @@ body .as-list-row:hover {
 }
 
 .as-chip input:checked + span {
-    background: #fafafa;
+    background: var(--as-accent);
     color: var(--as-primary-fg);
 }
 
@@ -894,7 +899,7 @@ body .as-configure :is(.artwork-preview-panel, .guest-avatar-box) {
 .as-setup-lineup-card:has(input:checked) {
     background: var(--as-card);
     border-color: var(--as-accent);
-    box-shadow: 0 0 0 1px var(--as-accent), 0 12px 32px rgba(255, 94, 91, 0.15);
+    box-shadow: 0 0 0 1px var(--as-accent);
 }
 
 .as-setup-posters {
@@ -1501,9 +1506,9 @@ body .as-card--danger {
     width: 26px;
     height: 26px;
     border-radius: 50%;
-    background: rgba(255, 94, 91, 0.12);
-    border: 1px solid rgba(255, 94, 91, 0.3);
-    color: #ff5e5b;
+    background: var(--as-accent-soft);
+    border: 1px solid var(--as-accent-border);
+    color: var(--as-accent);
     font-size: 0.75rem;
     font-weight: 700;
     flex-shrink: 0;
@@ -1612,7 +1617,7 @@ body .as-card--danger {
         width: 72px;
         height: 72px;
         border-radius: 16px;
-        box-shadow: 0 8px 24px rgba(255, 94, 91, 0.16);
+        box-shadow: 0 8px 24px rgba(56, 189, 248, 0.16);
     }
 
     .as-landing h1 {
@@ -1652,9 +1657,9 @@ body .as-card--danger {
         font-size: 1.1rem;
         font-weight: 700;
         border-radius: 50%;
-        background: rgba(255, 94, 91, 0.15);
-        color: #ff5e5b;
-        border: 1.5px solid rgba(255, 94, 91, 0.4);
+        background: var(--as-accent-soft);
+        color: var(--as-accent);
+        border: 1.5px solid var(--as-accent-border);
         flex-shrink: 0;
     }
 

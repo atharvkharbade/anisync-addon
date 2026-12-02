@@ -30,7 +30,7 @@
     {% if playback_guest %}<p>Sign in with Stremio or Nuvio to get recommendations.</p>{% endif %}
     {% for provider, label in playback_providers|default([('stremio', 'Stremio'), ('nuvio', 'Nuvio')]) %}
     {% set grant = (playback_grants|default({})).get(provider) %}
-    <details class="as-playback-provider" {% if grant %}open{% endif %}>
+    <details class="as-playback-provider" data-provider="{{ provider }}" {% if grant %}open{% endif %}>
         <summary>
             {% if provider == 'stremio' %}
             <img src="{{ static_asset('img/stremio.png') }}" class="as-playback-icon as-stremio-icon" alt="" aria-hidden="true">
