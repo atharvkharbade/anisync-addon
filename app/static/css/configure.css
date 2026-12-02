@@ -338,7 +338,13 @@ body .modal-content :is(.modal-header, .modal-footer) {
     font-size: 1.5rem;
     font-weight: 650;
     line-height: 1.3;
-    margin: 0 0 1rem;
+    margin: 0 0 .25rem;
+}
+
+.as-section-desc {
+    color: var(--as-muted-fg);
+    font-size: var(--as-text-sm);
+    margin: 0 0 1.25rem;
 }
 
 .as-section[hidden],
@@ -2202,3 +2208,93 @@ body .form-switch .form-check-input:not(:checked) {
 
 
 
+
+/* Options card: several switches in one card, split by hairlines. */
+.as-options-card > .as-row + .as-row,
+.as-options-card > .as-btn + .as-row,
+.as-options-card > :is(p, div, details) + .as-row,
+.as-options-card > .as-row + :is(details, .as-key-field),
+.as-options-card details > .as-row + .as-row,
+.as-options-card details > summary + .as-row {
+    border-top: 1px solid var(--as-hairline);
+    padding-top: .9rem;
+    margin-top: .9rem;
+}
+.as-options-card details > summary + .as-row { border-top: 0; margin-top: .25rem; }
+.as-options-card > .as-btn { margin-top: .25rem; }
+
+/* Poster thumbnails on Discover catalog rows. */
+.as-catalog-strip {
+    display: flex;
+    gap: 4px;
+    flex-shrink: 0;
+}
+.as-catalog-strip img {
+    width: 30px;
+    height: 42px;
+    object-fit: cover;
+    border-radius: 4px;
+    background: var(--as-muted);
+    border: 1px solid var(--as-hairline);
+}
+.catalog-order-item:has(.catalog-checkbox:not(:checked)) .as-catalog-strip { opacity: .35; filter: grayscale(1); }
+@media (max-width: 576px) {
+    .as-catalog-strip img { width: 26px; height: 36px; }
+}
+
+/* Reinstall callout in the sidebar. */
+.as-reinstall--card {
+    margin-top: .75rem;
+    padding: .75rem .85rem;
+    font-size: var(--as-text-sm);
+}
+.as-reinstall--card p { margin: 0 0 .35rem; }
+.as-reinstall-title { font-weight: 650; }
+.as-reinstall-text { color: var(--as-fg); opacity: .85; font-size: var(--as-text-xs); }
+.as-reinstall-button {
+    width: 100%;
+    margin-top: .4rem;
+    background: transparent;
+    border-color: var(--as-warn-border);
+    color: var(--as-warn-fg);
+}
+.as-reinstall-button:hover { background: var(--as-warn-bg); color: var(--as-warn-fg); }
+
+/* Compact setting rows: label and help on the left, a small control on the right. */
+.as-section > .as-card, .as-section > .as-advanced, .as-artwork-controls { container-type: inline-size; }
+.as-field-row { align-items: center; }
+.as-field-label { flex: 1 1 auto; min-width: 0; margin: 0; }
+.as-field-note { margin-top: .2rem; font-size: var(--as-text-xs); opacity: .85; }
+.as-field-control { flex: 0 0 auto; width: 15rem; max-width: 100%; }
+body .as-field-control .as-select {
+    width: 100%;
+    margin: 0 !important;
+    min-height: 38px;
+    height: 38px;
+    padding-block: .3rem;
+    font-size: var(--as-text-sm);
+}
+.as-field-control .as-stepper { justify-content: flex-end; }
+.as-number-unit { display: flex; align-items: center; gap: .5rem; justify-content: flex-end; }
+body .as-number-unit .as-input { width: 5.5rem; min-height: 38px; height: 38px; text-align: right; }
+.as-number-unit span { color: var(--as-muted-fg); }
+@container (max-width: 34rem) {
+    .as-field-row { flex-direction: column; align-items: stretch; gap: .5rem; }
+    .as-field-control { width: 100%; }
+    .as-field-control .as-stepper, .as-number-unit { justify-content: flex-start; }
+}
+
+/* A row group that sits inside another card, without its own card chrome. */
+.as-options-flat { padding: 0; }
+.as-options-nested { margin-top: .9rem; }
+.as-key-field { max-width: 32rem; margin-top: .75rem; }
+.as-card-foot { margin: .9rem 0 0; padding-top: .9rem; border-top: 1px solid var(--as-hairline); }
+
+.as-options-card :is(#recommendations-options, #ai-recommendations-options) > .as-row:not(:first-child),
+.as-options-card #recommendations-options > .as-advanced {
+    border-top: 1px solid var(--as-hairline);
+    padding-top: .9rem;
+    margin-top: .9rem;
+}
+#recommendations-options { margin-top: .9rem; border-top: 1px solid var(--as-hairline); padding-top: .9rem; }
+.as-aux-note { margin: .25rem .25rem 1rem; }

@@ -125,6 +125,11 @@ function switchTab(section, {historyEntry = true, focus = false} = {}) {
 
     const heading = document.getElementById('settings-heading');
     heading.textContent = buttons[position].dataset.label;
+    const description = document.getElementById('settings-description');
+    if (description) {
+        description.textContent = buttons[position].dataset.description || '';
+        description.hidden = !description.textContent;
+    }
     for (const [offset, id, arrow] of [[-1, 'settings-previous', '‹'], [1, 'settings-next', '›']]) {
         const button = document.getElementById(id);
         const neighbor = buttons[position + offset];

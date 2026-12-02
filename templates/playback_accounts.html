@@ -22,7 +22,7 @@
 
 {% macro watched_notice() %}
 {% if playback_grants|default({}) %}
-    <p>If you turn on watched marks, AniSync adds watched marks to your Stremio library / Nuvio profile from your trackers. It doesn't remove marks, but if you change the same title in Stremio at the same moment, one of the two changes can be lost.</p>
+    <p class="as-row-help as-aux-note">If you turn on watched marks, AniSync adds watched marks to your Stremio library / Nuvio profile from your trackers. It doesn't remove marks, but if you change the same title in Stremio at the same moment, one of the two changes can be lost.</p>
     {% endif %}
 {% endmacro %}
 

@@ -1,22 +1,20 @@
-{% from "configure/_macros.html" import setting_select, preference_switch %}
+{% from "configure/_macros.html" import setting_select, preference_switch, select_row, field_row %}
 <section class="anisync-tab-pane as-section" id="tab-recommendations" aria-labelledby="tab-btn-recommendations">
     {% if not user.get('is_guest') %}
-    <div class="as-card">
-        <h2 class="fw-semibold mb-3"><i
-                class="fa-solid fa-wand-magic-sparkles as-section-icon me-2" aria-hidden="true"></i>Recommendations</h2>
+    <div class="as-card as-options-card">
 
         {{ preference_switch('enable_recommendations', 'Show recommendations', 'Show anime picks based on what you watch.', user.get('enable_recommendations', false)) }}
 
         <!-- Recommendations Sub-Options (only visible when enabled) -->
         <div id="recommendations-options" {% if not user.get('enable_recommendations', False) %}style="display: none;"{% endif %}>
-            <label for="rec_item_slots" class="form-label">Because you watched rows</label>
+            {% call field_row('rec_item_slots', '“Because you watched” rows', 'Named after shows you recently loved or finished, like “Because you watched Frieren”.') %}
             <div class="as-stepper">
                 <button type="button" class="as-btn as-icon-btn" data-rec-step="-1" aria-label="Fewer recommendation rows">−</button>
                 <input type="number" id="rec_item_slots" name="rec_item_slots" min="1" max="3"
                        value="{{ user.get('rec_item_slots', 2) }}" class="form-control as-input">
                 <button type="button" class="as-btn as-icon-btn" data-rec-step="1" aria-label="More recommendation rows">+</button>
             </div>
-            <p class="as-row-help">Rows are named after shows you recently loved or finished. Example: Because you watched Frieren.</p>
+            {% endcall %}
             {{ preference_switch('recommend-top-picks', 'Top Picks for You', 'Show the row of anime ranked for you.', false) }}
 
             {{ preference_switch('recommendations_filter_watched', 'Hide shows already on my lists', 'Keep titles from your tracker lists out of your recommendations.', user.get('recommendations_filter_watched', true)) }}
@@ -41,26 +39,21 @@
                 {% endfor %}
 
             <!-- AI Recommendations Section -->
-            <div id="gemini-key-section" style="margin-top: 1.5rem;">
+            <div id="gemini-key-section" class="as-options-card as-options-flat">
                 {{ preference_switch('enable_ai_recommendations', 'AI ranking (optional)', 'Use your own API key to reorder picks. Your provider may charge for requests.', user.get('enable_ai_recommendations', user.get('gemini_api_key') or user.get('deepseek_api_key'))) }}
 
                 <!-- AI Provider & Key Options (only visible when enabled) -->
                 <div id="ai-recommendations-options" class="mt-3" {% if not user.get('enable_ai_recommendations', True if (user.get('gemini_api_key') or user.get('deepseek_api_key')) else False) %}style="display: none;"{% endif %}>
                     <!-- AI Provider Choice -->
-                    <div class="mb-3" style="max-width: 320px;">
-                        <label for="ai_provider" class="form-label small fw-semibold text-secondary mb-1 d-flex align-items-center">
-                            AI Provider
-                        </label>
-                        {% set cur_ai_provider = (user.get('ai_provider') or 'gemini')|lower %}
-                        {% if cur_ai_provider not in ['gemini', 'deepseek'] %}{% set cur_ai_provider = 'gemini' %}{% endif %}
-                        {{ setting_select('ai_provider', 'AI provider', cur_ai_provider, [
-                            ('gemini', 'Google Gemini'),
-                            ('deepseek', 'DeepSeek')
-                        ]) }}
-                    </div>
+                    {% set cur_ai_provider = (user.get('ai_provider') or 'gemini')|lower %}
+                    {% if cur_ai_provider not in ['gemini', 'deepseek'] %}{% set cur_ai_provider = 'gemini' %}{% endif %}
+                    {{ select_row('ai_provider', 'AI provider', none, cur_ai_provider, [
+                        ('gemini', 'Google Gemini'),
+                        ('deepseek', 'DeepSeek')
+                    ]) }}
 
                     <!-- Google Gemini Key Container -->
-                    <div id="gemini-provider-container" class="{% if cur_ai_provider != 'gemini' %}d-none{% endif %}">
+                    <div id="gemini-provider-container" class="as-key-field {% if cur_ai_provider != 'gemini' %}d-none{% endif %}">
                         <div class="gemini-input-wrapper position-relative">
                             <label class="visually-hidden" for="gemini_api_key">Gemini API key</label>
                             <input type="password" id="gemini_api_key" name="gemini_api_key" class="gemini-input"
@@ -100,7 +93,7 @@
                     </div>
 
                     <!-- DeepSeek Key Container -->
-                    <div id="deepseek-provider-container" class="{% if cur_ai_provider != 'deepseek' %}d-none{% endif %}">
+                    <div id="deepseek-provider-container" class="as-key-field {% if cur_ai_provider != 'deepseek' %}d-none{% endif %}">
                         <div class="gemini-input-wrapper position-relative">
                             <label class="visually-hidden" for="deepseek_api_key">DeepSeek API key</label>
                             <input type="password" id="deepseek_api_key" name="deepseek_api_key" class="gemini-input"

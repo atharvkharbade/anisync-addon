@@ -47,8 +47,17 @@
         ('Content', [('catalogs', 'Catalogs', 'fa-layer-group'), ('recommendations', 'Recommendations', 'fa-wand-magic-sparkles')]),
         ('Watching', [('tracking', 'Tracking & Sync', 'fa-rotate')]),
         ('Look', [('metadata', 'Metadata', 'fa-sliders'), ('artwork', 'Artwork', 'fa-palette')]),
-        ('', [('install', 'Install', 'fa-download')])
+        ('Finish', [('install', 'Install', 'fa-download')])
     ) %}
+    {% set section_descriptions = {
+        'accounts': 'Connect the trackers and apps AniSync syncs with.',
+        'catalogs': 'Choose which rows appear on your home screen, and in what order.',
+        'recommendations': 'Personal picks based on what you watch.',
+        'tracking': 'How watch progress is sent back to your trackers.',
+        'metadata': 'Titles, descriptions and episode details shown in your app.',
+        'artwork': 'Posters, backgrounds and logos.',
+        'install': 'Add AniSync to Stremio or Nuvio.',
+    } %}
     <div class="as-shell" id="settings-shell">
         <aside class="as-sidebar" id="settings-menu">
             <label for="settings-search" class="visually-hidden">Search settings</label>
@@ -61,7 +70,7 @@
                 <div class="as-nav-group">
                     {% if group %}<p class="as-nav-group-label">{{ group }}</p>{% endif %}
                     {% for id, title, icon in items %}
-                    <button type="button" class="as-nav-item" data-tab="{{ id }}" data-label="{{ title }}" id="tab-btn-{{ id }}"
+                    <button type="button" class="as-nav-item" data-tab="{{ id }}" data-label="{{ title }}" data-description="{{ section_descriptions.get(id, '') }}" id="tab-btn-{{ id }}"
                             aria-controls="tab-{{ id }}">
                         <i class="fa-solid {{ icon }}" aria-hidden="true"></i> {{ title }}
                         {% if id == 'accounts' and simkl_reconnect_needed %}
@@ -75,7 +84,11 @@
             <div class="as-sidebar-save">
                 <button type="button" class="as-btn as-btn--primary" data-preferences-save>Save</button>
                 <p class="as-save-status" data-save-status role="status"></p>
-                <div class="as-reinstall" data-reinstall-banner role="status" hidden><button type="button" class="as-reinstall-action" data-open-install>Reinstall needed</button></div>
+                <div class="as-reinstall as-reinstall--card" data-reinstall-banner role="status" hidden>
+                    <p class="as-reinstall-title"><i class="fa-solid fa-rotate" aria-hidden="true"></i> Reinstall to apply</p>
+                    <p class="as-reinstall-text">Your saved catalog changes reach your app after you reinstall AniSync.</p>
+                    <button type="button" class="as-btn as-reinstall-button" data-open-install>Go to Install</button>
+                </div>
             </div>
             <div class="as-settings-footer">
                 <a class="as-row-help" href="{{ url_for('ui.privacy_page') }}">What gets logged</a>
@@ -86,6 +99,7 @@
                 <button type="button" class="as-btn as-back" id="settings-back">‹ Settings</button>
                 <h1 class="as-section-head" id="settings-heading" tabindex="-1">Accounts</h1>
             </div>
+            <p class="as-section-desc" id="settings-description">{{ section_descriptions.accounts }}</p>
             {% if tracker_claim %}{% include "configure/_tracker_claim.html" %}{% endif %}
             <form method="POST" action="{{ url_for('ui.configure') }}" id="prefs-form">
 
@@ -114,7 +128,7 @@
     <div class="as-bottom-bar">
         <div class="me-auto">
             <p class="as-save-status" data-save-status role="status"></p>
-            <div class="as-reinstall" data-reinstall-banner role="status" hidden><button type="button" class="as-reinstall-action" data-open-install>Reinstall needed</button><span class="as-reinstall-current">Reinstall needed</span></div>
+            <div class="as-reinstall" data-reinstall-banner role="status" hidden><button type="button" class="as-reinstall-action" data-open-install>Reinstall to apply</button><span class="as-reinstall-current">Reinstall to apply</span></div>
         </div>
         <button type="button" class="as-btn as-btn--primary" data-preferences-save>Save</button>
         <button type="button" class="as-btn" data-open-install>Install</button>

@@ -1,46 +1,17 @@
 {% from "configure/_macros.html" import setting_select, preference_switch %}
 <section class="anisync-tab-pane as-section" id="tab-catalogs" aria-labelledby="tab-btn-catalogs">
-    {% if starter %}
-    <button id="run-setup-again" type="button" class="as-btn mb-3">Run setup again</button>
-    {% endif %}
-    {% if not user.get('is_guest') %}
-    <div class="as-card">
-        <h2>Your lists</h2>
-        {{ preference_switch('enable_catalogs', 'Show my watchlists', 'Show your tracker lists as rows in the app.', user.get('enable_catalogs', true)) }}
-        <div id="watchlist-options-container"{% if not user.get('enable_catalogs', true) %} style="display: none"{% endif %}>
-            {{ preference_switch('combine_watchlists', 'Combine watchlists', 'Group your trackers into one set of lists and show each title once.', user.get('combine_watchlists', false)) }}
-            <p class="as-row-help text-warning d-none" id="combine-warning-text">Enable two trackers to combine their lists.</p>
-        </div>
-    </div>
-    {% endif %}
-    <div class="as-card">
-        <h2>Content filter</h2>
-        {{ preference_switch('hide_nsfw', 'Hide adult content', 'Applies to search, discovery and recommendations.', user.get('hide_nsfw', true)) }}
-    </div>
-    <div class="as-card">
-        <h2><i class="fa-solid fa-compass as-section-icon me-2" aria-hidden="true"></i>Discover</h2>
-        {{ preference_switch('enable_discovery_catalogs', 'Enable Discover', 'Show Trending, Spotlight, Top Airing, Seasonal Showcase and more.', user.get('enable_discovery_catalogs', user.get('is_guest', false))) }}
-    </div>
-
-    <div class="as-card">
-        <h2><i class="fa-solid fa-magnifying-glass as-section-icon me-2" aria-hidden="true"></i>Search</h2>
-        {{ preference_switch('enable_search', 'Enable search', 'Find anime from the search bar in your app.', user.get('enable_search', true)) }}
-        {% if kitsu_connected or user.get('mal_access_token') or user.get('anilist_token') or user.get('simkl_access_token') or
-              user.get('enable_recommendations', false) or user.get('enable_discovery_catalogs', user.get('is_guest', false)) or
-              user.get('enable_search', true) %}
-        <button type="button" class="as-btn" onclick="openCatalogConfigModal('anisync_search')">Customize search results</button>
-        {% endif %}
-    </div>
-
     <!-- Catalogs Management Card -->
     {% if catalog_editor_visible %}
     <div class="as-card" id="catalog-management-card">
         <div class="as-row flex-wrap">
-            <h2 class="mb-0">Catalog order &amp; visibility</h2>
-            <label class="as-btn as-hide-disabled">
-                <input type="checkbox" id="catalog-hide-disabled" class="form-check-input mt-0">
-                Hide disabled
-            </label>
+            <h2 class="mb-0">Your home screen rows</h2>
+            <div class="d-flex flex-wrap gap-2">
+                {% if starter %}<button id="run-setup-again" type="button" class="as-btn">Run setup again</button>{% endif %}
+                <label class="as-btn as-hide-disabled">
+                    <input type="checkbox" id="catalog-hide-disabled" class="form-check-input mt-0">
+                    Hide disabled
+                </label>
+            </div>
         </div>
         <p class="as-row-help mb-3">Drag the handle or use row actions to reorder.</p>
         <p id="catalog-reorder-status" class="visually-hidden" role="status"></p>
@@ -134,6 +105,12 @@
                             style="user-select: none; cursor: pointer;">
                             <span id="label_text_{{ item_id }}">{{ cur_title if cur_title else item_name }}</span>
                         </label>
+                        {% set strip = (catalog_posters or {}).get(item_id) %}
+                        {% if strip %}
+                        <div class="as-catalog-strip" aria-hidden="true">
+                            {% for poster in strip %}<img src="{{ poster }}" alt="" loading="lazy" referrerpolicy="no-referrer" width="30" height="42">{% endfor %}
+                        </div>
+                        {% endif %}
                         <div class="catalog-badges-wrap flex-shrink-0">
                             <span
                                 class="badge rounded-pill catalog-source-badge {% if item_source == 'simkl' %}bg-simkl{% elif item_source == 'search' %}bg-search{% elif item_source == 'discovery' %}bg-discovery{% endif %}">
@@ -173,6 +150,28 @@
         </div>
     </div>
     {% endif %}
+    {% if not user.get('is_guest') %}
+    <div class="as-card">
+        <h2>Your lists</h2>
+        {{ preference_switch('enable_catalogs', 'Show my watchlists', 'Show your tracker lists as rows in the app.', user.get('enable_catalogs', true)) }}
+        <div id="watchlist-options-container"{% if not user.get('enable_catalogs', true) %} style="display: none"{% endif %}>
+            {{ preference_switch('combine_watchlists', 'Combine watchlists', 'Group your trackers into one set of lists and show each title once.', user.get('combine_watchlists', false)) }}
+            <p class="as-row-help text-warning d-none" id="combine-warning-text">Enable two trackers to combine their lists.</p>
+        </div>
+    </div>
+    {% endif %}
+    <div class="as-card as-options-card">
+        <h2>Options</h2>
+        {{ preference_switch('enable_discovery_catalogs', 'Discover rows', 'Trending, Spotlight, Top Airing, Seasonal Showcase and more.', user.get('enable_discovery_catalogs', user.get('is_guest', false))) }}
+        {{ preference_switch('enable_search', 'Search', 'Find anime from the search bar in your app.', user.get('enable_search', true)) }}
+        {% if kitsu_connected or user.get('mal_access_token') or user.get('anilist_token') or user.get('simkl_access_token') or
+              user.get('enable_recommendations', false) or user.get('enable_discovery_catalogs', user.get('is_guest', false)) or
+              user.get('enable_search', true) %}
+        <button type="button" class="as-btn" onclick="openCatalogConfigModal('anisync_search')">Customize search results</button>
+        {% endif %}
+        {{ preference_switch('hide_nsfw', 'Hide adult content', 'Applies to search, discovery and recommendations.', user.get('hide_nsfw', true)) }}
+    </div>
+
     {% if not user.get('is_guest') %}
     <details class="as-advanced">
         <summary>Advanced</summary>

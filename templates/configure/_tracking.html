@@ -1,20 +1,24 @@
-{% from "configure/_macros.html" import setting_select, preference_switch %}
+{% from "configure/_macros.html" import setting_select, preference_switch, field_row %}
 <section class="anisync-tab-pane as-section" id="tab-tracking" aria-labelledby="tab-btn-tracking">
     {% if not user.get('is_guest') %}
-    <div class="as-card">
-        <h3>How syncing works</h3>
-        <p>When you watch an episode, AniSync sends your progress to the trackers you’ve enabled.</p>
+    <div class="as-card as-options-card">
+        <h2>Syncing</h2>
+        <p class="as-row-help">When you watch an episode, AniSync sends your progress to the trackers you’ve enabled.</p>
         {{ preference_switch('sync_unlisted', 'Add shows as I watch', 'Add a show to your list when you start watching it.', user.get('sync_unlisted', true)) }}
     </div>
     {% endif %}
-    <div class="as-card" id="playback-events-card">
-        <h3><i class="fa-solid fa-rotate as-section-icon me-2" aria-hidden="true"></i>Playback events</h3>
+    <div class="as-card as-options-card" id="playback-events-card">
+        <h2>Playback events</h2>
         {{ preference_switch('tracking_events_enabled', 'Use playback events', 'Let supported apps tell AniSync how far you watched.', user.get('tracking_events_enabled', false)) }}
         <p class="as-row-help" id="playback-events-availability" hidden>Enable progress sync for a tracker in Accounts to use playback events.</p>
-        <label for="tracking_events_threshold">Watched threshold (%)</label>
-        <input class="form-control as-input" type="number" id="tracking_events_threshold" name="tracking_events_threshold"
-               min="50" max="95" step="1" value="{{ user.get('tracking_events_threshold', 80) }}">
-        <p class="as-row-help">Works with Stremio 5 and Nuvio betas. Nuvio stable does not send these events. Reinstall AniSync for Stremio to ask for permission.</p>
+        {% call field_row('tracking_events_threshold', 'Watched threshold', 'Count an episode as watched after this much of it.') %}
+        <div class="as-number-unit">
+            <input class="form-control as-input" type="number" id="tracking_events_threshold" name="tracking_events_threshold"
+                   min="50" max="95" step="1" value="{{ user.get('tracking_events_threshold', 80) }}">
+            <span aria-hidden="true">%</span>
+        </div>
+        {% endcall %}
+        <p class="as-row-help as-card-foot">Works with Stremio 5 and Nuvio betas. Nuvio stable does not send these events. Reinstall AniSync for Stremio to ask for permission.</p>
     </div>
     <details class="as-advanced">
         <summary>Advanced</summary>

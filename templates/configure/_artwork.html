@@ -1,4 +1,4 @@
-{% from "configure/_macros.html" import setting_select, preference_switch %}
+{% from "configure/_macros.html" import setting_select, preference_switch, select_row %}
     <!-- TAB 2: Artwork & Appearance -->
     <div class="anisync-tab-pane as-section" id="tab-artwork" role="region" aria-labelledby="tab-btn-artwork">
 
@@ -6,45 +6,28 @@
         <div class="as-card p-3 p-sm-4 mb-3">
             <div class="row g-4 align-items-start">
                 <!-- Left Column: Settings Controls -->
-                <div class="col-12 col-lg-5 col-xl-5 order-2 order-lg-1">
-                    <h2 class="fw-semibold mb-3"><i class="fa-solid fa-image as-section-icon me-2" aria-hidden="true"></i>Poster Art Customization</h2>
-                    <div id="poster-provider-section">
+                <div class="col-12 col-lg-5 col-xl-5 order-2 order-lg-1 as-artwork-controls">
+                    <h2>Posters</h2>
+                    <div id="poster-provider-section" class="as-options-card as-options-flat">
+                        {% set current_provider = user.get('poster_provider', 'none') %}
+                        {{ select_row('poster_provider', 'Poster art', 'Custom posters with ratings. Compare them in the preview.', current_provider, [
+                            ('none', 'Default'),
+                            ('rpdb', 'Rating Poster DB (RPDB)'),
+                            ('top_poster', 'TOP Posters'),
+                            ('custom', 'Custom')
+                        ]) }}
                         {% if not user.get('is_guest') %}
-                        <!-- New Episode Overlay Design -->
-                        <div style="max-width: 400px;" class="mb-4">
-                            <label for="badge_style" class="rec-label mb-2 small text-secondary">New-episode badge style</label>
-                            <p class="text-secondary small mb-3" style="font-size: 0.78rem; line-height: 1.4;">
-                                Choose how the badge looks on portrait and landscape posters.
-                            </p>
-                            {% set current_badge_style = user.get('badge_style', 'modern') %}
-                            {{ setting_select('badge_style', 'New-episode badge style', current_badge_style, [
-                                ('modern', 'Modern'),
-                                ('classic', 'Classic')
-                            ]) }}
-                        </div>
+                        {{ preference_switch('enable_new_episodes_badge', 'New-episode badge', 'Mark posters with new episodes you haven’t watched.', new_episode_badge_enabled) }}
+                        {{ select_row('badge_style', 'Badge style', 'How the badge looks on posters.', user.get('badge_style', 'modern'), [
+                            ('modern', 'Modern'),
+                            ('classic', 'Classic')
+                        ]) }}
                         {% endif %}
-
-                        <!-- Divider & Poster Provider Section -->
-                        <div class="{% if not user.get('is_guest') %}pt-3 border-top border-secondary border-opacity-10{% endif %}" style="max-width: 400px;">
-                            <label for="poster_provider" class="rec-label mb-2 small text-secondary">Poster art provider</label>
-                            <p class="text-secondary small mb-3" style="font-size: 0.78rem; line-height: 1.4;">
-                                Select a provider for custom poster art and ratings. You can use the preview to compare them.
-                            </p>
-
-                            {% set current_provider = user.get('poster_provider', 'none') %}
-                            {{ setting_select('poster_provider', 'Poster art provider', current_provider, [
-                                ('none', 'Default'),
-                                ('rpdb', 'Rating Poster DB (RPDB)'),
-                                ('top_poster', 'TOP Posters'),
-                                ('custom', 'Custom')
-                            ]) }}
-                        </div>
 
                         <!-- Dynamic Sub-Sections -->
                         <!-- RPDB Container -->
                         <div id="rpdb-key-container"
-                            class="poster-provider-field mt-3 {% if current_provider != 'rpdb' %}d-none{% endif %}"
-                            style="max-width: 400px;">
+                            class="poster-provider-field as-key-field {% if current_provider != 'rpdb' %}d-none{% endif %}">
                             <label for="rpdb_api_key" class="rec-label mb-2 small text-secondary">RPDB API Key</label>
                             <div class="gemini-input-wrapper position-relative">
                                 <i class="fa-solid fa-key gemini-icon"></i>
@@ -85,8 +68,7 @@
 
                         <!-- Top Poster Container -->
                         <div id="top-poster-container"
-                            class="poster-provider-field mt-3 {% if current_provider != 'top_poster' %}d-none{% endif %}"
-                            style="max-width: 400px;">
+                            class="poster-provider-field as-key-field {% if current_provider != 'top_poster' %}d-none{% endif %}">
                             <label for="top_poster_key" class="rec-label mb-2 small text-secondary">TOP Posters API Key</label>
                             <div class="gemini-input-wrapper position-relative">
                                 <i class="fa-solid fa-key gemini-icon"></i>
@@ -125,8 +107,7 @@
                         </div>
 
                         <div id="custom-pattern-container"
-                            class="poster-provider-field mt-3 {% if current_provider != 'custom' %}d-none{% endif %}"
-                            style="max-width: 400px;">
+                            class="poster-provider-field as-key-field {% if current_provider != 'custom' %}d-none{% endif %}">
                             <label for="custom_poster_pattern" class="rec-label mb-2 small text-secondary">Custom Poster URL</label>
                             <div class="gemini-input-wrapper position-relative">
                                 <input type="text" id="custom_poster_pattern" name="custom_poster_pattern"
@@ -210,51 +191,27 @@
         </div>
 
 
-        {% if not user.get('is_guest') %}
-    <div class="as-card">
-        {{ preference_switch('enable_new_episodes_badge', 'Show the new-episode badge', 'Mark posters with new episodes you haven’t watched.', new_episode_badge_enabled) }}
-    </div>
-    {% endif %}
     <details class="as-advanced">
-        <summary>Advanced · Artwork sources</summary>
-        <div class="row g-3">
-            <!-- 3. Base poster source -->
-            <div class="col-12 col-md-6">
-                <label for="meta_poster_provider" class="form-label small fw-semibold text-light mb-1 d-flex align-items-center">
-                    <i class="fa-solid fa-image text-info me-2" style="font-size: 0.82rem; width: 14px; text-align: center;"></i>Base poster source
-                </label>
-                {{ setting_select('meta_poster_provider', 'Base poster source', user.get('meta_poster_provider', 'anilist'), [
-                    ('kitsu', 'Kitsu'),
-                    ('anilist', 'AniList'),
-                    ('mal', 'MyAnimeList'),
-                    ('tvdb', 'TheTVDB')
-                ]) }}
-                <p class="text-secondary small mb-0" style="font-size: var(--as-text-xs); line-height: 1.35; padding-left: 0.25rem;">
-                    Source for catalog cards, search results, and cover posters.
-                </p>
-            </div>
-
-            <!-- 4. Backdrop Wallpaper -->
-            <div class="col-12 col-md-6">
-                <label for="meta_backdrop_provider" class="form-label small fw-semibold text-light mb-1 d-flex align-items-center">
-                    <i class="fa-solid fa-panorama text-info me-2" style="font-size: 0.82rem; width: 14px; text-align: center;"></i>Backdrop Wallpaper
-                </label>
-                {# Legacy "anilist" maps to TheTVDB, "fanart" maps to Cinemeta #}
-                {% set cur_backdrop = (user.get('meta_backdrop_provider') or 'cinemeta')|lower %}
-                {% if cur_backdrop == 'anilist' %}{% set cur_backdrop = 'tvdb' %}{% endif %}
-                {% if cur_backdrop in ['fanart', ''] %}{% set cur_backdrop = 'cinemeta' %}{% endif %}
-                {% if cur_backdrop not in ['cinemeta', 'tvdb', 'kitsu', 'fanarttv'] %}{% set cur_backdrop = 'cinemeta' %}{% endif %}
-                {{ setting_select('meta_backdrop_provider', 'Backdrop source', cur_backdrop, [
-                    ('cinemeta', 'Cinemeta'),
-                    ('fanarttv', 'Fanart.tv'),
-                    ('tvdb', 'TheTVDB'),
-                    ('kitsu', 'Kitsu')
-                ]) }}
-                <p class="text-secondary small mb-0" style="font-size: var(--as-text-xs); line-height: 1.35; padding-left: 0.25rem;">
-                    Source for anime background wallpapers and detail page backdrop art.
-                </p>
+        <summary>Artwork sources</summary>
+        {{ select_row('meta_poster_provider', 'Base poster source', 'Catalog cards, search results and cover posters.', user.get('meta_poster_provider', 'anilist'), [
+            ('kitsu', 'Kitsu'),
+            ('anilist', 'AniList'),
+            ('mal', 'MyAnimeList'),
+            ('tvdb', 'TheTVDB')
+        ]) }}
+        {# Legacy "anilist" maps to TheTVDB, "fanart" maps to Cinemeta #}
+        {% set cur_backdrop = (user.get('meta_backdrop_provider') or 'cinemeta')|lower %}
+        {% if cur_backdrop == 'anilist' %}{% set cur_backdrop = 'tvdb' %}{% endif %}
+        {% if cur_backdrop in ['fanart', ''] %}{% set cur_backdrop = 'cinemeta' %}{% endif %}
+        {% if cur_backdrop not in ['cinemeta', 'tvdb', 'kitsu', 'fanarttv'] %}{% set cur_backdrop = 'cinemeta' %}{% endif %}
+        {{ select_row('meta_backdrop_provider', 'Backdrops', 'Background wallpapers on detail pages.', cur_backdrop, [
+            ('cinemeta', 'Cinemeta'),
+            ('fanarttv', 'Fanart.tv'),
+            ('tvdb', 'TheTVDB'),
+            ('kitsu', 'Kitsu')
+        ]) }}
                 <!-- Fanart.tv Personal Key Container (shown when fanarttv is selected) -->
-                <div id="fanart-key-container" class="mt-2 {% if cur_backdrop != 'fanarttv' %}d-none{% endif %}">
+                <div id="fanart-key-container" class="as-key-field {% if cur_backdrop != 'fanarttv' %}d-none{% endif %}">
                     <label for="fanart_personal_key" class="form-label small fw-semibold text-secondary mb-1 d-inline-flex align-items-center">
                         Fanart.tv API Key<span class="text-secondary fw-normal small" style="margin-left: 7px; font-size: 0.8rem;">(Optional)</span>
                     </label>
@@ -291,7 +248,5 @@
                         Add your own key if you often reach the shared request limit.
                     </p>
                 </div>
-            </div>
-        </div>
     </details>
 </div>

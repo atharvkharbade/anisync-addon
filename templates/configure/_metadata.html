@@ -1,136 +1,67 @@
-{% from "configure/_macros.html" import setting_select, preference_switch %}
-    <!-- TAB 4: Metadata -->
-    <div class="anisync-tab-pane as-section" id="tab-metadata" role="region" aria-labelledby="tab-btn-metadata">
-        
-            <!-- Metadata Preferences Card -->
-            <div class="as-card p-3 p-sm-4 mb-3">
-                <h2 class="fw-semibold mb-3"><i class="fa-solid fa-database as-section-icon me-2" aria-hidden="true"></i>Metadata Preferences</h2>
-                <p class="as-row-help mb-3">
-                    Select your preferred metadata provider (Kitsu, MAL, AniList, TheTVDB), catalog title language, and metadata localization language.
-                </p>
+{% from "configure/_macros.html" import setting_select, preference_switch, select_row, field_row %}
+<div class="anisync-tab-pane as-section" id="tab-metadata" role="region" aria-labelledby="tab-btn-metadata">
+    <div class="as-card as-options-card">
+        <h2>Source</h2>
+        {{ select_row('metadata_provider', 'Metadata provider', 'Where titles, descriptions and scores come from.', user.get('metadata_provider', 'kitsu'), [
+            ('kitsu', 'Kitsu'),
+            ('anilist', 'AniList'),
+            ('mal', 'MyAnimeList'),
+            ('tvdb', 'TheTVDB'),
+            ('custom', 'Custom')
+        ], note='Falls back to Kitsu when something is missing.') }}
 
-                <!-- Metadata Provider Option -->
-                <div class="mb-4">
-                    <label for="metadata_provider" class="form-label small fw-semibold text-light mb-1">Primary Metadata Provider</label>
-                    <div style="max-width: 400px;">
-                        {{ setting_select('metadata_provider', 'Metadata provider', user.get('metadata_provider', 'kitsu'), [
-                        ('kitsu', 'Kitsu'),
-                        ('anilist', 'AniList'),
-                        ('mal', 'MyAnimeList'),
-                        ('tvdb', 'TheTVDB'),
-                        ('custom', 'Custom')
-                    ]) }}
-                        <p class="as-row-help mt-1 mb-0"><i class="fa-solid fa-circle-info me-1"></i>Falls back to Kitsu if metadata is missing from selected provider.</p>
-                    </div>
+        <details id="custom_metadata_options_container" class="as-advanced as-options-nested {% if user.get('metadata_provider', 'kitsu') != 'custom' %}d-none{% endif %}">
+            <summary>Custom sources</summary>
+            {{ select_row('meta_synopsis_provider', 'Series synopsis', 'Descriptions and community scores.', user.get('meta_synopsis_provider', 'kitsu'), [
+                ('kitsu', 'Kitsu'),
+                ('anilist', 'AniList'),
+                ('mal', 'MyAnimeList'),
+                ('tvdb', 'TheTVDB')
+            ]) }}
+            {{ select_row('meta_episodes_provider', 'Episode summaries', 'Episode titles, descriptions and thumbnails.', user.get('meta_episodes_provider', 'anizp'), [
+                ('anizp', 'AniZip'),
+                ('kitsu', 'Kitsu'),
+                ('mal', 'MyAnimeList'),
+                ('tvdb', 'TheTVDB')
+            ]) }}
+            {{ select_row('meta_airing_provider', 'Airing countdowns', 'Weekly release schedule and countdowns.', user.get('meta_airing_provider', 'anilist'), [
+                ('kitsu', 'Kitsu'),
+                ('anilist', 'AniList'),
+                ('mal', 'MyAnimeList')
+            ]) }}
+        </details>
+    </div>
 
-                    <!-- Custom Metadata Options Container -->
-                    <details id="custom_metadata_options_container" class="as-advanced mt-3 {% if user.get('metadata_provider', 'kitsu') != 'custom' %}d-none{% endif %}">
-                        <summary>Advanced · Custom sources</summary>
-                        <div class="row g-3">
-                            <!-- 1. Series Synopsis -->
-                            <div class="col-12 col-md-6">
-                                <label for="meta_synopsis_provider" class="form-label small fw-semibold text-light mb-1 d-flex align-items-center">
-                                    <i class="fa-solid fa-file-lines text-primary me-2"></i>Series Synopsis
-                                </label>
-                                {{ setting_select('meta_synopsis_provider', 'Series synopsis', user.get('meta_synopsis_provider', 'kitsu'), [
-                                    ('kitsu', 'Kitsu'),
-                                    ('anilist', 'AniList'),
-                                    ('mal', 'MyAnimeList'),
-                                    ('tvdb', 'TheTVDB')
-                                ]) }}
-                                <p class="as-row-help mb-0">
-                                    Primary source for series descriptions and community rating scores.
-                                </p>
-                            </div>
+    {% set cur_meta_lang = (cur_metadata_language|default(user.get('metadata_language', 'eng')) or 'eng')|lower %}
+    {% set meta_lang_list = supported_metadata_languages if supported_metadata_languages is defined else {
+        'eng': {'label': 'English'},
+        'fra': {'label': 'French (Français)'},
+        'spa': {'label': 'Spanish (Español)'},
+        'deu': {'label': 'German (Deutsch)'},
+        'ita': {'label': 'Italian (Italiano)'},
+        'pt': {'label': 'Portuguese - Brazil (Português BR)'},
+        'por': {'label': 'Portuguese - Portugal (Português)'},
+        'rus': {'label': 'Russian (Русский)'},
+        'kor': {'label': 'Korean (한국어)'},
+        'zho': {'label': 'Chinese - Simplified (简体中文)'},
+        'jpn': {'label': 'Japanese (日本語)'}
+    } %}
+    {% if cur_meta_lang not in meta_lang_list %}{% set cur_meta_lang = 'eng' %}{% endif %}
 
-                            <!-- 2. Episode Summaries -->
-                            <div class="col-12 col-md-6">
-                                <label for="meta_episodes_provider" class="form-label small fw-semibold text-light mb-1 d-flex align-items-center">
-                                    <i class="fa-solid fa-list-ol text-info me-2"></i>Episode Summaries
-                                </label>
-                                {{ setting_select('meta_episodes_provider', 'Episode summaries', user.get('meta_episodes_provider', 'anizp'), [
-                                    ('anizp', 'AniZip'),
-                                    ('kitsu', 'Kitsu'),
-                                    ('mal', 'MyAnimeList'),
-                                    ('tvdb', 'TheTVDB')
-                                ]) }}
-                                <p class="as-row-help mb-0">
-                                    Source for episode titles, descriptions, and thumbnail screenshots.
-                                </p>
-                            </div>
+    <div class="as-card as-options-card">
+        <h2>Language</h2>
+        {{ select_row('title_language', 'Catalog titles', 'Title language on catalog cards and search results.', user.get('title_language', 'english'), catalog_title_languages, note='Uses the romanized Japanese title when yours is unavailable.') }}
+        {% call field_row('metadata_language', 'Detail pages', 'Language for titles, synopses and episode summaries.', note='Falls back to English when a translation is missing.') %}
+        <select id="metadata_language" name="metadata_language" aria-label="Metadata language" class="form-select as-select">
+            {% for code, language in meta_lang_list.items() %}
+            <option value="{{ code }}"{% if code == cur_meta_lang %} selected{% endif %}>{{ language['label'] }}</option>
+            {% endfor %}
+        </select>
+        {% endcall %}
+    </div>
 
-                            <!-- 5. Airing Countdowns -->
-                            <div class="col-12 col-md-6">
-                                <label for="meta_airing_provider" class="form-label small fw-semibold text-light mb-1 d-flex align-items-center">
-                                    <i class="fa-solid fa-clock text-info me-2"></i>Airing Countdowns
-                                </label>
-                                {{ setting_select('meta_airing_provider', 'Airing countdowns', user.get('meta_airing_provider', 'anilist'), [
-                                    ('kitsu', 'Kitsu'),
-                                    ('anilist', 'AniList'),
-                                    ('mal', 'MyAnimeList')
-                                ]) }}
-                                <p class="as-row-help mb-0">
-                                    Source for weekly episode release schedules and live countdown headers.
-                                </p>
-                            </div>
-                        </div>
-                    </details>
-                </div>
-
-                <!-- Catalog Title Language Option -->
-                <div class="pt-3 border-top border-secondary border-opacity-10">
-                    <label for="title_language" class="form-label small fw-semibold text-light mb-1">Catalog Title Language</label>
-                    <p class="as-row-help mb-2">
-                        Configure your preferred anime title language for catalog cards and search results.
-                    </p>
-                    <div style="max-width: 400px;">
-                        {{ setting_select('title_language', 'Catalog title language', user.get('title_language', 'english'), catalog_title_languages) }}
-                        <p class="as-row-help mt-1 mb-0"><i class="fa-solid fa-circle-info me-1"></i>Uses the romanized Japanese title if your preferred title is unavailable.</p>
-                    </div>
-                </div>
-
-                <!-- Metadata Language Option -->
-                {% set cur_meta_lang = (cur_metadata_language|default(user.get('metadata_language', 'eng')) or 'eng')|lower %}
-
-                {% set meta_lang_list = supported_metadata_languages if supported_metadata_languages is defined else {
-                    'eng': {'label': 'English'},
-                    'fra': {'label': 'French (Français)'},
-                    'spa': {'label': 'Spanish (Español)'},
-                    'deu': {'label': 'German (Deutsch)'},
-                    'ita': {'label': 'Italian (Italiano)'},
-                    'pt': {'label': 'Portuguese - Brazil (Português BR)'},
-                    'por': {'label': 'Portuguese - Portugal (Português)'},
-                    'rus': {'label': 'Russian (Русский)'},
-                    'kor': {'label': 'Korean (한국어)'},
-                    'zho': {'label': 'Chinese - Simplified (简体中文)'},
-                    'jpn': {'label': 'Japanese (日本語)'}
-                } %}
-                {% if cur_meta_lang not in meta_lang_list %}{% set cur_meta_lang = 'eng' %}{% endif %}
-
-                <div class="pt-3 mt-3 border-top border-secondary border-opacity-10">
-                    <label for="metadata_language" class="form-label small fw-semibold text-light mb-1 d-flex align-items-center">
-                        <span>Metadata Language</span>
-                    </label>
-                    <p class="as-row-help mb-2">
-                        Configure your preferred language for series titles, synopses, and episode summaries on Stremio detail pages.
-                    </p>
-                    <div style="max-width: 400px;">
-                        <select id="metadata_language" name="metadata_language" aria-label="Metadata language" class="form-select as-select mb-2">
-                        {% for code, language in meta_lang_list.items() %}
-                        <option value="{{ code }}"{% if code == cur_meta_lang %} selected{% endif %}>{{ language['label'] }}</option>
-                        {% endfor %}
-                    </select>
-                        <p class="as-row-help mt-1 mb-0"><i class="fa-solid fa-circle-info me-1"></i>Falls back to English when a translation is missing.</p>
-                    </div>
-                </div>
-            
-
-
-            </div>
-
-
-        <div class="as-card">
-        <h3>Episode and description extras</h3>
+    <div class="as-card as-options-card">
+        <h2>Episode and description extras</h2>
         {{ preference_switch('show_filler_tags', 'Label filler episodes', 'Add [Filler] before filler episode titles.', user.get('show_filler_tags', false)) }}
         {% if not user.get('is_guest') %}
         {{ preference_switch('show_watched_tags', 'Label watched episodes', 'Add [Watched] before episode titles you’ve finished.', user.get('show_watched_tags', false)) }}
