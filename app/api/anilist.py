@@ -330,6 +330,266 @@ async def get_user_anime_list(token: str, user_id: int, status: str = None) -> d
     return (data.get("data") or {}).get("MediaListCollection") or {}
 
 
+def anilist_custom_list_key(name: str) -> str:
+    """Stable 10-hex-character key derived from an AniList custom list name."""
+    import hashlib
+
+    return hashlib.sha1(str(name).encode("utf-8")).hexdigest()[:10]
+
+
+USER_FAVOURITES_QUERY = """
+query ($userId: Int, $page: Int) {
+  User(id: $userId) {
+    favourites {
+      anime(page: $page, perPage: 50) {
+        pageInfo {
+          hasNextPage
+        }
+        nodes {
+          id
+          idMal
+          episodes
+          format
+          description
+          genres
+          synonyms
+          isAdult
+          status
+          averageScore
+          startDate { year month day }
+          endDate { year month day }
+          seasonYear
+          nextAiringEpisode { episode airingAt }
+          title {
+            userPreferred
+            english
+            romaji
+            native
+          }
+          coverImage {
+            extraLarge
+            large
+            medium
+          }
+          bannerImage
+        }
+      }
+    }
+  }
+}
+"""
+
+
+async def get_user_favourites(token: str, user_id: int, max_items: int = 500) -> list[dict]:
+    """Fetch all pages of a user's AniList favourite anime, capped at max_items."""
+    nodes: list[dict] = []
+    seen: set[int] = set()
+    page = 1
+    max_pages = max(1, (max_items + 49) // 50)
+    while page <= max_pages and len(nodes) < max_items:
+        data = await _gql(token, USER_FAVOURITES_QUERY, {"userId": user_id, "page": page})
+        anime_conn = (((data.get("data") or {}).get("User") or {}).get("favourites") or {}).get("anime") or {}
+        page_nodes = anime_conn.get("nodes") or []
+        for node in page_nodes:
+            if not isinstance(node, dict) or not node.get("id"):
+                continue
+            mid = int(node["id"])
+            if mid in seen:
+                continue
+            seen.add(mid)
+            nodes.append(node)
+            if len(nodes) >= max_items:
+                break
+        page_info = anime_conn.get("pageInfo") or {}
+        if not page_info.get("hasNextPage") or not page_nodes:
+            break
+        page += 1
+    return nodes
+
+
+async def get_user_custom_anime_lists(token: str, user_id: int) -> list[dict]:
+    """Return MediaListCollection custom anime lists (isCustomList == True) for a user."""
+    collection = await get_user_anime_list(token, user_id=user_id, status=None)
+    lists = collection.get("lists") or []
+    return [lst for lst in lists if isinstance(lst, dict) and lst.get("isCustomList") and lst.get("name")]
+
+
+PUBLIC_USER_LIST_QUERY = """
+query ($userName: String) {
+  MediaListCollection(userName: $userName, type: ANIME) {
+    lists {
+      name
+      isCustomList
+      status
+      entries {
+        id
+        status
+        score
+        progress
+        updatedAt
+        media {
+          id
+          idMal
+          episodes
+          format
+          description
+          genres
+          isAdult
+          status
+          averageScore
+          startDate { year month day }
+          seasonYear
+          nextAiringEpisode { episode airingAt }
+          title {
+            userPreferred
+            english
+            romaji
+            native
+          }
+          coverImage {
+            extraLarge
+            large
+            medium
+          }
+          bannerImage
+        }
+      }
+    }
+  }
+}
+"""
+
+FILTERED_SEARCH_QUERY = """
+query (
+  $page: Int,
+  $perPage: Int,
+  $genres: [String],
+  $tags: [String],
+  $formats: [MediaFormat],
+  $status: MediaStatus,
+  $season: MediaSeason,
+  $seasonYear: Int,
+  $startDateGreater: FuzzyDateInt,
+  $startDateLesser: FuzzyDateInt,
+  $averageScoreGreater: Int,
+  $sort: [MediaSort]
+) {
+  Page(page: $page, perPage: $perPage) {
+    pageInfo { hasNextPage }
+    media(
+      type: ANIME,
+      genre_in: $genres,
+      tag_in: $tags,
+      format_in: $formats,
+      status: $status,
+      season: $season,
+      seasonYear: $seasonYear,
+      startDate_greater: $startDateGreater,
+      startDate_lesser: $startDateLesser,
+      averageScore_greater: $averageScoreGreater,
+      sort: $sort
+    ) {
+      id
+      idMal
+      episodes
+      format
+      description
+      genres
+      isAdult
+      status
+      averageScore
+      startDate { year month day }
+      seasonYear
+      nextAiringEpisode { episode airingAt }
+      title {
+        userPreferred
+        english
+        romaji
+        native
+      }
+      coverImage {
+        extraLarge
+        large
+        medium
+      }
+      bannerImage
+    }
+  }
+}
+"""
+
+
+async def get_public_user_list(username: str, list_spec: str) -> list[dict]:
+    """Fetch a public AniList user's status list or custom:<name> list."""
+    data = await _gql(None, PUBLIC_USER_LIST_QUERY, {"userName": username})
+    if data.get("errors"):
+        raise AnilistAPIError("AniList user not found or list is private.")
+    collection = (data.get("data") or {}).get("MediaListCollection")
+    if not collection or not isinstance(collection.get("lists"), list):
+        raise AnilistAPIError("AniList user not found or list is private.")
+    lists = collection.get("lists") or []
+    entries = []
+    if list_spec.startswith("custom:"):
+        target_name = list_spec[len("custom:") :]
+        for lst in lists:
+            if lst.get("isCustomList") and str(lst.get("name") or "") == target_name:
+                entries.extend(lst.get("entries") or [])
+    else:
+        target_status = list_spec.upper()
+        for lst in lists:
+            if not lst.get("isCustomList") and str(lst.get("status") or "").upper() == target_status:
+                entries.extend(lst.get("entries") or [])
+    return entries
+
+
+async def search_anime_filtered(params: dict, max_items: int = 100) -> list[dict]:
+    """Run a filtered AniList anime search across up to 2 pages (max_items)."""
+    variables: dict = {
+        "perPage": min(50, max_items),
+        "sort": [params.get("sort") or "POPULARITY_DESC"],
+    }
+    if params.get("genres"):
+        variables["genres"] = list(params["genres"])
+    if params.get("tags"):
+        variables["tags"] = list(params["tags"])
+    if params.get("format"):
+        variables["formats"] = list(params["format"])
+    if params.get("status"):
+        variables["status"] = params["status"]
+    if params.get("season"):
+        variables["season"] = params["season"]
+    if params.get("seasonYear"):
+        variables["seasonYear"] = int(params["seasonYear"])
+    if params.get("yearFrom"):
+        variables["startDateGreater"] = int(params["yearFrom"]) * 10000
+    if params.get("yearTo"):
+        variables["startDateLesser"] = int(params["yearTo"]) * 10000 + 1232
+    if params.get("minScore"):
+        variables["averageScoreGreater"] = max(0, int(params["minScore"]) - 1)
+
+    results: list[dict] = []
+    seen: set[int] = set()
+    max_pages = max(1, (max_items + 49) // 50)
+    for page in range(1, max_pages + 1):
+        variables["page"] = page
+        data = await _gql(None, FILTERED_SEARCH_QUERY, variables)
+        page_obj = (data.get("data") or {}).get("Page") or {}
+        media_list = page_obj.get("media") or []
+        for media in media_list:
+            if not isinstance(media, dict) or not media.get("id"):
+                continue
+            mid = int(media["id"])
+            if mid in seen:
+                continue
+            seen.add(mid)
+            results.append(media)
+            if len(results) >= max_items:
+                return results
+        if not (page_obj.get("pageInfo") or {}).get("hasNextPage") or not media_list:
+            break
+    return results
+
+
 async def search_anime(token: str, query: str, limit: int = 20) -> list:
     data = await _gql(token, SEARCH_ANIME_QUERY, {"search": query, "limit": limit})
     return ((data.get("data") or {}).get("Page") or {}).get("media") or []

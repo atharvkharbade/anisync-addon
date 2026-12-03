@@ -1,0 +1,183 @@
+<!-- Add Imported Catalog Modal (signed-in users only) -->
+<div class="modal fade" id="customCatalogModal" tabindex="-1" aria-labelledby="customCatalogModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg modal-fullscreen-sm-down catalog-modal-dialog">
+        <div class="modal-content as-modal catalog-modal-content">
+            <div class="modal-header border-0 pb-2 pt-3 px-4 d-flex align-items-center justify-content-between">
+                <h5 class="modal-title fw-bold mb-0" id="customCatalogModalLabel">Add a catalog</h5>
+                <button type="button" class="btn-close btn-close-white opacity-75" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body px-4 py-3">
+                <!-- Step 1: Pick a catalog kind -->
+                <div id="cc-step-1">
+                    <p class="as-row-help mb-3">Choose a source for your new row.</p>
+                    <div class="as-cc-kind-grid">
+                        <button type="button" class="as-btn as-cc-kind-btn" data-cc-kind="anilist_user">
+                            <strong>AniList user list</strong>
+                            <span class="as-row-help">Import any public AniList status or custom list.</span>
+                        </button>
+                        <button type="button" class="as-btn as-cc-kind-btn" data-cc-kind="mal_user">
+                            <strong>MAL user list</strong>
+                            <span class="as-row-help">Import any public MyAnimeList anime list.</span>
+                        </button>
+                        <button type="button" class="as-btn as-cc-kind-btn" data-cc-kind="anilist_search">
+                            <strong>AniList search</strong>
+                            <span class="as-row-help">Build a filtered row by genres, tags, year, or score.</span>
+                        </button>
+                        <button type="button" class="as-btn as-cc-kind-btn" data-cc-kind="mdblist">
+                            <strong>MDBList</strong>
+                            <span class="as-row-help">Import an MDBList and match its anime titles.</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Step 2: Configure selected kind -->
+                <div id="cc-step-2" hidden>
+                    <div class="d-flex align-items-center justify-content-between gap-2 mb-3">
+                        <button type="button" class="as-btn" id="cc-back-btn">‹ Back</button>
+                        <span class="as-row-help" id="cc-kind-label"></span>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label small fw-semibold" for="cc-name">Row name</label>
+                        <input type="text" class="form-control as-input" id="cc-name" maxlength="60" placeholder="e.g. Cozy Fantasy">
+                    </div>
+
+                    <!-- Kind: anilist_user -->
+                    <div class="cc-kind-fields" data-cc-fields="anilist_user" hidden>
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold" for="cc-al-username">AniList username</label>
+                            <input type="text" class="form-control as-input" id="cc-al-username" maxlength="20" placeholder="Username">
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold" for="cc-al-list-mode">List</label>
+                            <select class="form-select as-select as-field-control" id="cc-al-list-mode">
+                                <option value="CURRENT">Watching</option>
+                                <option value="PLANNING">Planning</option>
+                                <option value="COMPLETED">Completed</option>
+                                <option value="PAUSED">Paused</option>
+                                <option value="DROPPED">Dropped</option>
+                                <option value="REPEATING">Repeating</option>
+                                <option value="custom">Custom list name</option>
+                            </select>
+                        </div>
+                        <div class="mb-3" id="cc-al-custom-name-wrap" hidden>
+                            <label class="form-label small fw-semibold" for="cc-al-custom-name">Custom list name</label>
+                            <input type="text" class="form-control as-input" id="cc-al-custom-name" maxlength="80" placeholder="Exact list name on AniList">
+                        </div>
+                    </div>
+
+                    <!-- Kind: mal_user -->
+                    <div class="cc-kind-fields" data-cc-fields="mal_user" hidden>
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold" for="cc-mal-username">MAL username</label>
+                            <input type="text" class="form-control as-input" id="cc-mal-username" maxlength="20" placeholder="Username">
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold" for="cc-mal-status">List</label>
+                            <select class="form-select as-select as-field-control" id="cc-mal-status">
+                                <option value="watching">Watching</option>
+                                <option value="plan_to_watch">Plan to Watch</option>
+                                <option value="completed">Completed</option>
+                                <option value="on_hold">On Hold</option>
+                                <option value="dropped">Dropped</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <!-- Kind: anilist_search -->
+                    <div class="cc-kind-fields" data-cc-fields="anilist_search" hidden>
+                        <p class="as-row-help mb-2">Each extra genre or tag narrows results (matches all selected).</p>
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold" for="cc-genre-filter">Genres (up to 3)</label>
+                            <input type="search" class="form-control as-input mb-2" id="cc-genre-filter" placeholder="Filter genres…">
+                            <div class="as-cc-chip-box" id="cc-genre-chips">
+                                {% for g in (anilist_vocab.genres if anilist_vocab else []) %}
+                                <button type="button" class="as-cc-chip" data-cc-genre="{{ g }}" aria-pressed="false">{{ g }}</button>
+                                {% endfor %}
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold" for="cc-tag-filter">Tags (up to 3)</label>
+                            <input type="search" class="form-control as-input mb-2" id="cc-tag-filter" placeholder="Filter tags…">
+                            <div class="as-cc-chip-box" id="cc-tag-chips">
+                                {% for t in (anilist_vocab.tags if anilist_vocab else []) %}
+                                <button type="button" class="as-cc-chip" data-cc-tag="{{ t }}" aria-pressed="false">{{ t }}</button>
+                                {% endfor %}
+                            </div>
+                        </div>
+                        <div class="row g-2 mb-3">
+                            <div class="col-12 col-sm-6">
+                                <label class="form-label small fw-semibold" for="cc-al-sort">Sort by</label>
+                                <select class="form-select as-select as-field-control" id="cc-al-sort">
+                                    <option value="POPULARITY_DESC">Most Popular</option>
+                                    <option value="TRENDING_DESC">Trending</option>
+                                    <option value="SCORE_DESC">Highest Rated</option>
+                                    <option value="START_DATE_DESC">Newest</option>
+                                </select>
+                            </div>
+                            <div class="col-12 col-sm-6">
+                                <label class="form-label small fw-semibold" for="cc-al-status">Airing status</label>
+                                <select class="form-select as-select as-field-control" id="cc-al-status">
+                                    <option value="">Any</option>
+                                    <option value="FINISHED">Finished</option>
+                                    <option value="RELEASING">Airing</option>
+                                    <option value="NOT_YET_RELEASED">Upcoming</option>
+                                    <option value="HIATUS">Hiatus</option>
+                                </select>
+                            </div>
+                            <div class="col-6 col-sm-3">
+                                <label class="form-label small fw-semibold" for="cc-al-year-from">Year from</label>
+                                <input type="number" class="form-control as-input" id="cc-al-year-from" min="1950" max="2100" placeholder="2015">
+                            </div>
+                            <div class="col-6 col-sm-3">
+                                <label class="form-label small fw-semibold" for="cc-al-year-to">Year to</label>
+                                <input type="number" class="form-control as-input" id="cc-al-year-to" min="1950" max="2100" placeholder="2026">
+                            </div>
+                            <div class="col-6 col-sm-3">
+                                <label class="form-label small fw-semibold" for="cc-al-season">Season</label>
+                                <select class="form-select as-select as-field-control" id="cc-al-season">
+                                    <option value="">Any</option>
+                                    <option value="WINTER">Winter</option>
+                                    <option value="SPRING">Spring</option>
+                                    <option value="SUMMER">Summer</option>
+                                    <option value="FALL">Fall</option>
+                                </select>
+                            </div>
+                            <div class="col-6 col-sm-3">
+                                <label class="form-label small fw-semibold" for="cc-al-min-score">Min score</label>
+                                <input type="number" class="form-control as-input" id="cc-al-min-score" min="1" max="100" placeholder="75">
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Kind: mdblist -->
+                    <div class="cc-kind-fields" data-cc-fields="mdblist" hidden>
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold" for="cc-mdb-target">MDBList URL, user/list, or ID</label>
+                            <input type="text" class="form-control as-input" id="cc-mdb-target" placeholder="https://mdblist.com/lists/user/my-list or 12345">
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold" for="cc-mdb-apikey">MDBList API key</label>
+                            <input type="password" class="form-control as-input" id="cc-mdb-apikey" autocomplete="new-password"
+                                   value="{{ user.get('mdblist_api_key', '') }}" placeholder="Paste your MDBList API key">
+                            <p class="as-row-help mt-1 mb-0">Stored securely on your account when you save.</p>
+                        </div>
+                    </div>
+
+                    <div id="cc-error" class="as-note as-note--warn mb-3" role="alert" hidden></div>
+
+                    <!-- Preview Strip -->
+                    <div id="cc-preview-box" class="mb-3" hidden>
+                        <p class="as-row-help mb-2" id="cc-preview-msg" role="status"></p>
+                        <div class="as-cc-preview-strip" id="cc-preview-posters"></div>
+                    </div>
+
+                    <div class="d-flex flex-wrap justify-content-end gap-2 pt-2">
+                        <button type="button" class="as-btn" id="cc-preview-btn">Preview</button>
+                        <button type="button" class="as-btn as-btn--primary" id="cc-add-btn">Add</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

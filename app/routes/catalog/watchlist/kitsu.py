@@ -79,6 +79,45 @@ async def get_cached_kitsu_library(user: dict, link_id: str, status: str) -> api
     return library
 
 
+async def get_cached_kitsu_favorites(user: dict, link_id: str) -> api.LibraryResult:
+    uid = str(user["uid"])
+    cache = db.get_collection("user_watchlist_cache")
+    key = {"uid": uid, "tracker": "kitsu", "status": "favourites", "kitsu_link_id": link_id}
+    cache_id = f"kitsu:{uid}:{link_id}:favourites"
+    now = datetime.now(UTC).replace(tzinfo=None)
+    try:
+        cached = cache.find_one({"_id": cache_id, **key, "expires_at": {"$gt": now}})
+        if cached:
+            return api.LibraryResult(cached["data"], complete=True)
+    except Exception as error:
+        logger.warning("Could not read Kitsu favorites cache: %s", type(error).__name__)
+
+    library = await call_with_kitsu_token(
+        uid,
+        lambda token: api.get_favorites(token, str(user["kitsu_user_id"]), max_items=500),
+        link_id=link_id,
+    )
+    if not kitsu_link_is_current(uid, link_id):
+        return api.LibraryResult([], complete=False)
+    if library.complete:
+        try:
+            cache.update_one(
+                {"_id": cache_id},
+                {
+                    "$set": {
+                        **key,
+                        "data": library.entries,
+                        "fetched_at": now,
+                        "expires_at": now + timedelta(minutes=15),
+                    }
+                },
+                upsert=True,
+            )
+        except Exception as error:
+            logger.warning("Could not cache Kitsu favorites: %s", type(error).__name__)
+    return library
+
+
 async def handle_kitsu_catalog(user, user_id, catalog_type, catalog_id, filters, extras=""):
     async def respond(metas):
         response = await respond_with({"metas": metas})
@@ -102,20 +141,24 @@ async def handle_kitsu_catalog(user, user_id, catalog_type, catalog_id, filters,
         limit = 40
 
     try:
-        library = await get_cached_kitsu_library(user, link_id, status)
+        if catalog_id == "kitsu_favourites":
+            library = await get_cached_kitsu_favorites(user, link_id)
+        else:
+            library = await get_cached_kitsu_library(user, link_id, status)
     except Exception as error:
         logger.warning("Kitsu catalog load failed: %s", type(error).__name__)
         return await respond([])
 
     title_lang = resolve_title_lang(user)
     entries = [entry for entry in library.entries if entry.get("anime") and entry.get("kitsu_id")]
-    entries.sort(key=lambda entry: entry["kitsu_id"])
+    if catalog_id != "kitsu_favourites":
+        entries.sort(key=lambda entry: entry["kitsu_id"])
     custom, sort_by, order = get_catalog_sorting(
         user, catalog_id, _SORT_CATEGORY.get(status, status), url_filters=filters
     )
     if is_catalog_shuffle_enabled(user, catalog_id):
         random.shuffle(entries)
-    else:
+    elif custom or catalog_id != "kitsu_favourites":
         entries = sort_watchlist_items(
             entries,
             sort_by if custom else "last_updated",
@@ -131,6 +174,12 @@ async def handle_kitsu_catalog(user, user_id, catalog_type, catalog_id, filters,
         posters = anime.get("posterImage") or {}
         poster = posters.get("large") or posters.get("original") or posters.get("medium") or posters.get("small")
         fields = extract_item_metadata_fields(entry, "kitsu")
+        desc = (
+            "Kitsu Favourites."
+            if catalog_id == "kitsu_favourites"
+            else f"Kitsu Watchlist - {KITSU_CATALOGS[catalog_id]}.\n"
+            f"Progress: {entry.get('progress') or 0} / {fields['episodes'] or '?'}."
+        )
         metas.append(
             {
                 "id": f"kitsu:{kitsu_id}",
@@ -139,8 +188,7 @@ async def handle_kitsu_catalog(user, user_id, catalog_type, catalog_id, filters,
                 "poster": poster or "",
                 "kitsu_id": kitsu_id,
                 "ageRating": anime.get("ageRating"),
-                "description": f"Kitsu Watchlist - {KITSU_CATALOGS[catalog_id]}.\n"
-                f"Progress: {entry.get('progress') or 0} / {fields['episodes'] or '?'}.",
+                "description": desc,
                 **fields,
             }
         )

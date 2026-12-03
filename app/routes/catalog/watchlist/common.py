@@ -107,6 +107,110 @@ async def get_cached_anilist_user_anime_list(user_id: str, token: str, anilist_u
         raise e
 
 
+async def get_cached_anilist_favourites(user_id: str, token: str, anilist_uid: int) -> list:
+    from app.services.db import db
+
+    now = datetime.datetime.utcnow()
+    cache_col = db.get_collection("user_watchlist_cache")
+    cache_key = {"uid": user_id, "tracker": "anilist", "status": "FAVOURITES"}
+    try:
+        cached = cache_col.find_one(cache_key)
+        if cached and cached.get("fetched_at") and (now - cached.get("fetched_at")) < datetime.timedelta(minutes=15):
+            return cached["data"]
+    except Exception as e:
+        logger.error("Failed to query user_watchlist_cache (AniList favourites): %s", type(e).__name__)
+        cached = None
+
+    try:
+        nodes = await anilist_api.get_user_favourites(token, user_id=anilist_uid, max_items=500)
+        try:
+            cache_col.update_one(
+                cache_key,
+                {
+                    "$set": {
+                        **cache_key,
+                        "data": nodes,
+                        "fetched_at": now,
+                        "expires_at": now + datetime.timedelta(days=7),
+                    }
+                },
+                upsert=True,
+            )
+        except Exception as e:
+            logger.error("Failed to write user_watchlist_cache (AniList favourites): %s", type(e).__name__)
+        return nodes
+    except anilist_api.AnilistTokenInvalidError as e:
+        from app.services.db import handle_invalid_anilist_token
+
+        handle_invalid_anilist_token(user_id)
+        raise e
+    except Exception as e:
+        if cached:
+            logger.warning("AniList favourites API failed, returning expired cache: %s", type(e).__name__)
+            return cached["data"]
+        raise e
+
+
+async def get_cached_anilist_custom_lists(user_id: str, token: str, anilist_uid: int) -> list[dict]:
+    from app.services.db import db
+
+    now = datetime.datetime.utcnow()
+    cache_col = db.get_collection("user_watchlist_cache")
+    cache_key = {"uid": user_id, "tracker": "anilist", "status": "CUSTOM_LISTS"}
+    try:
+        cached = cache_col.find_one(cache_key)
+        if cached and cached.get("fetched_at") and (now - cached.get("fetched_at")) < datetime.timedelta(minutes=10):
+            return cached["data"]
+    except Exception as e:
+        logger.error("Failed to query user_watchlist_cache (AniList custom lists): %s", type(e).__name__)
+        cached = None
+
+    try:
+        custom_lists = await anilist_api.get_user_custom_anime_lists(token, user_id=anilist_uid)
+        try:
+            cache_col.update_one(
+                cache_key,
+                {
+                    "$set": {
+                        **cache_key,
+                        "data": custom_lists,
+                        "fetched_at": now,
+                        "expires_at": now + datetime.timedelta(days=7),
+                    }
+                },
+                upsert=True,
+            )
+        except Exception as e:
+            logger.error("Failed to write user_watchlist_cache (AniList custom lists): %s", type(e).__name__)
+        return custom_lists
+    except anilist_api.AnilistTokenInvalidError as e:
+        from app.services.db import handle_invalid_anilist_token
+
+        handle_invalid_anilist_token(user_id)
+        raise e
+    except Exception as e:
+        if cached:
+            logger.warning("AniList custom lists API failed, returning expired cache: %s", type(e).__name__)
+            return cached["data"]
+        raise e
+
+
+async def get_cached_anilist_custom_list_names(user_id: str, token: str, anilist_uid: int) -> list[dict]:
+    custom_lists = await get_cached_anilist_custom_lists(user_id, token, anilist_uid)
+    result = []
+    seen = set()
+    for lst in custom_lists:
+        name = str(lst.get("name") or "").strip()
+        if not name:
+            continue
+        key = anilist_api.anilist_custom_list_key(name)
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append({"key": key, "name": name})
+    return result
+
+
 async def get_cached_simkl_user_anime_list(user_id: str, token: str, status: str) -> list:
     from app.services.db import db
 

@@ -16,6 +16,7 @@ KITSU_CATALOGS = {
     "kitsu_completed": "Completed",
     "kitsu_on_hold": "On Hold",
     "kitsu_dropped": "Dropped",
+    "kitsu_favourites": "Favourites",
 }
 KITSU_PROFILE_FIELDS = ("kitsu_user_id", "kitsu_username", "kitsu_avatar", "kitsu_link_id")
 KITSU_USER_FIELDS = (*KITSU_PROFILE_FIELDS, "kitsu_enabled", "kitsu_sync_progress")

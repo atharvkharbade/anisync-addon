@@ -180,3 +180,76 @@ async def update_watch_status(
     )
     _raise_for_status(resp)
     return resp.json()
+
+
+# ── Public (Client-ID) helpers ────────────────────────────────────────────────
+
+PUBLIC_ANIME_FIELDS = (
+    "id,title,alternative_titles,main_picture,num_episodes,status,mean,"
+    "genres,nsfw,media_type,start_date,start_season,synopsis"
+)
+
+
+async def _mal_public_get(path: str, params: dict, *, retries: int = 2) -> dict:
+    import asyncio
+
+    client_id = _client_id()
+    if not client_id:
+        raise RuntimeError("MAL_CLIENT_ID not configured")
+    client = get_client()
+    headers = {"X-MAL-CLIENT-ID": client_id}
+    url = f"{BASE_URL}{path}"
+    for attempt in range(retries):
+        try:
+            resp = await client.get(url, headers=headers, params=params, timeout=TIMEOUT, follow_redirects=True)
+            if resp.status_code == 429 and attempt < retries - 1:
+                await asyncio.sleep(0.5 * (attempt + 1))
+                continue
+            resp.raise_for_status()
+            return resp.json()
+        except (TimeoutError, httpx.RequestError):
+            if attempt == retries - 1:
+                raise
+            await asyncio.sleep(0.5 * (attempt + 1))
+    raise httpx.RequestError("MAL public request failed")
+
+
+async def get_anime_ranking(ranking_type: str, limit: int = 50) -> list[dict]:
+    data = await _mal_public_get(
+        "/anime/ranking",
+        {"ranking_type": ranking_type, "limit": min(100, max(1, limit)), "fields": PUBLIC_ANIME_FIELDS},
+    )
+    return data.get("data") or []
+
+
+async def get_seasonal_anime(year: int, season: str, limit: int = 50) -> list[dict]:
+    data = await _mal_public_get(
+        f"/anime/season/{int(year)}/{season.lower()}",
+        {
+            "sort": "anime_num_list_users",
+            "limit": min(100, max(1, limit)),
+            "fields": PUBLIC_ANIME_FIELDS,
+        },
+    )
+    return data.get("data") or []
+
+
+class MalPublicListError(Exception):
+    def __init__(self, message: str, *, status: int | None = None):
+        super().__init__(message)
+        self.status = status
+
+
+async def get_public_user_animelist(username: str, status: str | None = None, limit: int = 100) -> list[dict]:
+    """Fetch a public MAL user's animelist using X-MAL-CLIENT-ID (never a user token)."""
+    params = {"fields": PUBLIC_ANIME_FIELDS, "limit": min(500, max(1, limit)), "nsfw": "true"}
+    if status:
+        params["status"] = status
+    try:
+        data = await _mal_public_get(f"/users/{username}/animelist", params)
+    except httpx.HTTPStatusError as exc:
+        code = exc.response.status_code
+        if code in (403, 404):
+            raise MalPublicListError("MAL user not found or their list is private.", status=code) from None
+        raise MalPublicListError(f"MAL returned HTTP {code}.", status=code) from None
+    return data.get("data") or []

@@ -16,7 +16,7 @@ from app.routes.catalog.sorting import (
 from app.routes.utils import respond_with
 from app.services.db import db
 
-from .builder import update_discovery_catalogs_cache
+from .builder import SOURCE_SWITCHABLE_DISCOVERY_IDS, update_discovery_catalogs_cache
 
 logger = get_logger("catalog")
 
@@ -77,13 +77,29 @@ async def handle_discovery_catalog(user, user_id, catalog_type, catalog_id, filt
     if genre in ("None", "All", ""):
         genre = None
     cache_key = f"{catalog_id}:{genre}" if genre else catalog_id
+    discover_source = (user.get("discover_source") or "blend").strip().lower()
+    use_source = (
+        discover_source
+        if catalog_id in SOURCE_SWITCHABLE_DISCOVERY_IDS and discover_source in ("anilist", "mal")
+        else None
+    )
+
+    def _find_doc(key: str):
+        if use_source:
+            doc = discovery_col.find_one({"catalog_id": key, "source": use_source})
+            if doc and doc.get("metas"):
+                return doc
+        doc = discovery_col.find_one({"catalog_id": key, "source": {"$exists": False}})
+        if doc is not None:
+            return doc
+        return discovery_col.find_one({"catalog_id": key})
 
     cached = None
     base_cached = None
     try:
-        base_cached = discovery_col.find_one({"catalog_id": catalog_id})
+        base_cached = _find_doc(catalog_id)
         if genre:
-            cached = discovery_col.find_one({"catalog_id": cache_key})
+            cached = _find_doc(cache_key)
             if (not cached or not cached.get("metas")) and base_cached:
                 base_metas = base_cached.get("metas", [])
                 if catalog_id == "anisync_schedule":

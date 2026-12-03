@@ -18,6 +18,8 @@ from app.routes.catalog.sorting import (
     sort_watchlist_items,
 )
 from app.routes.catalog.watchlist.common import (
+    get_cached_anilist_custom_lists,
+    get_cached_anilist_favourites,
     get_cached_anilist_user_anime_list,
     schedule_watchlist_kitsu_resolution,
 )
@@ -52,9 +54,18 @@ async def handle_anilist_catalog(user, user_id, catalog_type, catalog_id, filter
             logger.warning("Failed to retrieve AniList viewer ID: %s", type(e).__name__)
             return await respond_with({"metas": []})
 
-    anilist_status = catalog_id.split("anilist_")[1].upper()
-    if anilist_status == "WATCHING":
-        anilist_status = "CURRENT"
+    is_favourites = catalog_id == "anilist_favourites"
+    is_custom_list = catalog_id.startswith("anilist_custom_")
+    custom_list_name = ""
+
+    if is_favourites:
+        anilist_status = "FAVOURITES"
+    elif is_custom_list:
+        anilist_status = "CUSTOM"
+    else:
+        anilist_status = catalog_id.split("anilist_")[1].upper()
+        if anilist_status == "WATCHING":
+            anilist_status = "CURRENT"
 
     metas = []
     title_lang = user.get("title_language", "english")
@@ -86,13 +97,37 @@ async def handle_anilist_catalog(user, user_id, catalog_type, catalog_id, filter
 
         custom_sort_enabled, sort_by, sort_order = get_catalog_sorting(user, catalog_id, category_key, url_filters=filters)
 
-        collection = await get_cached_anilist_user_anime_list(
-            user_id, user["anilist_token"], anilist_uid=anilist_uid, status=anilist_status
-        )
-        lists = collection.get("lists", [])
-        entries = []
-        for user_list in lists:
-            entries.extend(user_list.get("entries", []))
+        if is_favourites:
+            fav_nodes = await get_cached_anilist_favourites(user_id, user["anilist_token"], anilist_uid=anilist_uid)
+            entries = [{"media": node} for node in fav_nodes if isinstance(node, dict) and node.get("id")]
+        elif is_custom_list:
+            target_key = catalog_id.removeprefix("anilist_custom_")
+            custom_lists = await get_cached_anilist_custom_lists(user_id, user["anilist_token"], anilist_uid=anilist_uid)
+            matched = next(
+                (
+                    lst for lst in custom_lists
+                    if lst.get("name") and anilist_api.anilist_custom_list_key(lst["name"]) == target_key
+                ),
+                None,
+            )
+            if not matched:
+                return await respond_with({"metas": []}, max_age=300, stale_while_revalidate=600)
+            custom_list_name = str(matched.get("name") or "")
+            entries = list(matched.get("entries") or [])
+        else:
+            collection = await get_cached_anilist_user_anime_list(
+                user_id, user["anilist_token"], anilist_uid=anilist_uid, status=anilist_status
+            )
+            lists = collection.get("lists", [])
+            entries = []
+            for user_list in lists:
+                entries.extend(user_list.get("entries", []))
+
+        if user.get("hide_nsfw", True):
+            entries = [
+                e for e in entries
+                if not (isinstance(e, dict) and isinstance(e.get("media"), dict) and e["media"].get("isAdult"))
+            ]
 
         current_time = int(time.time())
         enable_new_ep_badge = new_episode_badge_enabled(user)
@@ -214,7 +249,7 @@ async def handle_anilist_catalog(user, user_id, catalog_type, catalog_id, filter
                 return (group_idx, *secondary_sort)
 
             entries = sorted(entries, key=get_al_priority)
-        else:
+        elif not is_favourites:
 
             def get_al_updated_ts(entry):
                 return (entry.get("updatedAt") or 0) if isinstance(entry, dict) else 0
@@ -277,6 +312,15 @@ async def handle_anilist_catalog(user, user_id, catalog_type, catalog_id, filter
                 stremio_type = "movie" if is_movie else "series"
 
                 meta_fields = extract_item_metadata_fields(entry, "anilist", bulk_details=None)
+                if is_favourites:
+                    desc = "AniList Favourites."
+                elif is_custom_list:
+                    desc = f"AniList Custom List - {custom_list_name}.\nProgress: {progress} / {media.get('episodes') or '?'}."
+                else:
+                    desc = (
+                        f"AniList Watchlist - {anilist_status.title()}.\n"
+                        f"Progress: {progress} / {media.get('episodes') or '?'}."
+                    )
                 metas.append(
                     {
                         "id": stremio_id,
@@ -286,10 +330,9 @@ async def handle_anilist_catalog(user, user_id, catalog_type, catalog_id, filter
                         "background": media.get("bannerImage"),
                         "anilist_id": al_id,
                         "kitsu_id": kitsu_id,
-                        "description": (
-                            f"AniList Watchlist - {anilist_status.title()}.\n"
-                            f"Progress: {progress} / {media.get('episodes') or '?'}."
-                        ),
+                        "isAdult": bool(media.get("isAdult")),
+                        "genres": media.get("genres") or [],
+                        "description": desc,
                         "score": meta_fields["score"],
                         "episodes": meta_fields["episodes"] or (media.get("episodes") or 0),
                         "year": meta_fields["year"],

@@ -170,7 +170,18 @@ def init_indexes():
         db.get_collection("anilist_meta_cache").create_index("anilist_id", unique=True)
         db.get_collection("anilist_meta_cache").create_index("expires_at", expireAfterSeconds=0)
 
-        db.get_collection("discovery_catalogs_cache").create_index("catalog_id", unique=True)
+        disc_col = db.get_collection("discovery_catalogs_cache")
+        disc_indexes = disc_col.index_information()
+        if "catalog_id_1" in disc_indexes:
+            try:
+                disc_col.drop_index("catalog_id_1")
+            except OperationFailure:
+                pass
+        disc_col.create_index([("catalog_id", 1), ("source", 1)], unique=True)
+
+        custom_cache_col = db.get_collection("custom_catalog_cache")
+        custom_cache_col.create_index("cache_key", unique=True)
+        custom_cache_col.create_index("purge_at", expireAfterSeconds=0)
 
         db.get_collection("recommendations_cache").create_index("uid", unique=True)
         db.get_collection("recommendations_cache").create_index("expires_at", expireAfterSeconds=0)

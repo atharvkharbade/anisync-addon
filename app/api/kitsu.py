@@ -255,6 +255,58 @@ async def get_library(token: str, user_id: str, status: str | None = None) -> Li
     return LibraryResult(list(entries.values()), complete=False)
 
 
+async def get_favorites(token: str, user_id: str, max_items: int = 500) -> LibraryResult:
+    params = {
+        "filter[itemType]": "Anime",
+        "include": "item",
+        "fields[anime]": ",".join(ANIME_FIELDS),
+        "page[limit]": 20,
+    }
+    url = f"{Config.KITSU_API_BASE}/users/{user_id}/favorites"
+    allowed_origin = origin(url)
+    entries: dict[str, dict] = {}
+    try:
+        async with asyncio.timeout(30):
+            for _ in range(max(1, (max_items + 19) // 20)):
+                payload = await _edge("GET", url, token, params=params)
+                anime_by_id = {
+                    str(resource["id"]): resource.get("attributes") or {}
+                    for resource in payload.get("included") or []
+                    if resource.get("type") == "anime" and resource.get("id")
+                }
+                resources = payload.get("data") or []
+                if not isinstance(resources, list):
+                    raise KitsuAPIError()
+                for resource in resources:
+                    item_rel = (resource.get("relationships") or {}).get("item") or {}
+                    anime_id = str((item_rel.get("data") or {}).get("id") or "")
+                    if not anime_id or anime_id in entries:
+                        continue
+                    anime = anime_by_id.get(anime_id)
+                    attrs = resource.get("attributes") or {}
+                    entries[anime_id] = {
+                        "id": str(resource.get("id") or anime_id),
+                        "kitsu_id": anime_id,
+                        "updatedAt": attrs.get("updatedAt") or attrs.get("createdAt"),
+                        "anime": {key: anime[key] for key in ANIME_FIELDS if key in anime} if anime is not None else None,
+                    }
+                    if len(entries) >= max_items:
+                        return LibraryResult(list(entries.values()), complete=True)
+                next_url = (payload.get("links") or {}).get("next")
+                if not next_url:
+                    return LibraryResult(list(entries.values()), complete=True)
+                if isinstance(next_url, dict):
+                    next_url = next_url.get("href")
+                url = urljoin(url, next_url) if isinstance(next_url, str) else ""
+                if not allowed_origin or origin(url) != allowed_origin:
+                    break
+                params = None
+    except TimeoutError:
+        pass
+    logger.warning("Kitsu favorites fetch incomplete after %d entries", len(entries))
+    return LibraryResult(list(entries.values()), complete=False)
+
+
 async def get_library_entry(token: str, user_id: str, kitsu_id: str) -> dict | None:
     params = {**LIBRARY_FIELDS, "filter[userId]": user_id, "filter[animeId]": kitsu_id}
     results = _entries(await _edge("GET", "library-entries", token, params=params), kitsu_id)

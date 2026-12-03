@@ -1,4 +1,4 @@
-{% from "configure/_macros.html" import setting_select, preference_switch %}
+{% from "configure/_macros.html" import select_row, preference_switch %}
 <section class="anisync-tab-pane as-section" id="tab-catalogs" aria-labelledby="tab-btn-catalogs">
     <!-- Catalogs Management Card -->
     {% if catalog_editor_visible %}
@@ -6,6 +6,7 @@
         <div class="as-row flex-wrap">
             <h2 class="mb-0">Your home screen rows</h2>
             <div class="d-flex flex-wrap gap-2">
+                {% if not user.get('is_guest') %}<button id="add-custom-catalog-btn" type="button" class="as-btn">Add a catalog</button>{% endif %}
                 {% if starter %}<button id="run-setup-again" type="button" class="as-btn">Run setup again</button>{% endif %}
                 <label class="as-btn as-hide-disabled">
                     <input type="checkbox" id="catalog-hide-disabled" class="form-check-input mt-0">
@@ -34,6 +35,11 @@
 
         <!-- Hidden input to store ordered comma-separated IDs -->
         <input type="hidden" id="sorted_catalogs" name="sorted_catalogs" value="">
+        {% if not user.get('is_guest') %}
+        <input type="hidden" id="anilist_custom_lists_json" name="anilist_custom_lists_json" value='{{ (anilist_custom_lists or []) | tojson }}'>
+        <input type="hidden" id="custom_catalogs_json" name="custom_catalogs_json" value='{{ (user.get("custom_catalogs") or []) | tojson }}'>
+        <input type="hidden" id="mdblist_api_key" name="mdblist_api_key" value="{{ user.get('mdblist_api_key', '') }}">
+        {% endif %}
 
         <div id="drag-drop-catalog-list" class="mb-4">
             {% set default_order = catalog_editor_rows %}
@@ -54,6 +60,7 @@
             user.get('simkl_access_token') or kitsu_connected)) or
             item_source == 'rec' or
             item_source == 'discovery' or
+            item_source == 'custom' or
             item_source == 'search' %}
             {% set _ = active_user_order.append((item_id, item_name, item_source)) %}
             {% endif %}
@@ -72,6 +79,7 @@
             user.get('simkl_access_token') or kitsu_connected)) or
             item_source == 'rec' or
             item_source == 'discovery' or
+            item_source == 'custom' or
             (item_source == 'search' and not saved_order) %}
             {% if not saved_order or item_id not in saved_order %}
             {% set _ = active_user_order.append((item_id, item_name, item_source)) %}
@@ -89,14 +97,15 @@
             {% set cur_cfg = user.get('catalog_configs', {}).get(item_id, {}) %}
             {% set item_slot = item_id.startswith('anisync_item_') or item_id == 'anisync_liked' %}
             {% set cur_title = '' if item_slot else cur_cfg.get('title', user.get('catalog_titles', {}).get(item_id, '')) %}
-            <div class="catalog-order-item as-list-row d-flex align-items-center justify-content-between p-2 mb-2 rounded {% if item_source == 'rec' and not user.get('enable_recommendations', False) %}d-none{% elif item_source == 'discovery' and not user.get('enable_discovery_catalogs', True if user.get('is_guest') else False) %}d-none{% elif item_source == 'combined' and not user.get('combine_watchlists', False) %}d-none{% elif item_source in ['mal', 'anilist', 'simkl', 'kitsu'] and user.get('combine_watchlists', False) %}d-none{% elif item_source == 'search' and not user.get('enable_search', True) %}d-none{% endif %}"
+            {% set item_extra_default_off = item_id in ['anilist_favourites', 'kitsu_favourites'] or item_id.startswith('anilist_custom_') %}
+            <div class="catalog-order-item as-list-row d-flex align-items-center justify-content-between p-2 mb-2 rounded {% if item_source == 'rec' and not user.get('enable_recommendations', False) %}d-none{% elif item_source == 'discovery' and not user.get('enable_discovery_catalogs', True if user.get('is_guest') else False) %}d-none{% elif item_source == 'combined' and not user.get('combine_watchlists', False) %}d-none{% elif item_source in ['mal', 'anilist', 'simkl', 'kitsu'] and user.get('combine_watchlists', False) %}d-none{% elif item_extra_default_off and item_source == 'anilist' and (not user.get('anilist_enabled', True) or user.get('anilist_token_expired')) %}d-none{% elif item_extra_default_off and item_source == 'kitsu' and (not user.get('kitsu_enabled', True) or kitsu_expired) %}d-none{% elif item_source == 'search' and not user.get('enable_search', True) %}d-none{% endif %}"
                 data-id="{{ item_id }}" data-source="{{ item_source }}" data-default-name="{{ item_name }}">
                 <div class="d-flex align-items-center flex-grow-1 min-w-0 me-2 as-catalog-row-main">
                     <i class="fa-solid fa-grip-vertical text-secondary grip-handle" aria-hidden="true"></i>
                     <input class="form-check-input catalog-checkbox flex-shrink-0" type="checkbox"
                         id="cat_{{ item_id }}" name="cat_{{ item_id }}"
                         {% if user.get('catalogs') is none %}
-                            {% if item_source == 'combined' and user.get('combine_watchlists', False) %}checked{% elif item_source in ['mal', 'anilist', 'simkl'] and not user.get('combine_watchlists', False) %}checked{% elif item_source == 'kitsu' %}checked{% elif item_source == 'discovery' and user.get('enable_discovery_catalogs', True if user.get('is_guest') else False) %}checked{% elif item_slot or (item_source == 'rec' and user.get('enable_recommendations', False)) %}checked{% elif item_source == 'search' and user.get('enable_search', True) %}checked{% endif %}
+                            {% if item_extra_default_off %}{% elif item_source == 'custom' %}checked{% elif item_source == 'combined' and user.get('combine_watchlists', False) %}checked{% elif item_source in ['mal', 'anilist', 'simkl'] and not user.get('combine_watchlists', False) %}checked{% elif item_source == 'kitsu' %}checked{% elif item_source == 'discovery' and user.get('enable_discovery_catalogs', True if user.get('is_guest') else False) %}checked{% elif item_slot or (item_source == 'rec' and user.get('enable_recommendations', False)) %}checked{% elif item_source == 'search' and user.get('enable_search', True) %}checked{% endif %}
                         {% else %}
                             {% if item_id in (user.get('catalogs') or []) %}checked{% endif %}
                         {% endif %}>
@@ -142,6 +151,10 @@
                             <button type="button" class="as-btn" data-move-catalog="first">Move to top</button>
                             <button type="button" class="as-btn" data-move-catalog="last">Move to bottom</button>
                             <button type="button" class="as-btn as-menu-narrow" onclick="openCatalogConfigModal('{{ item_id }}')">Configure</button>
+                            {% if item_source == 'custom' %}
+                            <button type="button" class="as-btn" data-custom-rename="{{ item_id }}">Rename</button>
+                            <button type="button" class="as-btn" data-custom-remove="{{ item_id }}">Remove</button>
+                            {% endif %}
                         </div>
                     </details>
                 </div>
@@ -163,6 +176,12 @@
     <div class="as-card as-options-card">
         <h2>Options</h2>
         {{ preference_switch('enable_discovery_catalogs', 'Discover rows', 'Trending, Spotlight, Top Airing, Seasonal Showcase and more.', user.get('enable_discovery_catalogs', user.get('is_guest', false))) }}
+        {% set cur_discover_source = (user.get('discover_source') or 'blend')|lower %}
+        {{ select_row('discover_source', 'Discover source', 'Choose where Trending, Top Airing, Highest Rated, Most Popular and Seasonal come from.', cur_discover_source, [
+            ('blend', 'Blend (default)'),
+            ('anilist', 'AniList only'),
+            ('mal', 'MAL only')
+        ]) }}
         {{ preference_switch('enable_search', 'Search', 'Find anime from the search bar in your app.', user.get('enable_search', true)) }}
         {% if kitsu_connected or user.get('mal_access_token') or user.get('anilist_token') or user.get('simkl_access_token') or
               user.get('enable_recommendations', false) or user.get('enable_discovery_catalogs', user.get('is_guest', false)) or

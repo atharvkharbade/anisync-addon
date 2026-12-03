@@ -172,7 +172,32 @@ async def handle_catalog(user_id: str, catalog_type: str, catalog_id: str, extra
     if catalog_id.startswith("anilist_"):
         return await handle_anilist_catalog(user, canonical_uid, catalog_type, catalog_id, filters, extras)
 
+    # 8. Imported Custom Catalogs
+    if catalog_id.startswith("anisync_custom_"):
+        from app.routes.catalog.custom import handle_custom_catalog
+
+        return await handle_custom_catalog(user, canonical_uid, catalog_type, catalog_id, filters, extras)
+
     return await respond_with({"metas": []})
+
+
+@catalog_bp.route("/<user_id>/custom-catalog/preview", methods=["POST"])
+@rate_limit(limit=20, period_seconds=60)
+async def handle_custom_catalog_preview(user_id: str):
+    from quart import request, session
+
+    from app.routes.auth.access import can_edit_settings
+    from app.routes.catalog.custom import preview_custom_catalog
+
+    if not is_valid_user_id(user_id):
+        return {"ok": False, "error": "Invalid user."}, 400
+    access = resolve_install(user_id)
+    user = access.user if access else get_user(user_id, provision_guest=False)
+    if not user or not can_edit_settings(user, session):
+        return {"ok": False, "error": "Sign in to preview imported catalogs."}, 401
+    payload = await request.get_json(silent=True)
+    body, status_code = await preview_custom_catalog(user, payload)
+    return body, status_code, {"Cache-Control": "no-store"}
 
 
 __all__ = [

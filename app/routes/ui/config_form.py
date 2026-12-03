@@ -41,6 +41,7 @@ POSSIBLE_CATS = [
     "anilist_paused",
     "anilist_dropped",
     "anilist_repeating",
+    "anilist_favourites",
     "simkl_watching",
     "simkl_plantowatch",
     "simkl_completed",
@@ -62,7 +63,7 @@ _MANIFEST_CATALOG_FIELDS = (
     "catalogs", "catalogs_order", "catalog_configs", "catalog_titles", "catalog_shapes", "catalog_placements",
     "enable_catalogs", "enable_recommendations", "enable_search", "enable_discovery_catalogs",
     "rec_item_slots", "title_language", "hide_nsfw", "combine_watchlists", "mal_enabled",
-    "anilist_enabled", "simkl_enabled", "kitsu_enabled",
+    "anilist_enabled", "simkl_enabled", "kitsu_enabled", "anilist_custom_lists", "custom_catalogs",
 )
 
 _PREFERENCE_FIELDS = (
@@ -74,12 +75,30 @@ _PREFERENCE_FIELDS = (
     "title_language", "metadata_language", "metadata_provider", "meta_synopsis_provider", "meta_episodes_provider",
     "meta_poster_provider", "meta_backdrop_provider", "meta_artwork_provider", "meta_airing_provider",
     "rec_item_slots", "enable_recommendations", "recommendations_filter_watched", "enable_ai_recommendations",
-    "enable_discovery_catalogs", "enable_dubbed_catalogs", "dubbed_language", "poster_provider", "badge_style",
+    "enable_discovery_catalogs", "discover_source", "enable_dubbed_catalogs", "dubbed_language", "poster_provider", "badge_style",
     "top_poster_key", "custom_poster_pattern", "ai_provider", "rpdb_api_key", "rpdb_key_valid",
     "rpdb_key_last_checked", "top_key_valid", "gemini_api_key", "gemini_key_valid",
     "deepseek_api_key", "deepseek_key_valid", "fanart_personal_key", "fanart_key_valid",
     "rec_excluded_movie_genres", "rec_excluded_series_genres", "manifest_token", "allow_legacy_uid",
+    "anilist_custom_lists", "custom_catalogs", "mdblist_api_key",
 )
+
+
+def possible_cats_for_user(user: dict) -> list[str]:
+    cats = list(POSSIBLE_CATS)
+    for entry in user.get("anilist_custom_lists") or []:
+        if isinstance(entry, dict) and entry.get("key"):
+            cid = f"anilist_custom_{entry['key']}"
+            if cid not in cats:
+                cats.append(cid)
+    if not user.get("is_guest"):
+        for entry in user.get("custom_catalogs") or []:
+            if isinstance(entry, dict) and isinstance(entry.get("id"), str) and entry["id"].startswith("anisync_custom_"):
+                if entry["id"] not in cats:
+                    cats.append(entry["id"])
+    return cats
+
+
 _KEY_VALIDITY_FIELDS = {
     "rpdb_api_key": ("rpdb_key_valid", "rpdb_key_last_checked"),
     "top_poster_key": ("top_key_valid",),
@@ -87,7 +106,7 @@ _KEY_VALIDITY_FIELDS = {
     "deepseek_api_key": ("deepseek_key_valid",),
     "fanart_personal_key": ("fanart_key_valid",),
 }
-_CLEARABLE_FIELDS = (*_KEY_VALIDITY_FIELDS, "custom_poster_pattern")
+_CLEARABLE_FIELDS = (*_KEY_VALIDITY_FIELDS, "custom_poster_pattern", "mdblist_api_key")
 _CATALOG_FIELDS = ("catalogs", "catalogs_order", "catalog_configs", "rec_slots_migrated", "rec_item_slots", "enable_search")
 
 
@@ -135,7 +154,7 @@ def _apply_catalog_config(catalog_id, config, posted):
 def _catalog_form_changes(user, form, edit_kitsu):
     normalized = normalize_slot_settings(user, for_configure=True)
     raw_order = [part.strip() for part in (form.get("sorted_catalogs") or "").split(",") if part.strip()]
-    possible = [cat for cat in POSSIBLE_CATS if edit_kitsu or cat not in KITSU_CATALOGS]
+    possible = [cat for cat in possible_cats_for_user(user) if edit_kitsu or cat not in KITSU_CATALOGS]
     submitted = [cat for cat in expand_slot_ids(raw_order, SLOT_IDS) if cat in possible]
     submitted.extend(cat for cat in possible if cat not in submitted and f"cat_{cat}" in form)
     enabled = [
@@ -303,6 +322,28 @@ async def handle_configure_form(loaded_user: dict, form):
         user["anilist_enabled"] = form.get("anilist_enabled") == "true"
     if "anilist_sync_progress" in form:
         user["anilist_sync_progress"] = form.get("anilist_sync_progress") == "true"
+    if "anilist_custom_lists_json" in form and not user.get("is_guest"):
+        try:
+            raw_al_lists = json.loads(form.get("anilist_custom_lists_json") or "[]")
+        except (ValueError, TypeError):
+            raw_al_lists = None
+        if isinstance(raw_al_lists, list):
+            from app.api.anilist import anilist_custom_list_key
+
+            cleaned = []
+            seen_keys = set()
+            for item in raw_al_lists[:50]:
+                if not isinstance(item, dict):
+                    continue
+                name = str(item.get("name") or "").strip()[:100]
+                if not name:
+                    continue
+                key = anilist_custom_list_key(name)
+                if key in seen_keys:
+                    continue
+                seen_keys.add(key)
+                cleaned.append({"key": key, "name": name})
+            user["anilist_custom_lists"] = cleaned
     if "simkl_enabled" in form:
         user["simkl_enabled"] = form.get("simkl_enabled") == "true"
     if "simkl_sync_progress" in form:
@@ -388,6 +429,73 @@ async def handle_configure_form(loaded_user: dict, form):
         user["enable_ai_recommendations"] = form.get("enable_ai_recommendations") in ("true", "on", "1")
     if "enable_discovery_catalogs" in form:
         user["enable_discovery_catalogs"] = form.get("enable_discovery_catalogs") == "true"
+    if "discover_source" in form:
+        src = (form.get("discover_source") or "blend").strip().lower()
+        user["discover_source"] = src if src in ("blend", "anilist", "mal") else "blend"
+
+    if "mdblist_api_key" in form and not user.get("is_guest"):
+        user["mdblist_api_key"] = (form.get("mdblist_api_key") or "").strip()
+
+    if "custom_catalogs_json" in form and not user.get("is_guest"):
+        from app.routes.catalog.custom import validate_custom_catalogs_list
+
+        try:
+            raw_custom = json.loads(form.get("custom_catalogs_json") or "[]")
+            validated_custom = validate_custom_catalogs_list(raw_custom, existing_entries=user.get("custom_catalogs") or [])
+        except (ValueError, TypeError) as exc:
+            msg = str(exc) if isinstance(exc, ValueError) else "Invalid imported catalog data."
+            if has_request_context() and (request.accept_mimetypes.best == "application/json" or request.is_json):
+                return {"status": "error", "message": msg}, 400
+            await flash(msg, "danger")
+            return redirect(url_for("ui.configure"))
+
+        # Map any temporary client IDs (e.g. pending_*) to their newly generated server IDs
+        temp_id_map = {}
+        if isinstance(raw_custom, list) and len(raw_custom) == len(validated_custom):
+            for raw_item, val_item in zip(raw_custom, validated_custom, strict=False):
+                raw_id = str(raw_item.get("id") or "").strip() if isinstance(raw_item, dict) else ""
+                if raw_id and raw_id != val_item["id"]:
+                    temp_id_map[raw_id] = val_item["id"]
+
+        user["custom_catalogs"] = validated_custom
+
+        if temp_id_map:
+            rewritten = dict(form)
+            if rewritten.get("sorted_catalogs"):
+                parts = [temp_id_map.get(p.strip(), p.strip()) for p in rewritten["sorted_catalogs"].split(",") if p.strip()]
+                rewritten["sorted_catalogs"] = ",".join(parts)
+            for old_id, new_id in temp_id_map.items():
+                if f"cat_{old_id}" in rewritten:
+                    rewritten[f"cat_{new_id}"] = rewritten.pop(f"cat_{old_id}")
+            if rewritten.get("catalog_configs"):
+                try:
+                    cfg_obj = json.loads(rewritten["catalog_configs"])
+                    if isinstance(cfg_obj, dict):
+                        for old_id, new_id in temp_id_map.items():
+                            if old_id in cfg_obj:
+                                cfg_obj[new_id] = cfg_obj.pop(old_id)
+                        rewritten["catalog_configs"] = json.dumps(cfg_obj)
+                except (ValueError, TypeError):
+                    pass
+
+            class _FormProxy:
+                def __init__(self, orig, mapping):
+                    self._orig = orig
+                    self._mapping = mapping
+
+                def get(self, key, default=None):
+                    return self._mapping.get(key, default)
+
+                def getlist(self, key):
+                    return self._orig.getlist(key) if hasattr(self._orig, "getlist") else []
+
+                def __contains__(self, key):
+                    return key in self._mapping
+
+                def keys(self):
+                    return self._mapping.keys()
+
+            form = _FormProxy(form, rewritten)
     if "enable_dubbed_catalogs" in form:
         user["enable_dubbed_catalogs"] = form.get("enable_dubbed_catalogs") == "true"
     if "dubbed_language" in form:

@@ -13,6 +13,102 @@ from .fetchers import fetch_supplemental_discovery_data
 
 logger = get_logger("catalog")
 
+DISCOVER_SOURCES = ("blend", "anilist", "mal")
+SOURCE_SWITCHABLE_DISCOVERY_IDS = (
+    "anisync_trending",
+    "anisync_top_airing",
+    "anisync_highest_rated",
+    "anisync_most_popular",
+    "anisync_seasonal",
+)
+
+
+def _prev_season_pair(year: int, cur_season: str) -> tuple[int, str]:
+    order = ("WINTER", "SPRING", "SUMMER", "FALL")
+    idx = order.index(cur_season)
+    if idx == 0:
+        return year - 1, "FALL"
+    return year, order[idx - 1]
+
+
+def map_mal_ranking_to_metas(
+    items: list[dict],
+    kitsu_mappings: dict[str, str],
+    *,
+    allowed_seasons: set[tuple[int, str]] | None = None,
+    season_str: str | None = None,
+) -> list[dict]:
+    """Map MAL API v2 ranking/season items (each `{node: {...}}`) into discovery metas."""
+    metas = []
+    seen = set()
+    for row in items or []:
+        node = row.get("node") if isinstance(row, dict) and isinstance(row.get("node"), dict) else row
+        if not isinstance(node, dict):
+            continue
+        mal_id = str(node.get("id") or "")
+        if not mal_id:
+            continue
+        if allowed_seasons is not None:
+            st = node.get("start_season") or {}
+            st_year = st.get("year")
+            st_season = str(st.get("season") or "").lower()
+            if not st_year or (int(st_year), st_season) not in allowed_seasons:
+                continue
+        kitsu_id = kitsu_mappings.get(f"mal:{mal_id}")
+        if not kitsu_id:
+            continue
+        stremio_id = f"kitsu:{kitsu_id}"
+        if stremio_id in seen:
+            continue
+        seen.add(stremio_id)
+
+        alt = node.get("alternative_titles") or {}
+        title_dict = {
+            "english": alt.get("en") or None,
+            "romaji": node.get("title") or None,
+            "userPreferred": node.get("title") or None,
+            "native": alt.get("ja") or None,
+        }
+        canonical = title_dict["english"] or title_dict["userPreferred"] or "Unknown"
+        pic = node.get("main_picture") or {}
+        poster = pic.get("large") or pic.get("medium") or ""
+        media_type = (node.get("media_type") or "tv").lower()
+        stremio_type = "movie" if media_type == "movie" else "series"
+        raw_desc = node.get("synopsis") or ""
+        clean_desc = re.sub(r"<[^>]+>", "", raw_desc)
+        clean_desc = clean_desc[:200] + "..." if len(clean_desc) > 200 else clean_desc
+        start_date = str(node.get("start_date") or "")
+        year = 0
+        if len(start_date) >= 4 and start_date[:4].isdigit():
+            year = int(start_date[:4])
+        elif isinstance(node.get("start_season"), dict) and node["start_season"].get("year"):
+            year = int(node["start_season"]["year"])
+
+        metas.append(
+            {
+                "id": stremio_id,
+                "type": stremio_type,
+                "name": canonical,
+                "title_obj": title_dict,
+                "poster": poster,
+                "background": None,
+                "kitsu_id": kitsu_id,
+                "mal_id": mal_id,
+                "anilist_id": None,
+                "description": clean_desc,
+                "genres": [g.get("name") for g in (node.get("genres") or []) if isinstance(g, dict) and g.get("name")],
+                "score": round(float(node.get("mean") or 0), 1),
+                "episodes": int(node.get("num_episodes") or 0),
+                "year": year,
+                "airing_at": None,
+                "airing_day": None,
+                "is_today": False,
+                "season": season_str,
+                "nsfw": node.get("nsfw"),
+            }
+        )
+    return metas
+
 
 async def update_discovery_catalogs_cache() -> dict:
     now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
@@ -142,6 +238,7 @@ async def update_discovery_catalogs_cache() -> dict:
             logger.warning("Discovery Kitsu mappings batch resolution timed out or failed: %s", type(e).__name__)
 
     result_metas = {}
+    anilist_only_metas = {}
 
     for cat_key, (page_name, jikan_list, kitsu_list) in cat_map.items():
         media_list = (data.get(page_name) or {}).get("media") or []
@@ -217,6 +314,9 @@ async def update_discovery_catalogs_cache() -> dict:
                     "season": season_str,
                 }
             )
+
+        if cat_key in SOURCE_SWITCHABLE_DISCOVERY_IDS:
+            anilist_only_metas[cat_key] = list(cat_metas)
 
         # Merge Jikan entries
         for j_item in jikan_list:
@@ -345,31 +445,134 @@ async def update_discovery_catalogs_cache() -> dict:
         if not result_metas.get(sp_key):
             result_metas[sp_key] = list(base_spotlight)
 
+    # Build MAL-only discovery rows via MAL API v2 (Jikan fallback if MAL API fails)
+    mal_only_metas: dict[str, list[dict]] = {}
+    try:
+        from app.api import mal as mal_api
+
+        prev_year, prev_season = _prev_season_pair(year, cur_season)
+        allowed_trending_seasons = {(year, cur_season.lower()), (prev_year, prev_season.lower())}
+
+        mal_airing, mal_popular, mal_top, mal_seasonal = await asyncio.gather(
+            mal_api.get_anime_ranking("airing", limit=60),
+            mal_api.get_anime_ranking("bypopularity", limit=50),
+            mal_api.get_anime_ranking("all", limit=50),
+            mal_api.get_seasonal_anime(year, cur_season, limit=50),
+            return_exceptions=True,
+        )
+        mal_raw_by_cat = {
+            "anisync_top_airing": mal_airing if isinstance(mal_airing, list) else [],
+            "anisync_most_popular": mal_popular if isinstance(mal_popular, list) else [],
+            "anisync_highest_rated": mal_top if isinstance(mal_top, list) else [],
+            "anisync_seasonal": mal_seasonal if isinstance(mal_seasonal, list) else [],
+            "anisync_trending": mal_airing if isinstance(mal_airing, list) else [],
+        }
+        extra_mal_ids = {
+            str((row.get("node") or row).get("id"))
+            for rows in mal_raw_by_cat.values()
+            for row in rows
+            if isinstance(row, dict) and (row.get("node") or row).get("id")
+        }
+        missing_mal_ids = [mid for mid in extra_mal_ids if f"mal:{mid}" not in kitsu_mappings]
+        if missing_mal_ids:
+            extra_map = await bulk_resolve_to_kitsu(mal_ids=missing_mal_ids, skip_external=True)
+            kitsu_mappings.update(extra_map)
+
+        for cat_key in SOURCE_SWITCHABLE_DISCOVERY_IDS:
+            rows = mal_raw_by_cat.get(cat_key) or []
+            if rows:
+                mapped = map_mal_ranking_to_metas(
+                    rows,
+                    kitsu_mappings,
+                    allowed_seasons=allowed_trending_seasons if cat_key == "anisync_trending" else None,
+                    season_str=cur_season if cat_key == "anisync_seasonal" else None,
+                )
+                if mapped:
+                    mal_only_metas[cat_key] = mapped
+    except Exception as e:
+        logger.warning("MAL-only discovery fetch failed (%s), falling back to Jikan supplemental lists", type(e).__name__)
+
+    # Jikan fallback for any switchable MAL-only row not populated by MAL API v2
+    jikan_fallback_map = {
+        "anisync_trending": jikan_airing,
+        "anisync_top_airing": jikan_airing,
+        "anisync_highest_rated": jikan_top,
+        "anisync_most_popular": jikan_pop,
+        "anisync_seasonal": jikan_season_now,
+    }
+    for cat_key in SOURCE_SWITCHABLE_DISCOVERY_IDS:
+        if mal_only_metas.get(cat_key):
+            continue
+        fallback_items = jikan_fallback_map.get(cat_key) or []
+        fallback_metas = []
+        seen_fb = set()
+        for j_item in fallback_items:
+            mal_id = str(j_item.get("mal_id") or "")
+            kitsu_id = kitsu_mappings.get(f"mal:{mal_id}") if mal_id else None
+            if not kitsu_id:
+                continue
+            sid = f"kitsu:{kitsu_id}"
+            if sid in seen_fb:
+                continue
+            seen_fb.add(sid)
+            images = (j_item.get("images") or {}).get("jpg") or (j_item.get("images") or {}).get("webp") or {}
+            fallback_metas.append(
+                {
+                    "id": sid,
+                    "type": "movie" if (j_item.get("type") or "tv").lower() == "movie" else "series",
+                    "name": j_item.get("title_english") or j_item.get("title") or "Unknown",
+                    "title_obj": {"english": j_item.get("title_english"), "userPreferred": j_item.get("title")},
+                    "poster": images.get("large_image_url") or images.get("image_url") or "",
+                    "background": None,
+                    "kitsu_id": kitsu_id,
+                    "mal_id": mal_id,
+                    "anilist_id": None,
+                    "description": (j_item.get("synopsis") or "")[:200],
+                    "genres": [g.get("name") for g in (j_item.get("genres") or []) if g.get("name")],
+                    "score": round(float(j_item.get("score") or 0), 1),
+                    "episodes": j_item.get("episodes") or 0,
+                    "year": int(j_item.get("year") or 0),
+                    "airing_at": None,
+                    "airing_day": None,
+                    "is_today": False,
+                    "season": cur_season if cat_key == "anisync_seasonal" else None,
+                }
+            )
+        if fallback_metas:
+            mal_only_metas[cat_key] = fallback_metas
+
+    def _write_discovery_doc(cat_key: str, cat_metas: list[dict], source: str | None = None):
+        query_filter = {"catalog_id": cat_key, "source": source} if source else {"catalog_id": cat_key, "source": {"$exists": False}}
+        if not cat_metas:
+            res = discovery_col.update_one(
+                {**query_filter, "metas.0": {"$exists": True}},
+                {"$set": {"expires_at": expires_at}},
+            )
+            if res.matched_count > 0:
+                logger.info("Preserved existing healthy discovery cache for %s (%s) while extending expiry", cat_key, source or "blend")
+                return
+        doc_payload = {
+            "catalog_id": cat_key,
+            "metas": cat_metas,
+            "expires_at": expires_at,
+        }
+        if source:
+            doc_payload["source"] = source
+        discovery_col.update_one(query_filter, {"$set": doc_payload}, upsert=True)
+
     # Save all discovery catalogs and sub-genre lists to database cache
     for cat_key, cat_metas in result_metas.items():
         try:
-            if not cat_metas:
-                res = discovery_col.update_one(
-                    {"catalog_id": cat_key, "metas.0": {"$exists": True}},
-                    {"$set": {"expires_at": expires_at}},
-                )
-                if res.matched_count > 0:
-                    logger.info("Preserved existing healthy discovery cache for %s while extending expiry", cat_key)
-                    continue
-
-            discovery_col.update_one(
-                {"catalog_id": cat_key},
-                {
-                    "$set": {
-                        "catalog_id": cat_key,
-                        "metas": cat_metas,
-                        "expires_at": expires_at,
-                    }
-                },
-                upsert=True,
-            )
+            _write_discovery_doc(cat_key, cat_metas, source=None)
         except Exception as ex:
             logger.error("Failed to write to discovery_catalogs_cache for %s: %s", cat_key, type(ex).__name__)
+
+    for source_name, source_map in (("anilist", anilist_only_metas), ("mal", mal_only_metas)):
+        for cat_key, cat_metas in source_map.items():
+            try:
+                _write_discovery_doc(cat_key, cat_metas, source=source_name)
+            except Exception as ex:
+                logger.error("Failed to write %s discovery cache for %s: %s", source_name, cat_key, type(ex).__name__)
 
     # Pre-warm AniZip clearlogo and fanart cache for top discovery items
     try:

@@ -136,4 +136,5 @@
 </div>
 
 {% include "configure/_catalog_modal.html" %}
+{% if not user.get('is_guest') %}{% include "configure/_custom_catalog_modal.html" %}{% endif %}
 {% include "configure/_account_modals.html" %}

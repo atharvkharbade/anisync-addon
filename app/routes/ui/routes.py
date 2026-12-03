@@ -121,6 +121,7 @@ async def guest_login():
         "username": "Guest User",
         "is_guest": True,
         "enable_discovery_catalogs": True,
+        "discover_source": "blend",
         "enable_catalogs": False,
         "enable_recommendations": False,
         "enable_search": True,
@@ -275,7 +276,50 @@ async def configure(user_id: str = ""):
     starter_eligible = session.pop(CONFIGURE_STARTER, None) == str(uid)
     configure_user = normalize_slot_settings(user, for_configure=True)
     catalog_editor_visible = has_catalog_editor(user, kitsu_connected)
+    anilist_custom_lists = list(user.get("anilist_custom_lists") or [])
+    if (
+        catalog_editor_visible
+        and not user.get("is_guest")
+        and user.get("anilist_token")
+        and user.get("anilist_enabled", True)
+        and not user.get("anilist_token_expired")
+    ):
+        try:
+            from app.api import anilist as anilist_api
+            from app.routes.catalog.watchlist.common import get_cached_anilist_custom_list_names
+
+            al_uid = user.get("anilist_id")
+            if not al_uid:
+                viewer = await anilist_api.get_viewer(user["anilist_token"])
+                al_uid = viewer.get("id")
+            if al_uid:
+                anilist_custom_lists = await get_cached_anilist_custom_list_names(
+                    str(uid), user["anilist_token"], int(al_uid)
+                )
+        except Exception as error:
+            logger.warning("Could not discover AniList custom lists: %s", type(error).__name__)
     rec_live_names, catalog_rows = recommendation_editor_rows(configure_user) if catalog_editor_visible else (False, CATALOG_EDITOR_ROWS)
+    if catalog_editor_visible and anilist_custom_lists:
+        merged_rows = []
+        inserted = False
+        for row in catalog_rows:
+            merged_rows.append(row)
+            if row[0] == "anilist_favourites":
+                for cl in anilist_custom_lists:
+                    merged_rows.append((f"anilist_custom_{cl['key']}", f"AniList: {cl['name']}", "anilist"))
+                inserted = True
+        if not inserted:
+            for cl in anilist_custom_lists:
+                merged_rows.append((f"anilist_custom_{cl['key']}", f"AniList: {cl['name']}", "anilist"))
+        catalog_rows = tuple(merged_rows)
+    if catalog_editor_visible and not user.get("is_guest") and user.get("custom_catalogs"):
+        custom_rows = [
+            (entry["id"], entry["name"], "custom")
+            for entry in user.get("custom_catalogs") or []
+            if isinstance(entry, dict) and entry.get("id") and entry.get("name")
+        ]
+        if custom_rows:
+            catalog_rows = (*catalog_rows, *custom_rows)
     if catalog_editor_visible and not rec_live_names:
         configure_user = collapse_editor_slots(configure_user)
     starter = None
@@ -296,6 +340,14 @@ async def configure(user_id: str = ""):
             playback_owner = owns_account(user, session.get("playback_auth"))
         except Exception as error:
             logger.warning("Could not read playback connection status: %s", type(error).__name__)
+    from app.lib.anilist_vocab import (
+        ANILIST_CURATED_TAGS,
+        ANILIST_FORMATS,
+        ANILIST_GENRES,
+        ANILIST_SEASONS,
+        ANILIST_SORTS,
+        ANILIST_STATUSES,
+    )
     resp = await make_response(
         await _render(
             "configure.html",
@@ -308,8 +360,17 @@ async def configure(user_id: str = ""):
             ),
             catalog_editor_visible=catalog_editor_visible,
             catalog_editor_rows=catalog_rows,
+            anilist_custom_lists=anilist_custom_lists,
+            anilist_vocab={
+                "genres": ANILIST_GENRES,
+                "tags": ANILIST_CURATED_TAGS,
+                "formats": ANILIST_FORMATS,
+                "statuses": ANILIST_STATUSES,
+                "seasons": ANILIST_SEASONS,
+                "sorts": ANILIST_SORTS,
+            },
             rec_live_names=rec_live_names,
-            catalog_posters=discovery_poster_strips() if catalog_editor_visible else {},
+            catalog_posters=discovery_poster_strips(user.get("discover_source") or "blend") if catalog_editor_visible else {},
             catalog_title_languages=CATALOG_TITLE_LANGUAGES,
             tracker_claim=pending_tracker_claim(session, user),
             kitsu_connected=kitsu_connected,

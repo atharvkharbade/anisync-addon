@@ -16,17 +16,35 @@ STRIP_SIZE = 4
 _SCAN = 40
 
 
-def discovery_poster_strips() -> dict[str, list[str]]:
+def discovery_poster_strips(discover_source: str = "blend") -> dict[str, list[str]]:
     strips: dict[str, list[str]] = {}
+    source = (discover_source or "blend").strip().lower()
+    if source not in ("blend", "anilist", "mal"):
+        source = "blend"
     try:
+        from app.routes.catalog.discovery.builder import SOURCE_SWITCHABLE_DISCOVERY_IDS
         from app.routes.catalog.formatting import get_known_nsfw_kitsu_ids, is_nsfw_meta
 
-        docs = {
+        col = db.get_collection("discovery_catalogs_cache")
+        blend_docs = {
             doc["catalog_id"]: doc.get("metas") or []
-            for doc in db.get_collection("discovery_catalogs_cache").find(
-                {"catalog_id": {"$in": list(DISCOVERY_CATALOG_IDS)}},
+            for doc in col.find(
+                {"catalog_id": {"$in": list(DISCOVERY_CATALOG_IDS)}, "source": {"$exists": False}},
                 {"catalog_id": 1, "metas": {"$slice": _SCAN}},
             )
+        }
+        source_docs = {}
+        if source in ("anilist", "mal"):
+            source_docs = {
+                doc["catalog_id"]: doc.get("metas") or []
+                for doc in col.find(
+                    {"catalog_id": {"$in": list(SOURCE_SWITCHABLE_DISCOVERY_IDS)}, "source": source},
+                    {"catalog_id": 1, "metas": {"$slice": _SCAN}},
+                )
+            }
+        docs = {
+            cid: (source_docs.get(cid) or blend_docs.get(cid) or [])
+            for cid in DISCOVERY_CATALOG_IDS
         }
         used: set[str] = set()
         # Rows share many hits; prefer posters no earlier row showed, so each strip looks distinct.

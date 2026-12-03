@@ -88,6 +88,12 @@ CATALOGS = [
     },
     {
         "type": "anime",
+        "id": "anilist_favourites",
+        "name": "AniList: Favourites",
+        "extra": [{"name": "skip"}],
+    },
+    {
+        "type": "anime",
         "id": "simkl_watching",
         "name": "Simkl: Watching",
         "extra": [{"name": "skip"}],
@@ -292,6 +298,47 @@ def get_configured_catalog(cat: dict, catalog_configs: dict, catalog_shapes: dic
     return c
 
 
+_DEFAULT_OFF_EXTRA_LISTS = frozenset({"anilist_favourites", "kitsu_favourites"})
+
+
+def _user_anilist_custom_catalogs(user: dict) -> list[dict]:
+    items = []
+    for entry in user.get("anilist_custom_lists") or []:
+        if not isinstance(entry, dict):
+            continue
+        key = str(entry.get("key") or "").strip()
+        name = str(entry.get("name") or "").strip()
+        if not key or not name:
+            continue
+        items.append({
+            "type": "anime",
+            "id": f"anilist_custom_{key}",
+            "name": f"AniList: {name}",
+            "extra": [{"name": "skip"}],
+        })
+    return items
+
+
+def _user_imported_catalogs(user: dict) -> list[dict]:
+    if user.get("is_guest"):
+        return []
+    items = []
+    for entry in user.get("custom_catalogs") or []:
+        if not isinstance(entry, dict):
+            continue
+        cid = str(entry.get("id") or "").strip()
+        name = str(entry.get("name") or "").strip()
+        if not cid.startswith("anisync_custom_") or not name:
+            continue
+        items.append({
+            "type": "anime",
+            "id": cid,
+            "name": name,
+            "extra": [{"name": "skip"}],
+        })
+    return items
+
+
 def filter_user_catalogs(user: dict) -> list[dict]:
     """Filter catalogs and apply shapes, custom titles, and placements based on active integrations and settings."""
     if user.get("is_guest"):
@@ -304,7 +351,8 @@ def filter_user_catalogs(user: dict) -> list[dict]:
     enable_search = user.get("enable_search", True)
     enable_discovery_catalogs = user.get("enable_discovery_catalogs", True if user.get("is_guest") else False)
 
-    if not enable_catalogs and not enable_search and not enable_recommendations and not enable_discovery_catalogs:
+    has_custom_catalogs = bool(not user.get("is_guest") and (user.get("custom_catalogs") or []))
+    if not enable_catalogs and not enable_search and not enable_recommendations and not enable_discovery_catalogs and not has_custom_catalogs:
         return []
 
     mal_enabled = user.get("mal_access_token") and user.get("mal_enabled", True)
@@ -356,11 +404,15 @@ def filter_user_catalogs(user: dict) -> list[dict]:
         return get_configured_catalog(cat, catalog_configs, catalog_shapes, catalog_titles, catalog_placements)
 
     active_catalogs = []
+    imported_catalogs = _user_imported_catalogs(user)
+    imported_ids = {c["id"] for c in imported_catalogs}
+    all_catalogs = [*CATALOGS, *_user_anilist_custom_catalogs(user), *imported_catalogs]
+    anilist_extra_ok = bool(anilist_enabled and not user.get("anilist_token_expired"))
 
     # 1. Add custom sorted catalogs first (if user has saved preferences)
     if user_catalogs is not None:
         for cat_id in user_catalogs:
-            for cat in CATALOGS:
+            for cat in all_catalogs:
                 if cat["id"] == cat_id:
                     # Apply visibility checks
                     if cat_id == "anisync_search":
@@ -372,10 +424,16 @@ def filter_user_catalogs(user: dict) -> list[dict]:
                     elif cat_id in DISCOVERY_CATALOG_IDS:
                         if not enable_discovery_catalogs:
                             continue
+                    elif cat_id in imported_ids:
+                        pass
                     else:
                         if not enable_catalogs:
                             continue
                         if cat_id.startswith("mal_") and (combine_enabled or not mal_enabled):
+                            continue
+                        if (cat_id == "anilist_favourites" or cat_id.startswith("anilist_custom_")) and (
+                            combine_enabled or not anilist_extra_ok
+                        ):
                             continue
                         if cat_id.startswith("anilist_") and (combine_enabled or not anilist_enabled):
                             continue
@@ -393,7 +451,7 @@ def filter_user_catalogs(user: dict) -> list[dict]:
                         active_catalogs.append(configured_cat)
 
         # 2. Append any other CATALOGS that were not explicitly in the sorted user_catalogs (e.g. search catalogs)
-        for cat in CATALOGS:
+        for cat in all_catalogs:
             cat_id = cat["id"]
             if cat_id == "anisync_search":
                 if not enable_search:
@@ -408,10 +466,17 @@ def filter_user_catalogs(user: dict) -> list[dict]:
                     continue
                 if cat_id not in user_catalogs:
                     continue
+            elif cat_id in imported_ids:
+                if cat_id not in user_catalogs:
+                    continue
             else:
                 if not enable_catalogs:
                     continue
                 if cat_id.startswith("mal_") and (combine_enabled or not mal_enabled):
+                    continue
+                if (cat_id == "anilist_favourites" or cat_id.startswith("anilist_custom_")) and (
+                    combine_enabled or not anilist_extra_ok
+                ):
                     continue
                 if cat_id.startswith("anilist_") and (combine_enabled or not anilist_enabled):
                     continue
@@ -432,8 +497,10 @@ def filter_user_catalogs(user: dict) -> list[dict]:
                 active_catalogs.append(configured_cat)
     else:
         # Fallback to default catalog order if user has not customized them
-        for cat in CATALOGS:
+        for cat in all_catalogs:
             cat_id = cat["id"]
+            if cat_id in _DEFAULT_OFF_EXTRA_LISTS or cat_id.startswith("anilist_custom_"):
+                continue
             if cat_id == "anisync_search":
                 if not enable_search:
                     continue
@@ -443,6 +510,8 @@ def filter_user_catalogs(user: dict) -> list[dict]:
             elif cat_id in DISCOVERY_CATALOG_IDS:
                 if not enable_discovery_catalogs:
                     continue
+            elif cat_id in imported_ids:
+                pass
             else:
                 if not enable_catalogs:
                     continue
