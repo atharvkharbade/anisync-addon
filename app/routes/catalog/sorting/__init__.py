@@ -11,7 +11,7 @@ from .preferences import (
     is_catalog_shuffle_enabled,
     resolve_title_lang,
 )
-from .sorter import sort_watchlist_items
+from .sorter import shuffle_catalog_items, sort_watchlist_items
 
 __all__ = [
     "apply_catalog_dub_filter",
@@ -21,5 +21,6 @@ __all__ = [
     "is_catalog_dubbed_enabled",
     "is_catalog_shuffle_enabled",
     "resolve_title_lang",
+    "shuffle_catalog_items",
     "sort_watchlist_items",
 ]

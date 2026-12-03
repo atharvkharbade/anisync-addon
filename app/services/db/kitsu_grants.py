@@ -18,6 +18,7 @@ KITSU_CATALOGS = {
     "kitsu_dropped": "Dropped",
     "kitsu_favourites": "Favourites",
 }
+_KITSU_DEFAULT_CATALOGS = tuple(catalog for catalog in KITSU_CATALOGS if catalog != "kitsu_favourites")
 KITSU_PROFILE_FIELDS = ("kitsu_user_id", "kitsu_username", "kitsu_avatar", "kitsu_link_id")
 KITSU_USER_FIELDS = (*KITSU_PROFILE_FIELDS, "kitsu_enabled", "kitsu_sync_progress")
 
@@ -133,9 +134,9 @@ def _link_kitsu(user: dict, profile: dict, fields: dict, previous: dict | None) 
             order = current.get("catalogs_order") or current.get("catalogs") or []
             if not any(catalog_id in KITSU_CATALOGS for catalog_id in order):
                 selector.update(observed_user_fields(current, ("catalogs_order", "catalogs")))
-                fields["catalogs_order"] = [*order, *KITSU_CATALOGS]
+                fields["catalogs_order"] = [*order, *_KITSU_DEFAULT_CATALOGS]
                 if current.get("catalogs") is not None:
-                    fields["catalogs"] = list(dict.fromkeys([*current["catalogs"], *KITSU_CATALOGS]))
+                    fields["catalogs"] = list(dict.fromkeys([*current["catalogs"], *_KITSU_DEFAULT_CATALOGS]))
             result = users_collection.update_one(
                 selector, {"$set": fields, "$unset": {"last_sync.kitsu": ""}}
             )

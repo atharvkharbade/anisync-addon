@@ -1,6 +1,6 @@
 <!-- Add Imported Catalog Modal (signed-in users only) -->
 <div class="modal fade" id="customCatalogModal" tabindex="-1" aria-labelledby="customCatalogModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered modal-lg modal-fullscreen-sm-down catalog-modal-dialog">
+    <div class="modal-dialog modal-dialog-centered modal-lg modal-fullscreen-sm-down catalog-modal-dialog as-fit-modal">
         <div class="modal-content as-modal catalog-modal-content">
             <div class="modal-header border-0 pb-2 pt-3 px-4 d-flex align-items-center justify-content-between">
                 <h5 class="modal-title fw-bold mb-0" id="customCatalogModalLabel">Add a catalog</h5>
@@ -147,6 +147,18 @@
                                 <label class="form-label small fw-semibold" for="cc-al-min-score">Min score</label>
                                 <input type="number" class="form-control as-input" id="cc-al-min-score" min="1" max="100" placeholder="75">
                             </div>
+                            <div class="col-6 col-sm-3">
+                                <label class="form-label small fw-semibold" for="cc-al-season-year">Season year</label>
+                                <input type="number" class="form-control as-input" id="cc-al-season-year" min="1950" max="2100">
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold" for="cc-al-format">Formats</label>
+                            <select multiple class="form-select as-select" id="cc-al-format" size="4">
+                                {% for format in anilist_vocab.formats %}
+                                <option value="{{ format }}">{{ format | replace('_', ' ') }}</option>
+                                {% endfor %}
+                            </select>
                         </div>
                     </div>
 
@@ -159,8 +171,18 @@
                         <div class="mb-3">
                             <label class="form-label small fw-semibold" for="cc-mdb-apikey">MDBList API key</label>
                             <input type="password" class="form-control as-input" id="cc-mdb-apikey" autocomplete="new-password"
-                                   value="{{ user.get('mdblist_api_key', '') }}" placeholder="Paste your MDBList API key">
+                                   maxlength="256" placeholder="Paste your MDBList API key">
                             <p class="as-row-help mt-1 mb-0">Stored securely on your account when you save.</p>
+                            <div id="cc-mdb-saved" class="mt-2" {% if not user.get('mdblist_api_key') %}hidden{% endif %}>
+                                <p class="as-row-help mb-1" role="status">
+                                    <span id="cc-mdb-key-present">A key is saved.</span>
+                                    <span id="cc-mdb-key-removing" hidden>The key will be removed when you save.</span>
+                                </p>
+                                <button type="button" class="as-btn" id="cc-mdb-remove-key">
+                                    <span id="cc-mdb-remove-label">Remove key</span>
+                                    <span id="cc-mdb-keep-label" hidden>Keep key</span>
+                                </button>
+                            </div>
                         </div>
                     </div>
 

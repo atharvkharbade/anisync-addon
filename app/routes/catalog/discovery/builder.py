@@ -31,12 +31,22 @@ def _prev_season_pair(year: int, cur_season: str) -> tuple[int, str]:
     return year, order[idx - 1]
 
 
+def _jikan_start_season(item: dict) -> tuple[int | None, str]:
+    start = ((item.get("aired") or {}).get("prop") or {}).get("from") or {}
+    month = start.get("month")
+    season = str(item.get("season") or "").lower()
+    if not season and isinstance(month, int) and 1 <= month <= 12:
+        season = ("winter", "spring", "summer", "fall")[(month - 1) // 3]
+    return start.get("year") or item.get("year"), season
+
+
 def map_mal_ranking_to_metas(
     items: list[dict],
     kitsu_mappings: dict[str, str],
     *,
     allowed_seasons: set[tuple[int, str]] | None = None,
     season_str: str | None = None,
+    keep_unmapped: bool = False,
 ) -> list[dict]:
     """Map MAL API v2 ranking/season items (each `{node: {...}}`) into discovery metas."""
     metas = []
@@ -55,9 +65,9 @@ def map_mal_ranking_to_metas(
             if not st_year or (int(st_year), st_season) not in allowed_seasons:
                 continue
         kitsu_id = kitsu_mappings.get(f"mal:{mal_id}")
-        if not kitsu_id:
+        if not kitsu_id and not keep_unmapped:
             continue
-        stremio_id = f"kitsu:{kitsu_id}"
+        stremio_id = f"kitsu:{kitsu_id}" if kitsu_id else f"mal:{mal_id}"
         if stremio_id in seen:
             continue
         seen.add(stremio_id)
@@ -104,7 +114,7 @@ def map_mal_ranking_to_metas(
                 "airing_day": None,
                 "is_today": False,
                 "season": season_str,
-                "nsfw": node.get("nsfw"),
+                "nsfw": node.get("nsfw") == "black",
             }
         )
     return metas
@@ -180,7 +190,7 @@ async def update_discovery_catalogs_cache() -> dict:
     # Collect all unique MAL and AniList IDs across all fetched discovery lists to resolve to Kitsu IDs
     all_mal_ids = set()
     all_al_ids = set()
-    for cat_key, (page_name, jikan_list, _) in cat_map.items():
+    for page_name, jikan_list, _ in cat_map.values():
         media_list = (data.get(page_name) or {}).get("media") or []
         for m in media_list:
             if m.get("id"):
@@ -198,7 +208,7 @@ async def update_discovery_catalogs_cache() -> dict:
     unresolved_items: list[tuple[str, str, str | None]] = []
     seen_unresolved = set()
 
-    for cat_key, (page_name, jikan_list, _) in cat_map.items():
+    for page_name, jikan_list, _ in cat_map.values():
         media_list = (data.get(page_name) or {}).get("media") or []
         for m in media_list:
             al_id = str(m.get("id") or "")
@@ -266,9 +276,9 @@ async def update_discovery_catalogs_cache() -> dict:
             is_today = False
             if next_ep_data and next_ep_data.get("airingAt"):
                 airing_ts = next_ep_data["airingAt"]
-                airing_dt = datetime.datetime.fromtimestamp(airing_ts, datetime.timezone.utc)
+                airing_dt = datetime.datetime.fromtimestamp(airing_ts, datetime.UTC)
                 airing_day = airing_dt.strftime("%A")
-                now_utc = datetime.datetime.now(datetime.timezone.utc)
+                now_utc = datetime.datetime.now(datetime.UTC)
                 is_today = (airing_dt.date() == now_utc.date())
 
             raw_desc = m.get("description") or ""
@@ -315,7 +325,7 @@ async def update_discovery_catalogs_cache() -> dict:
                 }
             )
 
-        if cat_key in SOURCE_SWITCHABLE_DISCOVERY_IDS:
+        if cat_key in SOURCE_SWITCHABLE_DISCOVERY_IDS or cat_key.startswith("anisync_seasonal:"):
             anilist_only_metas[cat_key] = list(cat_metas)
 
         # Merge Jikan entries
@@ -447,11 +457,10 @@ async def update_discovery_catalogs_cache() -> dict:
 
     # Build MAL-only discovery rows via MAL API v2 (Jikan fallback if MAL API fails)
     mal_only_metas: dict[str, list[dict]] = {}
+    prev_year, prev_season = _prev_season_pair(year, cur_season)
+    allowed_trending_seasons = {(year, cur_season.lower()), (prev_year, prev_season.lower())}
     try:
         from app.api import mal as mal_api
-
-        prev_year, prev_season = _prev_season_pair(year, cur_season)
-        allowed_trending_seasons = {(year, cur_season.lower()), (prev_year, prev_season.lower())}
 
         mal_airing, mal_popular, mal_top, mal_seasonal = await asyncio.gather(
             mal_api.get_anime_ranking("airing", limit=60),
@@ -484,7 +493,9 @@ async def update_discovery_catalogs_cache() -> dict:
                 mapped = map_mal_ranking_to_metas(
                     rows,
                     kitsu_mappings,
-                    allowed_seasons=allowed_trending_seasons if cat_key == "anisync_trending" else None,
+                    # MAL's season list also carries long-running shows (One Piece); keep this season's starts.
+                    allowed_seasons=allowed_trending_seasons if cat_key == "anisync_trending"
+                    else {(year, cur_season.lower())} if cat_key == "anisync_seasonal" else None,
                     season_str=cur_season if cat_key == "anisync_seasonal" else None,
                 )
                 if mapped:
@@ -507,6 +518,10 @@ async def update_discovery_catalogs_cache() -> dict:
         fallback_metas = []
         seen_fb = set()
         for j_item in fallback_items:
+            if cat_key == "anisync_trending" and _jikan_start_season(j_item) not in allowed_trending_seasons:
+                continue
+            if cat_key == "anisync_seasonal" and _jikan_start_season(j_item) != (year, cur_season.lower()):
+                continue
             mal_id = str(j_item.get("mal_id") or "")
             kitsu_id = kitsu_mappings.get(f"mal:{mal_id}") if mal_id else None
             if not kitsu_id:

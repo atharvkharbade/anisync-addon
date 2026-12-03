@@ -22,6 +22,14 @@
                 <span class="as-row-help d-block">Picks based on shows you recently loved or finished, refreshed every day. Link Stremio or Nuvio under Accounts to split it into rows named after each show, like “Because you watched Frieren”.</span></div>
             </div>
             {% endif %}
+            {% call field_row('rec_theme_rows', 'Theme rows', 'Extra rows built around themes you like, such as “Time-Bending Mystery”. A row shows up once it has enough titles.') %}
+            <div class="as-stepper">
+                <button type="button" class="as-btn as-icon-btn" data-rec-step="-1" aria-label="Fewer theme rows">−</button>
+                <input type="number" id="rec_theme_rows" name="rec_theme_rows" min="0" max="3" required
+                       value="{{ user.get('rec_theme_rows', 0) }}" class="form-control as-input">
+                <button type="button" class="as-btn as-icon-btn" data-rec-step="1" aria-label="More theme rows">+</button>
+            </div>
+            {% endcall %}
             {{ preference_switch('recommend-top-picks', 'Top Picks for You', 'Show the row of anime ranked for you.', false) }}
 
             {{ preference_switch('recommendations_filter_watched', 'Hide shows already on my lists', 'Keep titles from your tracker lists out of your recommendations.', user.get('recommendations_filter_watched', true)) }}
@@ -47,7 +55,7 @@
 
             <!-- AI Recommendations Section -->
             <div id="gemini-key-section" class="as-options-card as-options-flat">
-                {{ preference_switch('enable_ai_recommendations', 'AI-boosted recommendations', 'Uses your own Gemini or DeepSeek key to move the picks that best match your history to the front of each row. It doesn’t add new titles. Your provider may charge for requests.', user.get('enable_ai_recommendations', user.get('gemini_api_key') or user.get('deepseek_api_key'))) }}
+                {{ preference_switch('enable_ai_recommendations', 'AI-boosted recommendations', 'Uses your own Gemini or DeepSeek key to move the picks that best match your history to the front of each row, and to choose themes for your theme rows. It doesn’t add new titles. Your provider may charge for requests.', user.get('enable_ai_recommendations', user.get('gemini_api_key') or user.get('deepseek_api_key'))) }}
 
                 <!-- AI Provider & Key Options (only visible when enabled) -->
                 <div id="ai-recommendations-options" class="mt-3" {% if not user.get('enable_ai_recommendations', True if (user.get('gemini_api_key') or user.get('deepseek_api_key')) else False) %}style="display: none;"{% endif %}>

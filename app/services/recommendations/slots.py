@@ -11,11 +11,12 @@ from app.services.recommendations.cache import (
     sanitize_legacy_description,
 )
 from app.services.recommendations.history import ID_FIELDS
+from app.services.recommendations.themes import THEME_IDS
 
 SLOT_IDS = ("anisync_item_1", "anisync_item_2", "anisync_item_3")
 LEGACY_LIKED_ID = "anisync_liked"
 STATIC_REC_IDS = ("anisync_rec", "anisync_loved")
-REC_ROUTE_IDS = (*STATIC_REC_IDS, *SLOT_IDS, LEGACY_LIKED_ID)
+REC_ROUTE_IDS = (*STATIC_REC_IDS, *SLOT_IDS, LEGACY_LIKED_ID, *THEME_IDS)
 LEGACY_LIKED_NAME = "More from your Watchlist"
 # Named rows rotate about once a day. A little under 24 hours, so the daily rebuild's
 # catalog push always lands on a row that is due for a new show.

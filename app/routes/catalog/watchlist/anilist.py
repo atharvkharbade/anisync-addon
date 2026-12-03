@@ -1,4 +1,5 @@
 import datetime
+import random
 import time
 import urllib.parse
 
@@ -8,13 +9,14 @@ from app.api import anilist as anilist_api
 from app.lib.catalog_defaults import new_episode_badge_enabled
 from app.lib.id_resolver import bulk_resolve_to_kitsu
 from app.lib.log import get_logger
-from app.routes.catalog.formatting import format_catalog_metas_async, get_anilist_title
+from app.routes.catalog.formatting import filter_adult_catalog_metas, format_catalog_metas_async, get_anilist_title
 from app.routes.catalog.sorting import (
     apply_catalog_dub_filter,
     extract_item_metadata_fields,
     get_catalog_sorting,
     is_catalog_shuffle_enabled,
     resolve_title_lang,
+    shuffle_catalog_items,
     sort_watchlist_items,
 )
 from app.routes.catalog.watchlist.common import (
@@ -31,7 +33,15 @@ logger = get_logger("catalog")
 
 
 async def handle_anilist_catalog(user, user_id, catalog_type, catalog_id, filters, extras=""):
-    if not user.get("anilist_token") or not user.get("anilist_enabled") or user.get("anilist_token_expired"):
+    is_favourites = catalog_id == "anilist_favourites"
+    is_custom_list = catalog_id.startswith("anilist_custom_")
+    extra = is_favourites or is_custom_list
+    if not user.get("anilist_token") or not user.get("anilist_enabled", True) or user.get("anilist_token_expired"):
+        return await respond_with({"metas": []})
+    if extra and (
+        user.get("is_guest") or not user.get("enable_catalogs", True) or user.get("combine_watchlists")
+        or (not request.args.get("preview") and catalog_id not in (user.get("catalogs") or []))
+    ):
         return await respond_with({"metas": []})
 
     # Retrieve user's AniList numerical ID first
@@ -54,8 +64,6 @@ async def handle_anilist_catalog(user, user_id, catalog_type, catalog_id, filter
             logger.warning("Failed to retrieve AniList viewer ID: %s", type(e).__name__)
             return await respond_with({"metas": []})
 
-    is_favourites = catalog_id == "anilist_favourites"
-    is_custom_list = catalog_id.startswith("anilist_custom_")
     custom_list_name = ""
 
     if is_favourites:
@@ -111,7 +119,7 @@ async def handle_anilist_catalog(user, user_id, catalog_type, catalog_id, filter
                 None,
             )
             if not matched:
-                return await respond_with({"metas": []}, max_age=300, stale_while_revalidate=600)
+                return await respond_with({"metas": []})
             custom_list_name = str(matched.get("name") or "")
             entries = list(matched.get("entries") or [])
         else:
@@ -159,7 +167,7 @@ async def handle_anilist_catalog(user, user_id, catalog_type, catalog_id, filter
                     d = end_date.get("day") or 1
                     if y:
                         try:
-                            dt = datetime.datetime(y, m, d, tzinfo=datetime.timezone.utc)
+                            dt = datetime.datetime(y, m, d, tzinfo=datetime.UTC)
                             end_ts = int(dt.timestamp())
                             if (current_time - end_ts) <= (604800 + 86400) and progress < total:
                                 recently_finished = True
@@ -180,7 +188,7 @@ async def handle_anilist_catalog(user, user_id, catalog_type, catalog_id, filter
                     d = start_date.get("day") or 1
                     if y:
                         try:
-                            dt = datetime.datetime(y, m, d, tzinfo=datetime.timezone.utc)
+                            dt = datetime.datetime(y, m, d, tzinfo=datetime.UTC)
                             rel_ts = int(dt.timestamp())
                             if 0 <= (current_time - rel_ts) <= (604800 + 86400):
                                 recently_finished = True
@@ -214,9 +222,13 @@ async def handle_anilist_catalog(user, user_id, catalog_type, catalog_id, filter
 
         # Sorting & Shuffle
         if is_catalog_shuffle_enabled(user, catalog_id):
-            import random
-            entries = list(entries)
-            random.shuffle(entries)
+            if extra:
+                entries = shuffle_catalog_items(
+                    entries, user_id, catalog_id, lambda entry: (entry.get("media") or {}).get("id"),
+                )
+            else:
+                entries = list(entries)
+                random.shuffle(entries)
         elif custom_sort_enabled and sort_by != "default":
             entries = sort_watchlist_items(entries, sort_by, sort_order, "anilist", bulk_details=None, title_lang=resolve_title_lang(user))
         elif sort_by_new_ep and anilist_status in ["CURRENT", "PLANNING"]:
@@ -257,7 +269,7 @@ async def handle_anilist_catalog(user, user_id, catalog_type, catalog_id, filter
             entries = sorted(entries, key=get_al_updated_ts, reverse=True)
 
         # Paginate the full sorted list
-        paged_entries = entries[offset : offset + page_limit]
+        paged_entries = entries if extra else entries[offset : offset + page_limit]
 
         # Resolve Kitsu IDs in bulk
         anilist_ids = [str(entry["media"]["id"]) for entry in paged_entries if isinstance(entry, dict) and entry.get("media") and isinstance(entry["media"], dict) and entry["media"].get("id")]
@@ -346,9 +358,17 @@ async def handle_anilist_catalog(user, user_id, catalog_type, catalog_id, filter
     except Exception as e:
         logger.warning("AniList catalog load failed for status %s: %s", anilist_status, type(e).__name__)
 
+    if extra and user.get("hide_nsfw", True):
+        metas = filter_adult_catalog_metas(metas)
     metas = await apply_catalog_dub_filter(metas, user, catalog_id)
+    if extra:
+        metas = metas[offset : offset + page_limit]
 
     formatted_metas = await format_catalog_metas_async(metas, user, catalog_type, catalog_id)
+    if extra:
+        response = await respond_with({"metas": formatted_metas})
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
     return await respond_with(
         {"metas": formatted_metas},
         max_age=300,

@@ -2,7 +2,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const view = document.getElementById('configure-setup');
     if (!view) return;
 
-    const {lineups, syncTrackers} = JSON.parse(document.getElementById('starter-lineups').textContent);
+    const {lineups, syncTrackers, themeRows} = JSON.parse(document.getElementById('starter-lineups').textContent);
     const form = document.getElementById('prefs-form');
     const editor = document.getElementById('drag-drop-catalog-list');
     const choices = document.getElementById('setup-choices');
@@ -156,6 +156,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         set(form.elements.metadata_language, 'value', metadata.value);
+        if (firstRun) set(form.elements.rec_theme_rows, 'value', String(themeRows));
         const title = radio('setup-title-language');
         if (title) set(form.elements.title_language, 'value', title);
         const sync = radio('setup-sync');

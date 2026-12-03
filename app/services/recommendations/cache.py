@@ -71,8 +71,11 @@ def sanitize_legacy_description(item: dict) -> dict:
 def recommendation_signature(user: dict) -> str:
     from app.services.recommendations.playback_history import STREMIO_HISTORY_VERSION
     from app.services.recommendations.slots import visible_slot_ids
+    from app.services.recommendations.themes import visible_theme_ids
     preferences = {key: user.get(key) for key in REBUILD_PREFERENCES}
     preferences["visible_slots"] = visible_slot_ids(user)
+    if themes := visible_theme_ids(user):
+        preferences["visible_themes"] = themes
     preferences["linked"] = [
         bool(user.get(key)) for key in ("mal_access_token", "anilist_token", "simkl_access_token", "gemini_api_key", "deepseek_api_key")
     ]

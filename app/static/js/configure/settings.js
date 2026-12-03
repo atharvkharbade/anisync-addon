@@ -237,10 +237,14 @@
             'portuguese': 'PT'
         };
 
+        function hasGeneratedCatalogName(catId) {
+            return catId.startsWith('anisync_item_') || catId.startsWith('anisync_theme_') || catId === 'anisync_liked';
+        }
+
         function updateCatalogRowBadge(catId) {
             const labelText = document.getElementById('label_text_' + catId);
             if (labelText) {
-                const customTitle = (catalogConfigs[catId] && catalogConfigs[catId].title) ? catalogConfigs[catId].title.trim() : '';
+                const customTitle = hasGeneratedCatalogName(catId) ? '' : (catalogConfigs[catId]?.title || '').trim();
                 labelText.textContent = customTitle || defaultCatalogNames[catId] || catId;
             }
             const dubBadge = document.getElementById('badge_dub_' + catId);
@@ -307,9 +311,8 @@
             // Name Input: show current catalog name so user can edit or clear it
             const nameInput = document.getElementById('modalInputTitle');
             if (nameInput) {
-                const currentName = (cfg.title !== undefined && cfg.title !== null && cfg.title.trim() !== '') ? cfg.title.trim() : defName;
-                nameInput.disabled = catId.startsWith('anisync_item_') || catId === 'anisync_liked';
-                nameInput.value = currentName;
+                nameInput.disabled = hasGeneratedCatalogName(catId);
+                nameInput.value = !nameInput.disabled && cfg.title?.trim() || defName;
                 nameInput.placeholder = defName;
             }
 
@@ -1523,13 +1526,15 @@
 
             alItems.forEach(item => {
                 const cb = item.querySelector('.catalog-checkbox');
-                if (!enableCatalogs || combineEnabled || !alToken || document.getElementById("anilist_enabled")?.checked === false) {
+                const extra = item.dataset.id === 'anilist_favourites' || item.dataset.id.startsWith('anilist_custom_');
+                const expired = extra && configureInit.trackerExpired?.anilist;
+                if (!enableCatalogs || combineEnabled || !alToken || expired || document.getElementById("anilist_enabled")?.checked === false) {
                     item.classList.add("d-none");
-                    if (cb && (combineEnabled || !enableCatalogs)) cb.checked = false;
+                    if (!extra && cb && (combineEnabled || !enableCatalogs)) cb.checked = false;
                 } else {
                     const wasHidden = item.classList.contains("d-none");
                     item.classList.remove("d-none");
-                    if (!isInitialLoad && cb && wasHidden) cb.checked = true;
+                    if (!extra && !isInitialLoad && cb && wasHidden) cb.checked = true;
                 }
             });
 
@@ -1565,6 +1570,7 @@
 
             const recItems = document.querySelectorAll('.catalog-order-item[data-source="rec"]');
             recItems.forEach(item => {
+                if (item.dataset.themeNumber) return;
                 const cb = item.querySelector('.catalog-checkbox');
                 const isSlot = item.dataset.id.startsWith('anisync_item_') || item.dataset.id === 'anisync_liked';
                 if (!enableRecs) {

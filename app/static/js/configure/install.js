@@ -7,19 +7,22 @@ document.addEventListener('DOMContentLoaded', () => {
     const fields = [
         'enable_catalogs', 'enable_discovery_catalogs', 'enable_recommendations', 'enable_search',
         'combine_watchlists', 'mal_enabled', 'anilist_enabled', 'simkl_enabled', 'kitsu_enabled',
-        'rec_item_slots', 'title_language', 'hide_nsfw', 'tracking_events_enabled',
+        'rec_item_slots', 'rec_theme_rows', 'title_language', 'hide_nsfw', 'tracking_events_enabled',
     ];
     let installed;
     let saved;
 
     function fingerprint(payload) {
         const config = JSON.parse(payload.get('catalog_configs') || '{}');
+        const importNames = new Map(JSON.parse(payload.get('custom_catalogs_json') || '[]').map(entry => [entry.id, entry.name]));
         const catalogs = (payload.get('sorted_catalogs') || '').split(',').filter(id => payload.has('cat_' + id));
         return JSON.stringify([
             fields.map(field => payload.get(field)),
             catalogs.map(id => {
                 const {title, shape, placement} = config[id] || {};
-                return [id, title || '', shape || 'poster', placement || 'all'];
+                const settings = [id, title || '', shape || 'poster', placement || 'all'];
+                if (importNames.has(id)) settings.push(importNames.get(id));
+                return settings;
             }),
         ]);
     }

@@ -110,6 +110,8 @@ def init_indexes():
         db.get_collection("fribb_mappings").create_index("mal_id")
         db.get_collection("fribb_mappings").create_index("anilist_id")
         db.get_collection("fribb_mappings").create_index("tmdb_id")
+        db.get_collection("fribb_mappings").create_index("tmdb_tv_id")
+        db.get_collection("fribb_mappings").create_index("tmdb_movie_id")
         db.get_collection("jikan_cache").create_index([("mal_id", 1), ("episode", 1)])
         db.get_collection("jikan_cache").create_index("cached_at", expireAfterSeconds=168 * 3600)
 
@@ -181,6 +183,7 @@ def init_indexes():
 
         custom_cache_col = db.get_collection("custom_catalog_cache")
         custom_cache_col.create_index("cache_key", unique=True)
+        custom_cache_col.create_index("owner_uid")
         custom_cache_col.create_index("purge_at", expireAfterSeconds=0)
 
         db.get_collection("recommendations_cache").create_index("uid", unique=True)

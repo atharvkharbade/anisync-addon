@@ -23,7 +23,7 @@ from app.routes.catalog.formatting import (
     is_nsfw_meta,
     parse_iso_timestamp,
 )
-from app.routes.catalog.recommendations import handle_recommendations_catalog
+from app.routes.catalog.recommendations import handle_recommendations_catalog, respond_private_recommendations
 from app.routes.catalog.search import handle_search_catalog
 from app.routes.catalog.sorting import (
     apply_catalog_dub_filter,
@@ -50,6 +50,7 @@ from app.routes.utils import is_valid_user_id, rate_limit, respond_with
 # CRITICAL: Expose get_user and store_user for mock patches in tests (e.g. test_dubbed_catalogs)
 from app.services.db import get_user, store_user
 from app.services.recommendations.slots import REC_ROUTE_IDS
+from app.services.recommendations.themes import THEME_IDS
 
 logger = get_logger("catalog")
 
@@ -57,11 +58,17 @@ logger = get_logger("catalog")
 catalog_bp = Blueprint("catalog", __name__)
 
 
+async def _empty_catalog(catalog_id: str):
+    if catalog_id in THEME_IDS:
+        return await respond_private_recommendations([])
+    return await respond_with({"metas": []})
+
+
 @catalog_bp.route("/catalog/<string:catalog_type>/<string:catalog_id>.json")
 @catalog_bp.route("/catalog/<string:catalog_type>/<string:catalog_id>/<path:extras>.json")
 @rate_limit(limit=120, period_seconds=60)
 async def handle_root_catalog(catalog_type: str, catalog_id: str, extras: str = ""):
-    return await respond_with({"metas": []})
+    return await _empty_catalog(catalog_id)
 
 
 @catalog_bp.route("/<user_id>/catalog/<string:catalog_type>/<string:catalog_id>.json")
@@ -69,7 +76,7 @@ async def handle_root_catalog(catalog_type: str, catalog_id: str, extras: str = 
 @rate_limit(limit=120, period_seconds=60)
 async def handle_catalog(user_id: str, catalog_type: str, catalog_id: str, extras: str = ""):
     if not is_valid_user_id(user_id):
-        return await respond_with({"metas": []})
+        return await _empty_catalog(catalog_id)
 
     if catalog_id == "anime_tracker_search":
         catalog_id = "anisync_search"
@@ -89,12 +96,12 @@ async def handle_catalog(user_id: str, catalog_type: str, catalog_id: str, extra
         "Repeating",
     ]
     if catalog_type not in allowed_types:
-        return await respond_with({"metas": []})
+        return await _empty_catalog(catalog_id)
 
     access = resolve_install(user_id)
     if not access:
         logger.warning("Catalog request: Unknown user")
-        return await respond_with({"metas": []})
+        return await _empty_catalog(catalog_id)
     if access.legacy and catalog_id == NOTICE_CATALOG["id"] and catalog_type == NOTICE_CATALOG["type"]:
         skip = _parse_stremio_filters(extras).get("skip")
         metas = [] if skip not in (None, "", 0, "0") else [reinstall_meta(notice_only=access.notice_only)]
@@ -102,7 +109,7 @@ async def handle_catalog(user_id: str, catalog_type: str, catalog_id: str, extra
         response.headers["Cache-Control"] = "no-store"
         return response
     if access.notice_only:
-        return await respond_with({"metas": []})
+        return await _empty_catalog(catalog_id)
 
     user = access.user
     canonical_uid = user.get("uid") or user_id
@@ -181,20 +188,17 @@ async def handle_catalog(user_id: str, catalog_type: str, catalog_id: str, extra
     return await respond_with({"metas": []})
 
 
-@catalog_bp.route("/<user_id>/custom-catalog/preview", methods=["POST"])
+@catalog_bp.route("/custom-catalog/preview", methods=["POST"])
 @rate_limit(limit=20, period_seconds=60)
-async def handle_custom_catalog_preview(user_id: str):
+async def handle_custom_catalog_preview():
     from quart import request, session
 
-    from app.routes.auth.access import can_edit_settings
+    from app.routes.auth.access import owning_user
     from app.routes.catalog.custom import preview_custom_catalog
 
-    if not is_valid_user_id(user_id):
-        return {"ok": False, "error": "Invalid user."}, 400
-    access = resolve_install(user_id)
-    user = access.user if access else get_user(user_id, provision_guest=False)
-    if not user or not can_edit_settings(user, session):
-        return {"ok": False, "error": "Sign in to preview imported catalogs."}, 401
+    user = owning_user(session)
+    if not user:
+        return {"ok": False, "error": "Sign in to preview imported catalogs."}, 401, {"Cache-Control": "no-store"}
     payload = await request.get_json(silent=True)
     body, status_code = await preview_custom_catalog(user, payload)
     return body, status_code, {"Cache-Control": "no-store"}

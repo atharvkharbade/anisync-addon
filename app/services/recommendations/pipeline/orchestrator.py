@@ -1,3 +1,4 @@
+from app.lib.log import get_logger
 from app.services.recommendations.ai_enhancer import (
     enhance_recommendations_with_deepseek,
     enhance_recommendations_with_gemini,
@@ -10,10 +11,14 @@ from app.services.recommendations.cache import (
 )
 from app.services.recommendations.history import fetch_user_watchlist_history
 from app.services.recommendations.slots import identities, publish_slot_snapshot, union_slot_items, visible_slot_ids
+from app.services.recommendations.themes import publish_theme_map, read_theme_map, visible_theme_ids
 
 from .padding import apply_sorting_order
 from .slot_rows import prepare_seed_recommendations
+from .theme_rows import refresh_theme_rows
 from .top_picks import diverse_top_picks, eligible_fallbacks, rank_favorites, rank_top_picks
+
+logger = get_logger("recs")
 
 
 async def _promote_candidates(user: dict, history: list[dict], groups: dict[str, list[dict]]) -> dict[str, list[dict]]:
@@ -99,4 +104,17 @@ async def _update_recommendations_cache_impl(user_id: str, force: bool = False, 
         return {}
     counts = {"anisync_rec": len(fields["rec_items"]), "anisync_loved": len(fields["loved_items"])}
     counts.update({key: len(row["items"]) for key, row in published["slot_map"].items()})
+    if active_themes := visible_theme_ids(user):
+        try:
+            previous = read_theme_map(user_id)
+            other_items = [
+                *fields["rec_items"], *fields["loved_items"],
+                *(item for slot in visible_slot_ids(user)
+                  for item in (published["slot_map"].get(slot) or {}).get("items", [])),
+            ]
+            refreshed = await refresh_theme_rows(user, previous, history, watched, prepared, other_items)
+            if publish_theme_map(user_id, lease_owner, signature, previous, refreshed):
+                counts.update({key: len(refreshed[key]["items"]) for key in active_themes if key in refreshed})
+        except Exception as error:
+            logger.warning("Theme rows could not be refreshed: %s", type(error).__name__)
     return counts

@@ -12,7 +12,7 @@ user_id_var: ContextVar[str | None] = ContextVar("user_id", default=None)
 # Match both plain text and the escaped form of quoted values in JSON logs.
 _SECRET_FIELD = (
     r"(?:\b|(?<=%22)|(?<=%27)|(?<=%3f)|(?<=%26))"
-    r"(?:access_token|refresh_token|client_secret|api[-_]key|password|manifest_token|auth_?key|pin)"
+    r"(?:access_token|refresh_token|client_secret|(?:mdblist_)?api[-_]?key|password|manifest_token|auth_?key|pin)"
     r'(?:\\?"|\x27|%22|%27)?\s*(?:=|:|%3d|%3a)\s*'
 )
 _SECRET_VALUE = (
@@ -23,7 +23,7 @@ _SECRET_VALUE = (
 )
 _USER_ROUTE = re.compile(
     r"(?P<slash>/|%2f)(?P<id>[a-zA-Z0-9_-]{3,64})"
-    r"(?=(?:/|%2f)(?:catalog|meta|subtitles|configure|poster|background|player|library|manifest\.json)"
+    r"(?=(?:/|%2f)(?:catalog|custom-catalog|meta|subtitles|configure|poster|background|player|library|manifest\.json)"
     r"(?:/|%2f|[?\s\"'&#\\]|$))",
     re.IGNORECASE,
 )

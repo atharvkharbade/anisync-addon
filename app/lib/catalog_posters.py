@@ -76,7 +76,7 @@ def discovery_poster_strips(discover_source: str = "blend") -> dict[str, list[st
 UNNAMED_SLOT = "Because you watched a recent show"
 
 
-def recommendation_editor_rows(user: dict) -> tuple[bool, tuple]:
+def recommendation_editor_rows(user: dict, *, include_inactive_themes: bool = False) -> tuple[bool, tuple]:
     """The editor's rows with rec rows as the user's app will show them.
 
     Users whose app re-reads row names get one row per slot, named after its show when it
@@ -89,9 +89,10 @@ def recommendation_editor_rows(user: dict) -> tuple[bool, tuple]:
         live_row_names,
         slot_title,
     )
+    from app.services.recommendations.themes import THEME_IDS, read_theme_map, theme_allowed, theme_count
 
     if user.get("is_guest"):
-        return False, CATALOG_EDITOR_ROWS
+        return False, tuple(row for row in CATALOG_EDITOR_ROWS if row[0] not in THEME_IDS)
     live = live_row_names(user.get("uid"))
     labels = {}
     if live:
@@ -106,6 +107,16 @@ def recommendation_editor_rows(user: dict) -> tuple[bool, tuple]:
                     labels[slot] = f"Because you {row.get('verb') or 'watched'} {title}"
         except Exception as error:
             logger.warning("Could not read recommendation row names: %s", type(error).__name__)
+    active_themes = THEME_IDS[:theme_count(user.get("rec_theme_rows"))]
+    if active_themes:
+        try:
+            themes = read_theme_map(user.get("uid"))
+            for catalog in active_themes:
+                row = themes.get(catalog) or {}
+                if row.get("title") and theme_allowed(row, user):
+                    labels[catalog] = row["title"]
+        except Exception as error:
+            logger.warning("Could not read theme row names: %s", type(error).__name__)
     rows = []
     for item_id, name, source in CATALOG_EDITOR_ROWS:
         if item_id in SLOT_IDS:
@@ -114,7 +125,8 @@ def recommendation_editor_rows(user: dict) -> tuple[bool, tuple]:
             elif item_id == SLOT_IDS[0]:
                 rows.append((LEGACY_LIKED_ID, LEGACY_LIKED_NAME, source))
             continue
-        rows.append((item_id, name, source))
+        if item_id not in THEME_IDS or include_inactive_themes or item_id in active_themes:
+            rows.append((item_id, labels.get(item_id, name), source))
     return live, tuple(rows)
 
 

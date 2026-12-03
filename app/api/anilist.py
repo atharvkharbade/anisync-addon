@@ -239,8 +239,8 @@ async def save_entry(
 
 
 USER_LIST_QUERY = """
-query ($userId: Int, $status: MediaListStatus) {
-  MediaListCollection(userId: $userId, type: ANIME, status: $status) {
+query ($userId: Int, $status: MediaListStatus, $chunk: Int) {
+  MediaListCollection(userId: $userId, type: ANIME, status: $status, chunk: $chunk) {
     hasNextChunk
     lists {
       name
@@ -388,6 +388,8 @@ async def get_user_favourites(token: str, user_id: int, max_items: int = 500) ->
     max_pages = max(1, (max_items + 49) // 50)
     while page <= max_pages and len(nodes) < max_items:
         data = await _gql(token, USER_FAVOURITES_QUERY, {"userId": user_id, "page": page})
+        if data.get("errors") or not (data.get("data") or {}).get("User"):
+            raise AnilistAPIError("Could not load AniList favourites.")
         anime_conn = (((data.get("data") or {}).get("User") or {}).get("favourites") or {}).get("anime") or {}
         page_nodes = anime_conn.get("nodes") or []
         for node in page_nodes:
@@ -409,9 +411,19 @@ async def get_user_favourites(token: str, user_id: int, max_items: int = 500) ->
 
 async def get_user_custom_anime_lists(token: str, user_id: int) -> list[dict]:
     """Return MediaListCollection custom anime lists (isCustomList == True) for a user."""
-    collection = await get_user_anime_list(token, user_id=user_id, status=None)
-    lists = collection.get("lists") or []
-    return [lst for lst in lists if isinstance(lst, dict) and lst.get("isCustomList") and lst.get("name")]
+    lists = {}
+    for chunk in range(1, 21):
+        data = await _gql(token, USER_LIST_QUERY, {"userId": user_id, "chunk": chunk})
+        collection = (data.get("data") or {}).get("MediaListCollection")
+        if data.get("errors") or not collection or not isinstance(collection.get("lists"), list):
+            raise AnilistAPIError("Could not load AniList custom lists.")
+        for row in collection["lists"]:
+            if isinstance(row, dict) and row.get("isCustomList") and row.get("name"):
+                target = lists.setdefault(row["name"], {**row, "entries": []})
+                target["entries"].extend(row.get("entries") or [])
+        if not collection.get("hasNextChunk"):
+            return list(lists.values())
+    raise AnilistAPIError("Could not load AniList custom lists.")
 
 
 PUBLIC_USER_LIST_QUERY = """
@@ -521,7 +533,13 @@ query (
 
 async def get_public_user_list(username: str, list_spec: str) -> list[dict]:
     """Fetch a public AniList user's status list or custom:<name> list."""
-    data = await _gql(None, PUBLIC_USER_LIST_QUERY, {"userName": username})
+    try:
+        data = await _gql(None, PUBLIC_USER_LIST_QUERY, {"userName": username})
+    except httpx.HTTPStatusError as error:
+        # AniList answers 404 for an unknown user and for a private list.
+        if error.response.status_code == 404:
+            raise AnilistAPIError("AniList user not found or list is private.") from None
+        raise
     if data.get("errors"):
         raise AnilistAPIError("AniList user not found or list is private.")
     collection = (data.get("data") or {}).get("MediaListCollection")
@@ -531,9 +549,11 @@ async def get_public_user_list(username: str, list_spec: str) -> list[dict]:
     entries = []
     if list_spec.startswith("custom:"):
         target_name = list_spec[len("custom:") :]
-        for lst in lists:
-            if lst.get("isCustomList") and str(lst.get("name") or "") == target_name:
-                entries.extend(lst.get("entries") or [])
+        matching = [lst for lst in lists if lst.get("isCustomList") and lst.get("name") == target_name]
+        if not matching:
+            raise AnilistAPIError("AniList custom list was not found.")
+        for lst in matching:
+            entries.extend(lst.get("entries") or [])
     else:
         target_status = list_spec.upper()
         for lst in lists:
@@ -573,6 +593,8 @@ async def search_anime_filtered(params: dict, max_items: int = 100) -> list[dict
     for page in range(1, max_pages + 1):
         variables["page"] = page
         data = await _gql(None, FILTERED_SEARCH_QUERY, variables)
+        if data.get("errors") or not (data.get("data") or {}).get("Page"):
+            raise AnilistAPIError("Could not load AniList search results.")
         page_obj = (data.get("data") or {}).get("Page") or {}
         media_list = page_obj.get("media") or []
         for media in media_list:

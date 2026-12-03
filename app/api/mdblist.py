@@ -4,6 +4,7 @@ All requests go exclusively to https://api.mdblist.com. User input is parsed int
 a numeric list ID or (user, list) slug; arbitrary user-supplied URLs are never fetched.
 """
 
+import asyncio
 import re
 from urllib.parse import quote, urlsplit
 
@@ -13,6 +14,8 @@ from app.services.http import get_client
 
 MDBLIST_API_BASE = "https://api.mdblist.com"
 TIMEOUT = 10.0
+MAX_ITEMS = 1000
+PAGE_SIZE = 200
 
 _SLUG_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 _NUM_RE = re.compile(r"^[0-9]{1,12}$")
@@ -23,6 +26,10 @@ class MdbListError(Exception):
         super().__init__(message)
         self.status = status
         self.rate_limited = rate_limited
+
+
+def _valid_slug(value: str) -> bool:
+    return value not in (".", "..") and _SLUG_RE.fullmatch(value) is not None
 
 
 def parse_mdblist_input(raw: str) -> dict:
@@ -46,7 +53,7 @@ def parse_mdblist_input(raw: str) -> dict:
         segments = [seg for seg in parts.path.split("/") if seg]
         if len(segments) >= 3 and segments[0].lower() == "lists":
             user_seg, list_seg = segments[1], segments[2]
-            if _SLUG_RE.match(user_seg) and _SLUG_RE.match(list_seg):
+            if _valid_slug(user_seg) and _valid_slug(list_seg):
                 return {"user": user_seg, "list": list_seg}
         if len(segments) >= 2 and segments[0].lower() == "lists" and _NUM_RE.match(segments[1]):
             return {"list_id": segments[1]}
@@ -59,13 +66,13 @@ def parse_mdblist_input(raw: str) -> dict:
         return {"list_id": cleaned}
     if "/" in cleaned:
         parts = [p for p in cleaned.split("/") if p]
-        if len(parts) == 2 and _SLUG_RE.match(parts[0]) and _SLUG_RE.match(parts[1]):
+        if len(parts) == 2 and _valid_slug(parts[0]) and _valid_slug(parts[1]):
             return {"user": parts[0], "list": parts[1]}
     raise ValueError("Enter a valid MDBList URL, user/listname, or numeric list ID.")
 
 
-async def fetch_mdblist_items(api_key: str, parsed: dict) -> list[dict]:
-    """Fetch items for a parsed MDBList target. 10s timeout, no retry loop."""
+async def fetch_mdblist_items(api_key: str, parsed: dict) -> tuple[list[dict], int]:
+    """Fetch up to 1000 items within 10 seconds, using the server's total when available."""
     key = str(api_key or "").strip()
     if not key:
         raise MdbListError("An MDBList API key is required.", status=401)
@@ -78,19 +85,43 @@ async def fetch_mdblist_items(api_key: str, parsed: dict) -> list[dict]:
     elif "user" in parsed and "list" in parsed:
         user_seg = str(parsed["user"])
         list_seg = str(parsed["list"])
-        if not (_SLUG_RE.match(user_seg) and _SLUG_RE.match(list_seg)):
+        if not (_valid_slug(user_seg) and _valid_slug(list_seg)):
             raise MdbListError("Invalid MDBList user/list.", status=400)
         url = f"{MDBLIST_API_BASE}/lists/{quote(user_seg, safe='')}/{quote(list_seg, safe='')}/items"
     else:
         raise MdbListError("Invalid MDBList target.", status=400)
 
+    items = []
+    total = None
     try:
-        resp = await get_client().get(url, params={"apikey": key}, timeout=TIMEOUT)
+        async with asyncio.timeout(TIMEOUT):
+            for offset in range(0, MAX_ITEMS, PAGE_SIZE):
+                response = await get_client().get(
+                    url,
+                    params={
+                        "apikey": key, "limit": PAGE_SIZE, "offset": offset,
+                        "unified": "true", "append_to_response": "poster",
+                    },
+                    timeout=TIMEOUT, follow_redirects=False,
+                )
+                page = _decode_page(response)
+                items.extend(page)
+                reported = response.headers.get("X-Total-Items", "")
+                if re.fullmatch(r"[0-9]{1,12}", reported):
+                    total = int(reported)
+                more = response.headers.get("X-Has-More", "").lower()
+                if not page or more == "false" or (more != "true" and (
+                    len(page) < PAGE_SIZE or (total is not None and len(items) >= total)
+                )):
+                    break
     except (TimeoutError, httpx.TimeoutException):
         raise MdbListError("MDBList request timed out.", status=504) from None
     except httpx.RequestError:
-        raise MdbListError("Could not reach MDBList.", status=502) from None
+        raise MdbListError("Could not reach MDBList.") from None
+    return items[:MAX_ITEMS], total if total is not None else len(items[:MAX_ITEMS])
 
+
+def _decode_page(resp: httpx.Response) -> list[dict]:
     if resp.status_code == 429:
         raise MdbListError("MDBList rate limit reached. Try again later.", status=429, rate_limited=True)
     if resp.status_code in (401, 403):
@@ -103,15 +134,15 @@ async def fetch_mdblist_items(api_key: str, parsed: dict) -> list[dict]:
     try:
         payload = resp.json()
     except ValueError:
-        raise MdbListError("MDBList returned invalid JSON.", status=502) from None
+        raise MdbListError("MDBList returned invalid JSON.") from None
 
     if isinstance(payload, list):
         return [item for item in payload if isinstance(item, dict)]
     if isinstance(payload, dict):
-        items = []
-        for bucket in ("movies", "shows", "items"):
-            val = payload.get(bucket)
-            if isinstance(val, list):
-                items.extend(x for x in val if isinstance(x, dict))
-        return items
-    return []
+        buckets = [payload[name] for name in ("movies", "shows", "items") if isinstance(payload.get(name), list)]
+        if buckets:
+            items = [item for bucket in buckets for item in bucket if isinstance(item, dict)]
+            if all(type(item.get("rank")) is int for item in items):
+                items.sort(key=lambda item: item["rank"])
+            return items
+    raise MdbListError("MDBList returned invalid JSON.")

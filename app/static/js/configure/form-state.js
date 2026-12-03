@@ -80,7 +80,8 @@
                         return;
                     }
                     if (result.status === 'success' || result.status === 'warning') {
-                        savedPayload = snapshot(formData);
+                        const savedForm = window.applySavedCustomCatalogs?.(result, formData) || formData;
+                        savedPayload = snapshot(savedForm);
                         statusMessage = result.status === 'warning' ? 'Saved with warnings' : 'Saved';
                         // Dismiss existing "Saving preferences..." toast cleanly so toasts don't stack
                         document.querySelectorAll('.custom-toast').forEach(t => t.remove());
@@ -100,7 +101,7 @@
                             prefsForm.elements.manifest_token.value = result.manifest_token;
                         }
 
-                        document.dispatchEvent(new CustomEvent('configure:saved', {detail: formData}));
+                        document.dispatchEvent(new CustomEvent('configure:saved', {detail: savedForm}));
                         if (result.migrated) {
                             showToast(result.message, "info", 7000);
                             if (typeof switchTab === 'function') {
@@ -347,7 +348,7 @@
 const preferenceFieldOrder = new Map([
     'tracking_events_threshold',
     'badge_style', 'poster_provider', 'rpdb_api_key', 'top_poster_key', 'custom_poster_pattern',
-    'rec_item_slots', 'rec_excluded_movie_genres__present', 'rec_excluded_movie_genres',
+    'rec_item_slots', 'rec_theme_rows', 'rec_excluded_movie_genres__present', 'rec_excluded_movie_genres',
     'rec_excluded_series_genres__present', 'rec_excluded_series_genres',
     'ai_provider', 'gemini_api_key', 'deepseek_api_key',
     'sorted_catalogs', 'cat_', 'metadata_provider', 'meta_synopsis_provider', 'meta_episodes_provider',

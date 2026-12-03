@@ -4,6 +4,7 @@ from copy import deepcopy
 from datetime import UTC, datetime
 from secrets import token_hex, token_urlsafe
 
+from pymongo.errors import PyMongoError
 from quart import flash, has_request_context, redirect, request, session, url_for
 
 from app.lib.addon_url import manifest_url as build_manifest_url
@@ -13,6 +14,7 @@ from app.routes.catalog.sorting import get_allowed_sorts_for_catalog
 from app.services.db import invalidate_user_watchlist_cache, users_collection
 from app.services.db.events import clear_user_events
 from app.services.db.kitsu_grants import KITSU_CATALOGS, get_kitsu_grant
+from app.services.db.playback_grants import LinkConflict, account_lock
 from app.services.db.users import observed_user_fields, user_document_selector
 from app.services.progress_sync import tracking_threshold
 from app.services.recommendations.slots import (
@@ -22,6 +24,7 @@ from app.services.recommendations.slots import (
     normalize_slot_settings,
     slot_count,
 )
+from app.services.recommendations.themes import THEME_IDS, prune_theme_map, theme_count
 
 from .validation import check_gemini_api_key_valid
 
@@ -56,13 +59,14 @@ POSSIBLE_CATS = [
     "anisync_rec",
     "anisync_loved",
     *SLOT_IDS,
+    *THEME_IDS,
     *DISCOVERY_CATALOG_IDS,
 ]
 
 _MANIFEST_CATALOG_FIELDS = (
     "catalogs", "catalogs_order", "catalog_configs", "catalog_titles", "catalog_shapes", "catalog_placements",
     "enable_catalogs", "enable_recommendations", "enable_search", "enable_discovery_catalogs",
-    "rec_item_slots", "title_language", "hide_nsfw", "combine_watchlists", "mal_enabled",
+    "rec_item_slots", "rec_theme_rows", "title_language", "hide_nsfw", "combine_watchlists", "mal_enabled",
     "anilist_enabled", "simkl_enabled", "kitsu_enabled", "anilist_custom_lists", "custom_catalogs",
 )
 
@@ -74,13 +78,14 @@ _PREFERENCE_FIELDS = (
     "show_filler_tags", "hide_nsfw", "show_watched_tags", "show_tracking_in_synopsis", "show_airing_in_synopsis",
     "title_language", "metadata_language", "metadata_provider", "meta_synopsis_provider", "meta_episodes_provider",
     "meta_poster_provider", "meta_backdrop_provider", "meta_artwork_provider", "meta_airing_provider",
-    "rec_item_slots", "enable_recommendations", "recommendations_filter_watched", "enable_ai_recommendations",
+    "rec_item_slots", "rec_theme_rows", "enable_recommendations", "recommendations_filter_watched",
+    "enable_ai_recommendations",
     "enable_discovery_catalogs", "discover_source", "enable_dubbed_catalogs", "dubbed_language", "poster_provider", "badge_style",
     "top_poster_key", "custom_poster_pattern", "ai_provider", "rpdb_api_key", "rpdb_key_valid",
     "rpdb_key_last_checked", "top_key_valid", "gemini_api_key", "gemini_key_valid",
     "deepseek_api_key", "deepseek_key_valid", "fanart_personal_key", "fanart_key_valid",
     "rec_excluded_movie_genres", "rec_excluded_series_genres", "manifest_token", "allow_legacy_uid",
-    "anilist_custom_lists", "custom_catalogs", "mdblist_api_key",
+    "custom_catalogs", "mdblist_api_key",
 )
 
 
@@ -107,13 +112,15 @@ _KEY_VALIDITY_FIELDS = {
     "fanart_personal_key": ("fanart_key_valid",),
 }
 _CLEARABLE_FIELDS = (*_KEY_VALIDITY_FIELDS, "custom_poster_pattern", "mdblist_api_key")
-_CATALOG_FIELDS = ("catalogs", "catalogs_order", "catalog_configs", "rec_slots_migrated", "rec_item_slots", "enable_search")
+_CATALOG_FIELDS = (
+    "catalogs", "catalogs_order", "catalog_configs", "rec_slots_migrated", "rec_item_slots", "rec_theme_rows", "enable_search",
+)
 
 
 def _apply_catalog_config(catalog_id, config, posted):
     if posted.get("shape") in ("poster", "landscape"):
         config["shape"] = posted["shape"]
-    if catalog_id in SLOT_IDS:
+    if catalog_id in (*SLOT_IDS, *THEME_IDS):
         config.pop("title", None)
     elif "title" in posted and isinstance(posted["title"], str):
         title = posted["title"].strip()
@@ -151,7 +158,7 @@ def _apply_catalog_config(catalog_id, config, posted):
             config.pop("dub_language", None)
 
 
-def _catalog_form_changes(user, form, edit_kitsu):
+def _catalog_form_changes(user, form, edit_kitsu, *, new_themes=()):
     normalized = normalize_slot_settings(user, for_configure=True)
     raw_order = [part.strip() for part in (form.get("sorted_catalogs") or "").split(",") if part.strip()]
     possible = [cat for cat in possible_cats_for_user(user) if edit_kitsu or cat not in KITSU_CATALOGS]
@@ -162,6 +169,8 @@ def _catalog_form_changes(user, form, edit_kitsu):
         if (cat in SLOT_IDS and LEGACY_LIKED_ID in raw_order and cat not in raw_order and form.get("cat_anisync_liked"))
         or form.get(f"cat_{cat}")
     ]
+    # An unchecked row in the submitted order is an explicit choice.
+    enabled.extend(catalog for catalog in new_themes if catalog not in submitted)
     order = list(submitted)
     for old, new in ((normalized.get("catalogs"), enabled), (normalized.get("catalogs_order"), order)):
         # Rows omitted from the editor can belong to another tracker or a newer client.
@@ -203,7 +212,24 @@ def _catalog_form_changes(user, form, edit_kitsu):
     }
     if "cat_anisync_search" in form:
         change["enable_search"] = "anisync_search" in enabled
-    return change
+    return _prune_imported_catalog_settings(change, user)
+
+
+def _prune_imported_catalog_settings(values, user):
+    valid_ids = {
+        entry["id"] for entry in user.get("custom_catalogs") or []
+        if isinstance(entry, dict) and isinstance(entry.get("id"), str)
+    }
+
+    def keep(catalog_id):
+        return not catalog_id.startswith("anisync_custom_") or catalog_id in valid_ids
+
+    for field in ("catalogs", "catalogs_order"):
+        if values.get(field) is not None:
+            values[field] = [catalog_id for catalog_id in values[field] if keep(catalog_id)]
+    if isinstance(values.get("catalog_configs"), dict):
+        values["catalog_configs"] = {key: value for key, value in values["catalog_configs"].items() if keep(key)}
+    return values
 
 
 def _merge_catalog_configs(current, original, desired):
@@ -241,10 +267,17 @@ def _save_preferences(original, draft, form, edit_kitsu, migrated):
     for field in unset_fields:
         set_fields.pop(field, None)
     expected = []
+    if "custom_catalogs_json" in form or "mdblist_api_key" in form:
+        expected.extend(("custom_catalogs", "mdblist_api_key"))
     if migrated:
         expected.extend(("manifest_token", "allow_legacy_uid"))
     if "tracking_events_enabled" in form:
         expected.extend(("tracking_events_enabled", "tracking_events_revision"))
+    theme_changed = "rec_theme_rows" in set_fields
+    old_count = theme_count(original.get("rec_theme_rows"))
+    new_themes = THEME_IDS[old_count:theme_count(draft.get("rec_theme_rows"))] if theme_changed else ()
+    if theme_changed:
+        expected.append("rec_theme_rows")
     if edit_kitsu and ("sorted_catalogs" in form or any(field in form for field in ("kitsu_enabled", "kitsu_sync_progress"))):
         expected.append("kitsu_link_id")
     for key, validity_fields in _KEY_VALIDITY_FIELDS.items():
@@ -252,7 +285,9 @@ def _save_preferences(original, draft, form, edit_kitsu, migrated):
             expected.append(key)
     protected = observed_user_fields(original, expected)
 
-    catalog_change = _catalog_form_changes(draft, form, edit_kitsu) if "sorted_catalogs" in form else None
+    catalog_change = (
+        _catalog_form_changes(draft, form, edit_kitsu, new_themes=new_themes) if "sorted_catalogs" in form else None
+    )
     current = original
     for _ in range(3):
         selector = {**identity, **protected}
@@ -261,7 +296,7 @@ def _save_preferences(original, draft, form, edit_kitsu, migrated):
             if current is original:
                 catalog_values = catalog_change
             else:
-                catalog_values = _catalog_form_changes({**current, **set_fields}, form, edit_kitsu)
+                catalog_values = _catalog_form_changes({**current, **set_fields}, form, edit_kitsu, new_themes=new_themes)
                 if original.get("catalogs") is not None and current.get("catalogs") is not None:
                     prior = set(expand_slot_ids(original["catalogs"], SLOT_IDS))
                     latest = expand_slot_ids(current["catalogs"], SLOT_IDS)
@@ -273,7 +308,30 @@ def _save_preferences(original, draft, form, edit_kitsu, migrated):
                 catalog_values["catalog_configs"] = _merge_catalog_configs(
                     current.get("catalog_configs"), original.get("catalog_configs") or {}, catalog_change["catalog_configs"]
                 )
+            if "custom_catalogs_json" in form:
+                _prune_imported_catalog_settings(catalog_values, draft)
             values.update({key: value for key, value in catalog_values.items() if key not in current or current[key] != value})
+            selector.update(observed_user_fields(current, _CATALOG_FIELDS))
+        elif new_themes:
+            values["catalogs_order"] = list(dict.fromkeys([
+                *(current.get("catalogs_order") or current.get("catalogs") or []), *new_themes,
+            ]))
+            if current.get("catalogs") is not None:
+                values["catalogs"] = list(dict.fromkeys([*current["catalogs"], *new_themes]))
+            selector.update(observed_user_fields(current, _CATALOG_FIELDS))
+        if catalog_change is None and "custom_catalogs" in set_fields:
+            old_ids = {
+                entry["id"] for entry in original.get("custom_catalogs") or []
+                if isinstance(entry, dict) and isinstance(entry.get("id"), str)
+            }
+            added = [entry["id"] for entry in draft["custom_catalogs"] if entry["id"] not in old_ids]
+            previous_order = values.get("catalogs_order") or current.get("catalogs_order") or current.get("catalogs") or []
+            values["catalogs_order"] = list(dict.fromkeys([*previous_order, *added]))
+            values["catalogs"] = None if current.get("catalogs") is None else list(dict.fromkeys([
+                *(values.get("catalogs") or current["catalogs"]), *added,
+            ]))
+            values["catalog_configs"] = current.get("catalog_configs") or {}
+            _prune_imported_catalog_settings(values, draft)
             selector.update(observed_user_fields(current, _CATALOG_FIELDS))
         update = {}
         if values:
@@ -295,7 +353,7 @@ def _save_preferences(original, draft, form, edit_kitsu, migrated):
         current = users_collection.find_one(identity)
         if current is None:
             return None, 401
-        if catalog_change is None or observed_user_fields(current, expected) != protected:
+        if (catalog_change is None and not new_themes) or observed_user_fields(current, expected) != protected:
             return None, 409
     return None, 409
 
@@ -304,6 +362,8 @@ async def handle_configure_form(loaded_user: dict, form):
     """Processes the configure form submission and returns a JSON response if AJAX, or None."""
     user = loaded_user.copy()
     uid = user["uid"]
+    temp_id_map = {}
+    previous_mdb_key = user.get("mdblist_api_key") or ""
     old_catalogs = tuple(loaded_user.get(key) for key in _MANIFEST_CATALOG_FIELDS)
     kitsu_link_id = user.get("kitsu_link_id")
     edit_kitsu = bool(
@@ -322,28 +382,6 @@ async def handle_configure_form(loaded_user: dict, form):
         user["anilist_enabled"] = form.get("anilist_enabled") == "true"
     if "anilist_sync_progress" in form:
         user["anilist_sync_progress"] = form.get("anilist_sync_progress") == "true"
-    if "anilist_custom_lists_json" in form and not user.get("is_guest"):
-        try:
-            raw_al_lists = json.loads(form.get("anilist_custom_lists_json") or "[]")
-        except (ValueError, TypeError):
-            raw_al_lists = None
-        if isinstance(raw_al_lists, list):
-            from app.api.anilist import anilist_custom_list_key
-
-            cleaned = []
-            seen_keys = set()
-            for item in raw_al_lists[:50]:
-                if not isinstance(item, dict):
-                    continue
-                name = str(item.get("name") or "").strip()[:100]
-                if not name:
-                    continue
-                key = anilist_custom_list_key(name)
-                if key in seen_keys:
-                    continue
-                seen_keys.add(key)
-                cleaned.append({"key": key, "name": name})
-            user["anilist_custom_lists"] = cleaned
     if "simkl_enabled" in form:
         user["simkl_enabled"] = form.get("simkl_enabled") == "true"
     if "simkl_sync_progress" in form:
@@ -420,6 +458,8 @@ async def handle_configure_form(loaded_user: dict, form):
 
     if "rec_item_slots" in form and not user.get("is_guest"):
         user["rec_item_slots"] = slot_count(form.get("rec_item_slots"))
+    if "rec_theme_rows" in form and not user.get("is_guest"):
+        user["rec_theme_rows"] = theme_count(form.get("rec_theme_rows"))
 
     if "enable_recommendations" in form:
         user["enable_recommendations"] = form.get("enable_recommendations") == "true"
@@ -433,31 +473,38 @@ async def handle_configure_form(loaded_user: dict, form):
         src = (form.get("discover_source") or "blend").strip().lower()
         user["discover_source"] = src if src in ("blend", "anilist", "mal") else "blend"
 
-    if "mdblist_api_key" in form and not user.get("is_guest"):
-        user["mdblist_api_key"] = (form.get("mdblist_api_key") or "").strip()
+    if not user.get("is_guest") and ("custom_catalogs_json" in form or "mdblist_api_key" in form):
+        from app.routes.catalog.custom import (
+            validate_custom_catalog_changes,
+            validate_custom_catalogs_list,
+            validate_mdblist_key,
+        )
 
-    if "custom_catalogs_json" in form and not user.get("is_guest"):
-        from app.routes.catalog.custom import validate_custom_catalogs_list
-
+        existing_entries = user.get("custom_catalogs") or []
+        raw_custom = []
+        validated_custom = existing_entries
         try:
-            raw_custom = json.loads(form.get("custom_catalogs_json") or "[]")
-            validated_custom = validate_custom_catalogs_list(raw_custom, existing_entries=user.get("custom_catalogs") or [])
+            if "mdblist_api_key" in form:
+                user["mdblist_api_key"] = validate_mdblist_key(form.get("mdblist_api_key", ""))
+            if "custom_catalogs_json" in form:
+                raw_custom = json.loads(form.get("custom_catalogs_json") or "[]")
+                validated_custom = validate_custom_catalogs_list(raw_custom, existing_entries)
+                user["custom_catalogs"] = validated_custom
+            await validate_custom_catalog_changes(
+                str(uid), existing_entries, validated_custom, previous_mdb_key, user.get("mdblist_api_key") or "",
+            )
         except (ValueError, TypeError) as exc:
             msg = str(exc) if isinstance(exc, ValueError) else "Invalid imported catalog data."
-            if has_request_context() and (request.accept_mimetypes.best == "application/json" or request.is_json):
+            if not has_request_context() or _wants_json():
                 return {"status": "error", "message": msg}, 400
             await flash(msg, "danger")
             return redirect(url_for("ui.configure"))
 
-        # Map any temporary client IDs (e.g. pending_*) to their newly generated server IDs
-        temp_id_map = {}
-        if isinstance(raw_custom, list) and len(raw_custom) == len(validated_custom):
-            for raw_item, val_item in zip(raw_custom, validated_custom, strict=False):
-                raw_id = str(raw_item.get("id") or "").strip() if isinstance(raw_item, dict) else ""
-                if raw_id and raw_id != val_item["id"]:
-                    temp_id_map[raw_id] = val_item["id"]
-
-        user["custom_catalogs"] = validated_custom
+        # Reconcile browser placeholders without rewriting any installed or built-in IDs.
+        for raw_item, val_item in zip(raw_custom, validated_custom, strict=False):
+            raw_id = str(raw_item.get("id") or "").strip()
+            if raw_id.startswith("pending_"):
+                temp_id_map[raw_id] = val_item["id"]
 
         if temp_id_map:
             rewritten = dict(form)
@@ -635,13 +682,37 @@ async def handle_configure_form(loaded_user: dict, form):
         user["allow_legacy_uid"] = False
         migrated = True
 
+    old_theme_count = theme_count(loaded_user.get("rec_theme_rows"))
+    new_theme_count = theme_count(user.get("rec_theme_rows"))
     try:
-        user, status = _save_preferences(loaded_user, user, form, edit_kitsu, migrated)
+        if new_theme_count == old_theme_count:
+            user, status = _save_preferences(loaded_user, user, form, edit_kitsu, migrated)
+        else:
+            with account_lock(str(uid)):
+                if new_theme_count > old_theme_count and users_collection.find_one({
+                    **user_document_selector(loaded_user), **observed_user_fields(loaded_user, ("rec_theme_rows",)),
+                }, {"_id": 1}):
+                    # Recover an interrupted prune before an old ID becomes visible again.
+                    prune_theme_map(str(uid), old_theme_count)
+                user, status = _save_preferences(loaded_user, user, form, edit_kitsu, migrated)
+                if status == 200 and new_theme_count < old_theme_count:
+                    try:
+                        prune_theme_map(str(uid), new_theme_count)
+                    except PyMongoError as error:
+                        # The saved count already hides these IDs. A later increase prunes them before enabling them.
+                        logger.warning("Could not prune disabled theme rows: %s", type(error).__name__)
+    except LinkConflict:
+        status = 409
     except Exception as error:
         logger.warning("Could not write configure preferences: %s", type(error).__name__)
         status = 503
     if status != 200:
         return await _configure_save_error(status)
+
+    if previous_mdb_key and previous_mdb_key != (user.get("mdblist_api_key") or ""):
+        from app.routes.catalog.custom import evict_mdblist_key_cache
+
+        evict_mdblist_key_cache(str(uid), previous_mdb_key)
 
     loaded_user.clear()
     loaded_user.update(user)
@@ -662,7 +733,9 @@ async def handle_configure_form(loaded_user: dict, form):
     manifest_url = build_manifest_url(user)
     manifest_magnet = f"stremio://{Config.REDIRECT_URL}/{token_or_uid}/manifest.json"
 
-    if "enable_recommendations" in form and user["enable_recommendations"]:
+    if user.get("enable_recommendations") and (
+        "enable_recommendations" in form or new_theme_count > old_theme_count
+    ):
         from app.services.recommendations import trigger_recommendation_update_background
 
         trigger_recommendation_update_background(uid, force=True)
@@ -706,7 +779,7 @@ async def handle_configure_form(loaded_user: dict, form):
     if _wants_json():
         return _configure_save_payload(
             user, uid, status, message, migrated, manifest_url, manifest_magnet,
-            deepseek_valid=deepseek_valid, fanart_valid=fanart_valid,
+            deepseek_valid=deepseek_valid, fanart_valid=fanart_valid, temp_id_map=temp_id_map,
         )
     if has_request_context():
         await flash(message, status)
@@ -738,7 +811,7 @@ async def _configure_save_error(status):
 
 
 def _configure_save_payload(
-    user, uid, status, message, migrated, manifest_url, manifest_magnet, *, deepseek_valid, fanart_valid
+    user, uid, status, message, migrated, manifest_url, manifest_magnet, *, deepseek_valid, fanart_valid, temp_id_map
 ):
     return {
         "status": status,
@@ -752,4 +825,6 @@ def _configure_save_payload(
         "gemini_valid": user.get("gemini_key_valid", False),
         "deepseek_valid": deepseek_valid,
         "fanart_valid": fanart_valid,
+        "custom_catalog_ids": temp_id_map,
+        "mdblist_key_saved": bool(user.get("mdblist_api_key")),
     }

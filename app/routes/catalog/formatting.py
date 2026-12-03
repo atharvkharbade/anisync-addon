@@ -363,7 +363,7 @@ async def background_fetch_and_cache_filler(mal_id: str, episode: int):
 def is_nsfw_meta(m: dict) -> bool:
     if not isinstance(m, dict):
         return False
-    if m.get("is_adult") is True or m.get("isAdult") is True or m.get("nsfw") is True:
+    if m.get("is_adult") is True or m.get("isAdult") is True or m.get("nsfw") in (True, "black"):
         return True
     rating = str(m.get("rating") or m.get("age_rating") or m.get("ageRating") or "").lower().strip()
     if rating in ["rx", "r18", "hentai"] or "hentai" in rating or rating.startswith("rx"):
@@ -417,6 +417,15 @@ def get_known_nsfw_kitsu_ids(metas_list: list) -> set[str]:
         logger.warning("Failed to query known nsfw kitsu ids: %s", type(e).__name__)
 
     return nsfw_set
+
+
+def filter_adult_catalog_metas(metas: list[dict]) -> list[dict]:
+    known_adult = get_known_nsfw_kitsu_ids(metas)
+    return [
+        meta for meta in metas
+        if not is_nsfw_meta(meta)
+        and str(meta.get("kitsu_id") or str(meta.get("id") or "").removeprefix("kitsu:")) not in known_adult
+    ]
 
 
 def format_catalog_metas(metas_list: list, user: dict, catalog_type: str, catalog_id: str | None = None) -> list:

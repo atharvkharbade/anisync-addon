@@ -1,4 +1,6 @@
+import hashlib
 import re
+from datetime import UTC, datetime
 from functools import cmp_to_key
 
 from app.routes.catalog.formatting import (
@@ -9,6 +11,11 @@ from app.routes.catalog.formatting import (
 )
 
 from .metadata import extract_item_metadata_fields
+
+
+def shuffle_catalog_items(items, user_id, catalog_id, item_id):
+    seed = f"{user_id}:{catalog_id}:{datetime.now(UTC).date()}:".encode()
+    return sorted(items, key=lambda item: hashlib.sha256(seed + str(item_id(item)).encode()).digest())
 
 
 def extract_mal_node_title(node: dict, norm_lang: str) -> str:

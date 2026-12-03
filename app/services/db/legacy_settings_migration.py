@@ -8,6 +8,7 @@ from app.lib.log import get_logger
 from app.routes.catalog.sorting.preferences import get_allowed_sorts_for_catalog
 from app.services.db import db
 from app.services.recommendations.slots import REC_ROUTE_IDS, SLOT_IDS
+from app.services.recommendations.themes import THEME_IDS
 
 logger = get_logger("catalog")
 
@@ -27,6 +28,7 @@ POSSIBLE_CATS = [
     "anilist_paused",
     "anilist_dropped",
     "anilist_repeating",
+    "anilist_favourites",
     "simkl_watching",
     "simkl_plantowatch",
     "simkl_completed",
@@ -37,6 +39,7 @@ POSSIBLE_CATS = [
     "kitsu_completed",
     "kitsu_on_hold",
     "kitsu_dropped",
+    "kitsu_favourites",
     "comb_watching",
     "comb_plan_to_watch",
     "comb_completed",
@@ -46,6 +49,7 @@ POSSIBLE_CATS = [
     "anisync_loved",
     "anisync_liked",
     *SLOT_IDS,
+    *THEME_IDS,
     "anisync_spotlight",
     "anisync_schedule",
     "anisync_seasonal",

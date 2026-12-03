@@ -201,7 +201,7 @@ async def _mal_public_get(path: str, params: dict, *, retries: int = 2) -> dict:
     url = f"{BASE_URL}{path}"
     for attempt in range(retries):
         try:
-            resp = await client.get(url, headers=headers, params=params, timeout=TIMEOUT, follow_redirects=True)
+            resp = await client.get(url, headers=headers, params=params, timeout=TIMEOUT, follow_redirects=False)
             if resp.status_code == 429 and attempt < retries - 1:
                 await asyncio.sleep(0.5 * (attempt + 1))
                 continue
@@ -240,16 +240,24 @@ class MalPublicListError(Exception):
         self.status = status
 
 
-async def get_public_user_animelist(username: str, status: str | None = None, limit: int = 100) -> list[dict]:
+async def get_public_user_animelist(username: str, status: str | None = None, limit: int = 500) -> list[dict]:
     """Fetch a public MAL user's animelist using X-MAL-CLIENT-ID (never a user token)."""
-    params = {"fields": PUBLIC_ANIME_FIELDS, "limit": min(500, max(1, limit)), "nsfw": "true"}
+    cap = min(500, max(1, limit))
+    page_size = min(100, cap)
+    params = {"fields": PUBLIC_ANIME_FIELDS, "limit": page_size, "nsfw": "true"}
     if status:
         params["status"] = status
+    rows = []
     try:
-        data = await _mal_public_get(f"/users/{username}/animelist", params)
+        for offset in range(0, cap, page_size):
+            data = await _mal_public_get(f"/users/{username}/animelist", {**params, "offset": offset})
+            page = data.get("data") or []
+            rows.extend(page)
+            if not page or not (data.get("paging") or {}).get("next"):
+                break
     except httpx.HTTPStatusError as exc:
         code = exc.response.status_code
         if code in (403, 404):
             raise MalPublicListError("MAL user not found or their list is private.", status=code) from None
         raise MalPublicListError(f"MAL returned HTTP {code}.", status=code) from None
-    return data.get("data") or []
+    return rows[:cap]

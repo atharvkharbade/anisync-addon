@@ -268,6 +268,7 @@ async def configure(user_id: str = ""):
         simkl_reconnect_reason = "legacy_login"
 
     from app.services.recommendations.slots import normalize_slot_settings
+    from app.services.recommendations.themes import theme_count
 
     kitsu_grant = get_kitsu_grant(user, {"token_expired": 1})
     kitsu_connected = kitsu_grant is not None
@@ -277,6 +278,9 @@ async def configure(user_id: str = ""):
     configure_user = normalize_slot_settings(user, for_configure=True)
     catalog_editor_visible = has_catalog_editor(user, kitsu_connected)
     anilist_custom_lists = list(user.get("anilist_custom_lists") or [])
+    snapshot_id = user.get("anilist_custom_lists_user_id")
+    if snapshot_id and user.get("anilist_id") and str(user["anilist_id"]) != snapshot_id:
+        anilist_custom_lists = []
     if (
         catalog_editor_visible
         and not user.get("is_guest")
@@ -298,7 +302,10 @@ async def configure(user_id: str = ""):
                 )
         except Exception as error:
             logger.warning("Could not discover AniList custom lists: %s", type(error).__name__)
-    rec_live_names, catalog_rows = recommendation_editor_rows(configure_user) if catalog_editor_visible else (False, CATALOG_EDITOR_ROWS)
+    rec_live_names, catalog_rows = (
+        recommendation_editor_rows(configure_user, include_inactive_themes=True)
+        if catalog_editor_visible else (False, CATALOG_EDITOR_ROWS)
+    )
     if catalog_editor_visible and anilist_custom_lists:
         merged_rows = []
         inserted = False
@@ -326,8 +333,9 @@ async def configure(user_id: str = ""):
     if catalog_editor_visible:
         starter = build_starter_lineups(
             configure_user, kitsu_connected=kitsu_connected, kitsu_expired=kitsu_expired,
-            simkl_reconnect_needed=simkl_reconnect_needed,
+            simkl_reconnect_needed=simkl_reconnect_needed, first_run=starter_eligible,
         )
+    configure_user["rec_theme_rows"] = theme_count(user.get("rec_theme_rows"))
     playback_grants = {}
     playback_owner = False
     if not user.get("is_guest"):
@@ -360,7 +368,6 @@ async def configure(user_id: str = ""):
             ),
             catalog_editor_visible=catalog_editor_visible,
             catalog_editor_rows=catalog_rows,
-            anilist_custom_lists=anilist_custom_lists,
             anilist_vocab={
                 "genres": ANILIST_GENRES,
                 "tags": ANILIST_CURATED_TAGS,

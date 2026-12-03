@@ -8,6 +8,7 @@ from app.services.db import db
 from .constants import FRIBB_API
 
 logger = get_logger("idmap")
+_SCHEMA_VERSION = 2
 
 
 def clean_id(val) -> str | None:
@@ -38,7 +39,7 @@ async def ensure_fribb_mappings(client: httpx.AsyncClient):
     now = datetime.now(UTC).replace(tzinfo=None)
     try:
         meta = db.fribb_meta.find_one({"key": "last_updated"})
-        if meta and (now - meta["timestamp"]) < timedelta(hours=24):
+        if meta and meta.get("schema_version") == _SCHEMA_VERSION and (now - meta["timestamp"]) < timedelta(hours=24):
             return
     except Exception as e:
         logger.error("Failed to query Fribb metadata: %s", type(e).__name__)
@@ -120,13 +121,10 @@ async def ensure_fribb_mappings(client: httpx.AsyncClient):
                     imdb_id = entry.get("imdb_id")
                     tvdb_id = entry.get("tvdb_id")
 
-                    tmdb_id = None
                     tmdb_obj = entry.get("themoviedb_id")
-                    if tmdb_obj:
-                        if isinstance(tmdb_obj, dict):
-                            tmdb_id = tmdb_obj.get("tv") or tmdb_obj.get("movie")
-                        else:
-                            tmdb_id = tmdb_obj
+                    tmdb_tv_id = clean_id(tmdb_obj.get("tv")) if isinstance(tmdb_obj, dict) else None
+                    tmdb_movie_id = clean_id(tmdb_obj.get("movie")) if isinstance(tmdb_obj, dict) else None
+                    tmdb_id = tmdb_tv_id or tmdb_movie_id if isinstance(tmdb_obj, dict) else clean_id(tmdb_obj)
 
                     docs.append(
                         {
@@ -135,7 +133,9 @@ async def ensure_fribb_mappings(client: httpx.AsyncClient):
                             "anilist_id": str(anilist_id) if anilist_id is not None else None,
                             "simkl_id": str(simkl_id) if simkl_id is not None else None,
                             "imdb_id": clean_id(imdb_id),
-                            "tmdb_id": clean_id(tmdb_id),
+                            "tmdb_id": tmdb_id,
+                            "tmdb_tv_id": tmdb_tv_id,
+                            "tmdb_movie_id": tmdb_movie_id,
                             "tvdb_id": clean_id(tvdb_id),
                         }
                     )
@@ -150,12 +150,16 @@ async def ensure_fribb_mappings(client: httpx.AsyncClient):
                 temp_coll.create_index("simkl_id")
                 temp_coll.create_index("imdb_id")
                 temp_coll.create_index("tmdb_id")
+                temp_coll.create_index("tmdb_tv_id")
+                temp_coll.create_index("tmdb_movie_id")
 
                 # Swap collections atomically
                 temp_coll.rename("fribb_mappings", dropTarget=True)
 
                 db.fribb_meta.update_one(
-                    {"key": "last_updated"}, {"$set": {"timestamp": datetime.now(UTC).replace(tzinfo=None)}}, upsert=True
+                    {"key": "last_updated"},
+                    {"$set": {"timestamp": datetime.now(UTC).replace(tzinfo=None), "schema_version": _SCHEMA_VERSION}},
+                    upsert=True,
                 )
                 logger.info("Successfully updated Fribb mappings with %d entries.", len(docs))
         except Exception as e:

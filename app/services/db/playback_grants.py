@@ -153,7 +153,10 @@ def _invalidate_history(uid: str, provider: str, old: dict | None, *, discard: b
     recommendations = db.get_collection("recommendations_cache")
     if discard:
         # An explicit disconnect or profile change removes derived titles and invalidates any worker lease.
+        from app.services.recommendations.themes import clear_theme_items
+
         recommendations.delete_many({"uid": uid})
+        clear_theme_items(uid, db)
     else:
         recommendations.update_one(
             {"uid": uid}, {"$unset": {"settings_signature": "", "lease_owner": "", "lease_until": ""}},

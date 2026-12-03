@@ -36,9 +36,8 @@
         <!-- Hidden input to store ordered comma-separated IDs -->
         <input type="hidden" id="sorted_catalogs" name="sorted_catalogs" value="">
         {% if not user.get('is_guest') %}
-        <input type="hidden" id="anilist_custom_lists_json" name="anilist_custom_lists_json" value='{{ (anilist_custom_lists or []) | tojson }}'>
         <input type="hidden" id="custom_catalogs_json" name="custom_catalogs_json" value='{{ (user.get("custom_catalogs") or []) | tojson }}'>
-        <input type="hidden" id="mdblist_api_key" name="mdblist_api_key" value="{{ user.get('mdblist_api_key', '') }}">
+        <input type="hidden" id="mdblist_api_key" name="mdblist_api_key" disabled>
         {% endif %}
 
         <div id="drag-drop-catalog-list" class="mb-4">
@@ -96,16 +95,18 @@
             {% for item_id, item_name, item_source in active_user_order %}
             {% set cur_cfg = user.get('catalog_configs', {}).get(item_id, {}) %}
             {% set item_slot = item_id.startswith('anisync_item_') or item_id == 'anisync_liked' %}
-            {% set cur_title = '' if item_slot else cur_cfg.get('title', user.get('catalog_titles', {}).get(item_id, '')) %}
+            {% set theme_number = item_id.split('_')[-1] | int if item_id.startswith('anisync_theme_') else 0 %}
+            {% set theme_above_count = theme_number > user.get('rec_theme_rows', 0) %}
+            {% set cur_title = '' if item_slot or theme_number else cur_cfg.get('title', user.get('catalog_titles', {}).get(item_id, '')) %}
             {% set item_extra_default_off = item_id in ['anilist_favourites', 'kitsu_favourites'] or item_id.startswith('anilist_custom_') %}
-            <div class="catalog-order-item as-list-row d-flex align-items-center justify-content-between p-2 mb-2 rounded {% if item_source == 'rec' and not user.get('enable_recommendations', False) %}d-none{% elif item_source == 'discovery' and not user.get('enable_discovery_catalogs', True if user.get('is_guest') else False) %}d-none{% elif item_source == 'combined' and not user.get('combine_watchlists', False) %}d-none{% elif item_source in ['mal', 'anilist', 'simkl', 'kitsu'] and user.get('combine_watchlists', False) %}d-none{% elif item_extra_default_off and item_source == 'anilist' and (not user.get('anilist_enabled', True) or user.get('anilist_token_expired')) %}d-none{% elif item_extra_default_off and item_source == 'kitsu' and (not user.get('kitsu_enabled', True) or kitsu_expired) %}d-none{% elif item_source == 'search' and not user.get('enable_search', True) %}d-none{% endif %}"
-                data-id="{{ item_id }}" data-source="{{ item_source }}" data-default-name="{{ item_name }}">
+            <div class="catalog-order-item as-list-row d-flex align-items-center justify-content-between p-2 mb-2 rounded {% if theme_above_count or (item_source == 'rec' and not user.get('enable_recommendations', False)) %}d-none{% elif item_source == 'discovery' and not user.get('enable_discovery_catalogs', True if user.get('is_guest') else False) %}d-none{% elif item_source == 'combined' and not user.get('combine_watchlists', False) %}d-none{% elif item_source in ['mal', 'anilist', 'simkl', 'kitsu'] and user.get('combine_watchlists', False) %}d-none{% elif item_extra_default_off and item_source == 'anilist' and (not user.get('anilist_enabled', True) or user.get('anilist_token_expired')) %}d-none{% elif item_extra_default_off and item_source == 'kitsu' and (not user.get('kitsu_enabled', True) or kitsu_expired) %}d-none{% elif item_source == 'search' and not user.get('enable_search', True) %}d-none{% endif %}"
+                data-id="{{ item_id }}" data-source="{{ item_source }}" data-default-name="{{ item_name }}"{% if theme_number %} data-theme-number="{{ theme_number }}"{% endif %}>
                 <div class="d-flex align-items-center flex-grow-1 min-w-0 me-2 as-catalog-row-main">
                     <i class="fa-solid fa-grip-vertical text-secondary grip-handle" aria-hidden="true"></i>
                     <input class="form-check-input catalog-checkbox flex-shrink-0" type="checkbox"
                         id="cat_{{ item_id }}" name="cat_{{ item_id }}"
                         {% if user.get('catalogs') is none %}
-                            {% if item_extra_default_off %}{% elif item_source == 'custom' %}checked{% elif item_source == 'combined' and user.get('combine_watchlists', False) %}checked{% elif item_source in ['mal', 'anilist', 'simkl'] and not user.get('combine_watchlists', False) %}checked{% elif item_source == 'kitsu' %}checked{% elif item_source == 'discovery' and user.get('enable_discovery_catalogs', True if user.get('is_guest') else False) %}checked{% elif item_slot or (item_source == 'rec' and user.get('enable_recommendations', False)) %}checked{% elif item_source == 'search' and user.get('enable_search', True) %}checked{% endif %}
+                            {% if item_extra_default_off %}{% elif item_source == 'custom' %}checked{% elif item_source == 'combined' and user.get('combine_watchlists', False) %}checked{% elif item_source in ['mal', 'anilist', 'simkl'] and not user.get('combine_watchlists', False) %}checked{% elif item_source == 'kitsu' %}checked{% elif item_source == 'discovery' and user.get('enable_discovery_catalogs', True if user.get('is_guest') else False) %}checked{% elif item_slot or (theme_number and not theme_above_count) or (not theme_number and item_source == 'rec' and user.get('enable_recommendations', False)) %}checked{% elif item_source == 'search' and user.get('enable_search', True) %}checked{% endif %}
                         {% else %}
                             {% if item_id in (user.get('catalogs') or []) %}checked{% endif %}
                         {% endif %}>

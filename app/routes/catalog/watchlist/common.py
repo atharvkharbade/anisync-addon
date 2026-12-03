@@ -112,7 +112,7 @@ async def get_cached_anilist_favourites(user_id: str, token: str, anilist_uid: i
 
     now = datetime.datetime.utcnow()
     cache_col = db.get_collection("user_watchlist_cache")
-    cache_key = {"uid": user_id, "tracker": "anilist", "status": "FAVOURITES"}
+    cache_key = {"uid": user_id, "tracker": "anilist", "status": "FAVOURITES", "anilist_id": anilist_uid}
     try:
         cached = cache_col.find_one(cache_key)
         if cached and cached.get("fetched_at") and (now - cached.get("fetched_at")) < datetime.timedelta(minutes=15):
@@ -152,11 +152,11 @@ async def get_cached_anilist_favourites(user_id: str, token: str, anilist_uid: i
 
 
 async def get_cached_anilist_custom_lists(user_id: str, token: str, anilist_uid: int) -> list[dict]:
-    from app.services.db import db
+    from app.services.db import db, users_collection
 
     now = datetime.datetime.utcnow()
     cache_col = db.get_collection("user_watchlist_cache")
-    cache_key = {"uid": user_id, "tracker": "anilist", "status": "CUSTOM_LISTS"}
+    cache_key = {"uid": user_id, "tracker": "anilist", "status": "CUSTOM_LISTS", "anilist_id": anilist_uid}
     try:
         cached = cache_col.find_one(cache_key)
         if cached and cached.get("fetched_at") and (now - cached.get("fetched_at")) < datetime.timedelta(minutes=10):
@@ -168,6 +168,17 @@ async def get_cached_anilist_custom_lists(user_id: str, token: str, anilist_uid:
     try:
         custom_lists = await anilist_api.get_user_custom_anime_lists(token, user_id=anilist_uid)
         try:
+            names = _anilist_custom_list_names(custom_lists)
+            changed = users_collection.update_one(
+                {
+                    "uid": user_id, "anilist_token": token, "anilist_id": {"$in": [None, anilist_uid, str(anilist_uid)]},
+                    "$or": [
+                        {"anilist_custom_lists_user_id": {"$ne": str(anilist_uid)}},
+                        {"anilist_custom_lists": {"$ne": names}},
+                    ],
+                },
+                {"$set": {"anilist_custom_lists": names, "anilist_custom_lists_user_id": str(anilist_uid)}},
+            )
             cache_col.update_one(
                 cache_key,
                 {
@@ -180,6 +191,10 @@ async def get_cached_anilist_custom_lists(user_id: str, token: str, anilist_uid:
                 },
                 upsert=True,
             )
+            if changed.modified_count:
+                from app.services.stremio_catalog_push import request_push
+
+                request_push(user_id)
         except Exception as e:
             logger.error("Failed to write user_watchlist_cache (AniList custom lists): %s", type(e).__name__)
         return custom_lists
@@ -197,10 +212,14 @@ async def get_cached_anilist_custom_lists(user_id: str, token: str, anilist_uid:
 
 async def get_cached_anilist_custom_list_names(user_id: str, token: str, anilist_uid: int) -> list[dict]:
     custom_lists = await get_cached_anilist_custom_lists(user_id, token, anilist_uid)
+    return _anilist_custom_list_names(custom_lists)
+
+
+def _anilist_custom_list_names(custom_lists: list[dict]) -> list[dict]:
     result = []
     seen = set()
     for lst in custom_lists:
-        name = str(lst.get("name") or "").strip()
+        name = str(lst.get("name") or "")
         if not name:
             continue
         key = anilist_api.anilist_custom_list_key(name)

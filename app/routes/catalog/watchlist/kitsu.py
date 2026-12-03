@@ -5,13 +5,14 @@ from quart import request
 
 from app.api import kitsu as api
 from app.lib.log import get_logger
-from app.routes.catalog.formatting import format_catalog_metas_async, get_kitsu_title
+from app.routes.catalog.formatting import filter_adult_catalog_metas, format_catalog_metas_async, get_kitsu_title
 from app.routes.catalog.sorting import (
     apply_catalog_dub_filter,
     extract_item_metadata_fields,
     get_catalog_sorting,
     is_catalog_shuffle_enabled,
     resolve_title_lang,
+    shuffle_catalog_items,
     sort_watchlist_items,
 )
 from app.routes.utils import respond_with
@@ -126,6 +127,12 @@ async def handle_kitsu_catalog(user, user_id, catalog_type, catalog_id, filters,
 
     if catalog_id not in KITSU_CATALOGS or not user.get("enable_catalogs", True):
         return await respond([])
+    favourites = catalog_id == "kitsu_favourites"
+    if favourites and (
+        user.get("is_guest") or user.get("combine_watchlists")
+        or (not request.args.get("preview") and catalog_id not in (user.get("catalogs") or []))
+    ):
+        return await respond([])
     link_id = active_kitsu_link(user)
     if link_id is None:
         return await respond([])
@@ -151,14 +158,17 @@ async def handle_kitsu_catalog(user, user_id, catalog_type, catalog_id, filters,
 
     title_lang = resolve_title_lang(user)
     entries = [entry for entry in library.entries if entry.get("anime") and entry.get("kitsu_id")]
-    if catalog_id != "kitsu_favourites":
+    if not favourites:
         entries.sort(key=lambda entry: entry["kitsu_id"])
     custom, sort_by, order = get_catalog_sorting(
         user, catalog_id, _SORT_CATEGORY.get(status, status), url_filters=filters
     )
     if is_catalog_shuffle_enabled(user, catalog_id):
-        random.shuffle(entries)
-    elif custom or catalog_id != "kitsu_favourites":
+        if favourites:
+            entries = shuffle_catalog_items(entries, user_id, catalog_id, lambda entry: entry["kitsu_id"])
+        else:
+            random.shuffle(entries)
+    elif custom or not favourites:
         entries = sort_watchlist_items(
             entries,
             sort_by if custom else "last_updated",
@@ -168,7 +178,7 @@ async def handle_kitsu_catalog(user, user_id, catalog_type, catalog_id, filters,
         )
 
     metas = []
-    for entry in entries[offset : offset + limit]:
+    for entry in entries if favourites else entries[offset : offset + limit]:
         kitsu_id = entry["kitsu_id"]
         anime = entry["anime"]
         posters = anime.get("posterImage") or {}
@@ -192,6 +202,10 @@ async def handle_kitsu_catalog(user, user_id, catalog_type, catalog_id, filters,
                 **fields,
             }
         )
+    if favourites and user.get("hide_nsfw", True):
+        metas = filter_adult_catalog_metas(metas)
     metas = await apply_catalog_dub_filter(metas, user, catalog_id)
+    if favourites:
+        metas = metas[offset : offset + limit]
     metas = await format_catalog_metas_async(metas, user, catalog_type, catalog_id)
     return await respond(metas if kitsu_link_is_current(str(user["uid"]), link_id) else [])

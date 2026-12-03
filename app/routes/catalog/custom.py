@@ -1,12 +1,13 @@
 """Imported custom catalogs: public AniList/MAL lists, AniList filtered searches, and MDBList."""
 
+import asyncio
 import datetime
 import hashlib
 import json
-import random
 import re
 import secrets
 
+import httpx
 from quart import request
 
 from app.api import anilist as anilist_api
@@ -25,12 +26,17 @@ from app.lib.anilist_vocab import (
 from app.lib.id_resolver import bulk_resolve_to_kitsu
 from app.lib.log import get_logger
 from app.routes.catalog.discovery.builder import map_mal_ranking_to_metas
-from app.routes.catalog.formatting import format_catalog_metas_async, get_anilist_title, is_nsfw_meta
+from app.routes.catalog.formatting import (
+    filter_adult_catalog_metas,
+    format_catalog_metas_async,
+    get_anilist_title,
+)
 from app.routes.catalog.sorting import (
     apply_catalog_dub_filter,
     get_catalog_sorting,
     is_catalog_shuffle_enabled,
     resolve_title_lang,
+    shuffle_catalog_items,
     sort_watchlist_items,
 )
 from app.routes.utils import respond_with
@@ -47,6 +53,21 @@ STALE_RETENTION_HOURS = 24
 
 _USERNAME_RE = re.compile(r"^[A-Za-z0-9_-]{2,20}$")
 _SERVER_ID_RE = re.compile(r"^anisync_custom_[0-9a-f]{8}$")
+_PREVIEW_LOAD_ERROR = "Could not load that catalog right now. Please try again."
+
+
+def _text(value, default=""):
+    if value is None or value == "":
+        return default
+    if not isinstance(value, str) or len(value) > 1024 or re.search(r"[\ud800-\udfff]", value):
+        raise ValueError("Invalid catalog parameters.")
+    return value.strip()
+
+
+def validate_mdblist_key(key) -> str:
+    if not isinstance(key, str) or not re.fullmatch(r"[!-~]{0,256}", key.strip()):
+        raise ValueError("Enter a valid MDBList API key.")
+    return key.strip()
 
 
 def canonicalize_custom_params(kind: str, params: dict) -> dict:
@@ -57,10 +78,10 @@ def canonicalize_custom_params(kind: str, params: dict) -> dict:
         raise ValueError("Catalog parameters must be an object.")
 
     if kind == "anilist_user":
-        username = str(params.get("username") or "").strip()
+        username = _text(params.get("username"))
         if not _USERNAME_RE.match(username):
             raise ValueError("AniList usernames must be 2 to 20 letters, numbers, hyphens, or underscores.")
-        list_val = str(params.get("list") or "CURRENT").strip()
+        list_val = _text(params.get("list"), "CURRENT")
         if list_val.startswith("custom:"):
             custom_name = list_val[len("custom:") :].strip()
             if not custom_name or len(custom_name) > 80:
@@ -73,28 +94,29 @@ def canonicalize_custom_params(kind: str, params: dict) -> dict:
         return {"list": list_val, "username": username}
 
     if kind == "mal_user":
-        username = str(params.get("username") or "").strip()
+        username = _text(params.get("username"))
         if not _USERNAME_RE.match(username):
             raise ValueError("MAL usernames must be 2 to 20 letters, numbers, hyphens, or underscores.")
-        status = str(params.get("status") or "watching").strip().lower()
+        status = _text(params.get("status"), "watching").lower()
         if status and status not in MAL_USER_LIST_STATUSES:
             raise ValueError("Choose a valid MAL list status.")
         return {"status": status, "username": username}
 
     if kind == "anilist_search":
-        genres_raw = params.get("genres") or []
-        tags_raw = params.get("tags") or []
-        formats_raw = params.get("format") or []
-        if not isinstance(genres_raw, list) or not isinstance(tags_raw, list) or not isinstance(formats_raw, list):
+        genres_raw = params.get("genres", [])
+        tags_raw = params.get("tags", [])
+        formats_raw = params.get("format", [])
+        if any(not isinstance(values, list) for values in (genres_raw, tags_raw, formats_raw)):
             raise ValueError("Genres, tags, and formats must be lists.")
-        genres = sorted({str(g).strip() for g in genres_raw if str(g).strip()})
-        tags = sorted({str(t).strip() for t in tags_raw if str(t).strip()})
-        formats = sorted({str(f).strip().upper() for f in formats_raw if str(f).strip()})
-
-        if len(genres) > 3:
+        if len(genres_raw) > 3:
             raise ValueError("Pick at most 3 genres.")
-        if len(tags) > 3:
+        if len(tags_raw) > 3:
             raise ValueError("Pick at most 3 tags.")
+        if len(formats_raw) > len(ANILIST_FORMATS):
+            raise ValueError("Invalid catalog parameters.")
+        genres = sorted({_text(g) for g in genres_raw})
+        tags = sorted({_text(t) for t in tags_raw})
+        formats = sorted({_text(f).upper() for f in formats_raw})
         unknown_genres = [g for g in genres if g not in ANILIST_GENRE_SET]
         if unknown_genres:
             raise ValueError(f"Unknown genre: {unknown_genres[0]}")
@@ -105,11 +127,11 @@ def canonicalize_custom_params(kind: str, params: dict) -> dict:
         if unknown_formats:
             raise ValueError(f"Unknown format: {unknown_formats[0]}")
 
-        status = str(params.get("status") or "").strip().upper()
+        status = _text(params.get("status")).upper()
         if status and status not in ANILIST_STATUSES:
             raise ValueError("Choose a valid airing status.")
 
-        season = str(params.get("season") or "").strip().upper()
+        season = _text(params.get("season")).upper()
         if season and season not in ANILIST_SEASONS:
             raise ValueError("Choose a valid season.")
 
@@ -117,10 +139,9 @@ def canonicalize_custom_params(kind: str, params: dict) -> dict:
             val = params.get(field)
             if val in (None, ""):
                 return None
-            try:
-                num = int(val)
-            except (TypeError, ValueError):
-                raise ValueError(f"Invalid number for {field}.") from None
+            if type(val) is not int and (not isinstance(val, str) or not re.fullmatch(r"[0-9]{1,4}", val)):
+                raise ValueError(f"Invalid number for {field}.")
+            num = int(val)
             if not (lo <= num <= hi):
                 raise ValueError(f"{field} must be between {lo} and {hi}.")
             return num
@@ -132,7 +153,7 @@ def canonicalize_custom_params(kind: str, params: dict) -> dict:
             raise ValueError("Start year cannot be after end year.")
         min_score = _opt_int("minScore", 1, 100)
 
-        sort_val = str(params.get("sort") or "POPULARITY_DESC").strip().upper()
+        sort_val = _text(params.get("sort"), "POPULARITY_DESC").upper()
         if sort_val not in ANILIST_SORTS:
             raise ValueError("Choose a valid sort order.")
 
@@ -158,12 +179,13 @@ def canonicalize_custom_params(kind: str, params: dict) -> dict:
         return out
 
     # mdblist
-    raw_target = params.get("list_url") or params.get("target") or ""
+    raw_target = _text(params.get("list_url")) or _text(params.get("target"))
     if not raw_target and params.get("list_id"):
-        raw_target = str(params["list_id"])
+        list_id = params["list_id"]
+        raw_target = str(list_id) if type(list_id) is int and 0 < list_id < 10**12 else _text(list_id)
     elif not raw_target and params.get("user") and params.get("list"):
-        raw_target = f"{params['user']}/{params['list']}"
-    parsed = mdblist_api.parse_mdblist_input(str(raw_target))
+        raw_target = f"{_text(params['user'])}/{_text(params['list'])}"
+    parsed = mdblist_api.parse_mdblist_input(raw_target)
     return parsed
 
 
@@ -171,6 +193,25 @@ def custom_catalog_cache_key(kind: str, params: dict) -> str:
     canonical = canonicalize_custom_params(kind, params)
     payload = json.dumps({"kind": kind, "params": canonical}, sort_keys=True, separators=(",", ":"))
     return hashlib.sha1(payload.encode("utf-8")).hexdigest()
+
+
+def mdblist_key_digest(key: str) -> str:
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()
+
+
+def evict_mdblist_key_cache(owner_uid: str, key: str) -> None:
+    try:
+        db.get_collection("custom_catalog_cache").delete_many({
+            "owner_uid": owner_uid, "key_digest": mdblist_key_digest(key),
+        })
+    except Exception as exc:
+        logger.warning("Failed to evict MDBList key cache: %s", type(exc).__name__)
+
+
+def _upstream_status(error: Exception) -> int | None:
+    if isinstance(error, httpx.HTTPStatusError):
+        return error.response.status_code
+    return getattr(error, "status", None)
 
 
 def validate_custom_catalogs_list(raw_entries: list, existing_entries: list | None = None) -> list[dict]:
@@ -186,21 +227,26 @@ def validate_custom_catalogs_list(raw_entries: list, existing_entries: list | No
         if isinstance(entry, dict) and isinstance(entry.get("id"), str) and _SERVER_ID_RE.match(entry["id"])
     }
     used_ids: set[str] = set()
+    submitted_ids: set[str] = set()
     validated: list[dict] = []
     now_iso = datetime.datetime.now(datetime.UTC).replace(microsecond=0).isoformat()
 
     for raw in raw_entries:
         if not isinstance(raw, dict):
             raise ValueError("Invalid catalog entry.")
-        kind = str(raw.get("kind") or "").strip()
-        name = str(raw.get("name") or "").strip()
+        kind = _text(raw.get("kind"))
+        name = _text(raw.get("name"))
         if not name:
             raise ValueError("Every imported catalog needs a name.")
         if len(name) > MAX_CUSTOM_CATALOG_NAME:
             raise ValueError(f"Catalog name must be {MAX_CUSTOM_CATALOG_NAME} characters or fewer.")
-        params = canonicalize_custom_params(kind, raw.get("params") or {})
+        params = canonicalize_custom_params(kind, raw.get("params", {}))
 
-        submitted_id = str(raw.get("id") or "").strip()
+        submitted_id = _text(raw.get("id"))
+        if submitted_id:
+            if submitted_id in submitted_ids:
+                raise ValueError("Invalid catalog entry.")
+            submitted_ids.add(submitted_id)
         if submitted_id in existing_by_id and submitted_id not in used_ids:
             entry_id = submitted_id
             created_at = str(existing_by_id[submitted_id].get("created_at") or now_iso)
@@ -223,6 +269,29 @@ def validate_custom_catalogs_list(raw_entries: list, existing_entries: list | No
     return validated
 
 
+async def validate_custom_catalog_changes(uid, existing, updated, old_key, key) -> None:
+    previous = {entry["id"]: entry for entry in existing}
+    checked = set()
+    for entry in updated:
+        kind, params = entry["kind"], entry["params"]
+        prior = previous.get(entry["id"], {})
+        if prior.get("kind") == kind and prior.get("params") == params:
+            continue
+        target = custom_catalog_cache_key(kind, params)
+        if target in checked:
+            continue
+        try:
+            await fetch_custom_catalog_items(
+                kind, params, owner_uid=uid, mdblist_api_key=key if kind == "mdblist" else "",
+                use_cache=kind != "mdblist" or key == old_key, allow_stale=False,
+            )
+        except (anilist_api.AnilistAPIError, mal_api.MalPublicListError, mdblist_api.MdbListError) as exc:
+            raise ValueError(str(exc)) from None
+        except Exception:
+            raise ValueError(_PREVIEW_LOAD_ERROR) from None
+        checked.add(target)
+
+
 def map_mdblist_items_via_fribb(items: list[dict], fribb_col=None) -> tuple[list[dict], int, int]:
     """Map MDBList items via Fribb anime-lists collection.
 
@@ -234,45 +303,63 @@ def map_mdblist_items_via_fribb(items: list[dict], fribb_col=None) -> tuple[list
         return [], 0, 0
 
     imdb_ids: set[str] = set()
-    tmdb_vals: set = set()
+    tmdb_vals: dict[str, set] = {"tmdb_movie_id": set(), "tmdb_tv_id": set()}
+
+    def item_ids(item):
+        ids = item.get("ids") if isinstance(item.get("ids"), dict) else {}
+        imdb = str(item.get("imdb_id") or ids.get("imdb") or "").strip()
+        tmdb = str(item.get("tmdb_id") or ids.get("tmdb") or item.get("id") or "").strip()
+        media_type = str(item.get("mediatype") or item.get("type") or "").lower()
+        return imdb, tmdb, media_type
+
+    def tmdb_field(media_type):
+        return {"movie": "tmdb_movie_id", "show": "tmdb_tv_id", "tv": "tmdb_tv_id", "series": "tmdb_tv_id"}.get(media_type)
+
+    def first_season(doc):
+        # Fribb maps several seasons to the parent title. Prefer the earliest listed tracker ID.
+        def numeric(field):
+            value = str(doc.get(field) or "")
+            return int(value) if value.isascii() and value.isdigit() and len(value) <= 12 else float("inf")
+        return tuple(numeric(field) for field in ("mal_id", "anilist_id", "kitsu_id"))
+
     for item in items:
-        imdb = str(item.get("imdb_id") or "").strip()
+        imdb, tmdb, media_type = item_ids(item)
         if imdb:
             imdb_ids.add(imdb)
-        tmdb = item.get("tmdb_id") or item.get("id")
-        if tmdb is not None and str(tmdb).strip().isdigit():
-            tmdb_vals.add(int(str(tmdb).strip()))
-            tmdb_vals.add(str(tmdb).strip())
+        field = tmdb_field(media_type)
+        if field and re.fullmatch(r"[0-9]{1,12}", tmdb):
+            tmdb_vals[field].update((tmdb, int(tmdb)))
 
     by_imdb: dict[str, dict] = {}
-    by_tmdb: dict[str, dict] = {}
+    by_tmdb: dict[tuple[str, str], dict] = {}
     or_clauses = []
     if imdb_ids:
         or_clauses.append({"imdb_id": {"$in": list(imdb_ids)}})
-    if tmdb_vals:
-        or_clauses.append({"tmdb_id": {"$in": list(tmdb_vals)}})
+    or_clauses.extend({field: {"$in": list(ids)}} for field, ids in tmdb_vals.items() if ids)
 
     if or_clauses:
         try:
-            for doc in col.find({"$or": or_clauses}):
-                if not isinstance(doc, dict):
-                    continue
+            docs = sorted(
+                (doc for doc in col.find({"$or": or_clauses}) if isinstance(doc, dict)), key=first_season,
+            )
+            for doc in docs:
                 i_id = str(doc.get("imdb_id") or "").strip()
-                t_id = str(doc.get("tmdb_id") or "").strip()
-                # First entry wins for multi-season series
-                if i_id and i_id not in by_imdb:
-                    by_imdb[i_id] = doc
-                if t_id and t_id not in by_tmdb:
-                    by_tmdb[t_id] = doc
+                if i_id:
+                    by_imdb.setdefault(i_id, doc)
+                for field in tmdb_vals:
+                    t_id = str(doc.get(field) or "").strip()
+                    if t_id:
+                        by_tmdb.setdefault((field, t_id), doc)
         except Exception as exc:
             logger.warning("Failed to query fribb_mappings for MDBList: %s", type(exc).__name__)
+            raise
 
     metas: list[dict] = []
     seen_ids: set[str] = set()
     for item in items:
-        imdb = str(item.get("imdb_id") or "").strip()
-        tmdb = str(item.get("tmdb_id") or item.get("id") or "").strip()
-        doc = (by_imdb.get(imdb) if imdb else None) or (by_tmdb.get(tmdb) if tmdb else None)
+        imdb, tmdb, mediatype = item_ids(item)
+        field = tmdb_field(mediatype)
+        doc = by_imdb.get(imdb) or (by_tmdb.get((field, tmdb)) if field else None)
         if not doc:
             continue
         kitsu_id = str(doc.get("kitsu_id") or "").strip() or None
@@ -290,13 +377,13 @@ def map_mdblist_items_via_fribb(items: list[dict], fribb_col=None) -> tuple[list
             continue
         seen_ids.add(stremio_id)
 
-        mediatype = str(item.get("mediatype") or item.get("type") or "").lower()
         stremio_type = "movie" if mediatype == "movie" else "series"
-        poster = str(item.get("poster") or "")
+        poster = item.get("poster")
+        poster = poster if isinstance(poster, str) and poster.startswith("https://") else ""
         year_raw = item.get("release_year") or item.get("year") or 0
         try:
             year = int(year_raw)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             year = 0
         metas.append(
             {
@@ -312,6 +399,7 @@ def map_mdblist_items_via_fribb(items: list[dict], fribb_col=None) -> tuple[list
                 "score": 0,
                 "episodes": 0,
                 "genres": [],
+                "isAdult": item.get("adult") in (True, 1, "1", "true"),
             }
         )
     return metas, len(metas), total
@@ -374,19 +462,29 @@ async def fetch_custom_catalog_items(
     *,
     mdblist_api_key: str = "",
     bypass_cache: bool = False,
+    owner_uid: str | None = None,
+    allow_stale: bool = True,
+    use_cache: bool = True,
 ) -> tuple[list[dict], int, int]:
-    """Fetch (or read from 30m shared cache) raw metas for an imported catalog.
-
-    Returns (metas, matched_count, total_count). On upstream error, serves stale cache if present.
-    """
+    """Read or refresh raw catalog metas, with credentialed results scoped to their owner."""
     canonical = canonicalize_custom_params(kind, params)
     cache_key = custom_catalog_cache_key(kind, canonical)
+    scope = {}
+    if kind == "mdblist":
+        if not mdblist_api_key:
+            raise mdblist_api.MdbListError("An MDBList API key is required.", status=401)
+        use_cache = use_cache and bool(owner_uid)
+        if use_cache:
+            digest = mdblist_key_digest(mdblist_api_key)
+            scope = {"owner_uid": owner_uid, "key_digest": digest}
+            cache_key = f"{owner_uid}:{digest}:{cache_key}"
+    query = {"cache_key": cache_key, **scope}
     now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
     cache_col = db.get_collection("custom_catalog_cache")
 
     cached = None
     try:
-        cached = cache_col.find_one({"cache_key": cache_key})
+        cached = cache_col.find_one(query) if use_cache else None
         if (
             not bypass_cache
             and cached
@@ -414,24 +512,30 @@ async def fetch_custom_catalog_items(
                 if isinstance(r, dict) and (r.get("node") or r).get("id")
             ]
             kitsu_map = await bulk_resolve_to_kitsu(mal_ids=mal_ids, skip_external=True)
-            metas = map_mal_ranking_to_metas(rows, kitsu_map)
+            metas = map_mal_ranking_to_metas(rows, kitsu_map, keep_unmapped=True)
             matched, total = len(metas), len(metas)
         elif kind == "anilist_search":
             media_items = await anilist_api.search_anime_filtered(canonical, max_items=100)
             metas = await _anilist_media_to_metas(media_items)
             matched, total = len(metas), len(metas)
         elif kind == "mdblist":
-            raw_items = await mdblist_api.fetch_mdblist_items(mdblist_api_key, canonical)
-            metas, matched, total = map_mdblist_items_via_fribb(raw_items)
+            raw_items, total = await mdblist_api.fetch_mdblist_items(mdblist_api_key, canonical)
+            metas, matched, _ = map_mdblist_items_via_fribb(raw_items)
         else:
             raise ValueError("Unsupported catalog kind.")
 
         try:
+            if not use_cache:
+                return metas, matched, total
+            owners = db.get_collection("users")
+            owner_key = {"uid": owner_uid, "mdblist_api_key": mdblist_api_key}
+            if scope and not owners.find_one(owner_key, {"_id": 1}):
+                return metas, matched, total
             cache_col.update_one(
-                {"cache_key": cache_key},
+                query,
                 {
                     "$set": {
-                        "cache_key": cache_key,
+                        **query,
                         "kind": kind,
                         "metas": metas,
                         "matched_count": matched,
@@ -443,11 +547,27 @@ async def fetch_custom_catalog_items(
                 },
                 upsert=True,
             )
+            if scope and not owners.find_one(owner_key, {"_id": 1}):
+                cache_col.delete_one(query)
         except Exception as exc:
             logger.warning("Failed to write custom_catalog_cache: %s", type(exc).__name__)
         return metas, matched, total
-    except Exception:
-        if not bypass_cache and cached and isinstance(cached.get("metas"), list):
+    except Exception as error:
+        status = _upstream_status(error)
+        if use_cache and (status in (401, 403, 404) or isinstance(
+            error, (anilist_api.AnilistAPIError, anilist_api.AnilistTokenInvalidError)
+        )):
+            try:
+                cache_col.delete_one(query)
+            except Exception as exc:
+                logger.warning("Failed to remove inaccessible custom catalog cache: %s", type(exc).__name__)
+        temporary = isinstance(error, (TimeoutError, httpx.TimeoutException)) or status == 429 or (
+            status is not None and 500 <= status < 600
+        )
+        if (
+            allow_stale and temporary and not bypass_cache and cached and isinstance(cached.get("metas"), list)
+            and (cached.get("purge_at") is None or cached["purge_at"] > now)
+        ):
             metas = cached["metas"]
             return metas, int(cached.get("matched_count", len(metas))), int(cached.get("total_count", len(metas)))
         raise
@@ -464,11 +584,41 @@ def _localize_meta_titles(metas: list[dict], title_lang: str) -> list[dict]:
     return localized
 
 
+async def _mdblist_preview_posters(metas: list[dict], hide_adult: bool) -> list[str]:
+    from app.routes.catalog.formatting import is_nsfw_meta
+    from app.routes.meta.fetchers import fetch_kitsu_meta
+
+    async def resolve(meta):
+        if meta.get("poster"):
+            return meta["poster"]
+        if meta.get("kitsu_id"):
+            data = await fetch_kitsu_meta(meta["kitsu_id"], allow_nsfw=not hide_adult)
+            attributes = ((data or {}).get("data") or {}).get("attributes") or {}
+            if hide_adult and is_nsfw_meta(attributes):
+                return ""
+            posters = attributes.get("posterImage") or {}
+            return posters.get("large") or posters.get("original") or posters.get("medium") or ""
+        return ""
+
+    try:
+        async with asyncio.timeout(5):
+            return await asyncio.gather(*(resolve(meta) for meta in metas[:8]))
+    except Exception:
+        return [meta.get("poster") or "" for meta in metas[:8]]
+
+
 async def handle_custom_catalog(user, user_id, catalog_type, catalog_id, filters, extras=""):
     entries = user.get("custom_catalogs") or []
     entry = next((e for e in entries if isinstance(e, dict) and e.get("id") == catalog_id), None)
     if not entry:
         return await respond_with({"metas": []})
+
+    async def respond(metas):
+        if entry["kind"] == "mdblist":
+            response = await respond_with({"metas": metas})
+            response.headers["Cache-Control"] = "private, no-store"
+            return response
+        return await respond_with({"metas": metas}, max_age=300 if metas else None, stale_while_revalidate=600)
 
     try:
         offset = max(0, int(filters.get("skip", 0)))
@@ -485,29 +635,29 @@ async def handle_custom_catalog(user, user_id, catalog_type, catalog_id, filters
             entry["kind"],
             entry.get("params") or {},
             mdblist_api_key=user.get("mdblist_api_key") or "",
+            owner_uid=str(user_id),
         )
     except Exception as exc:
         logger.warning("Imported catalog load failed (%s): %s", entry.get("kind"), type(exc).__name__)
-        return await respond_with({"metas": []})
+        return await respond([])
 
     title_lang = resolve_title_lang(user)
     metas = _localize_meta_titles(metas, title_lang)
 
     if user.get("hide_nsfw", True):
-        metas = [m for m in metas if not is_nsfw_meta(m)]
+        metas = filter_adult_catalog_metas(metas)
 
     metas = await apply_catalog_dub_filter(metas, user, catalog_id)
 
     custom_sort, sort_by, sort_order = get_catalog_sorting(user, catalog_id, "discovery", url_filters=filters)
     if is_catalog_shuffle_enabled(user, catalog_id):
-        metas = list(metas)
-        random.shuffle(metas)
+        metas = shuffle_catalog_items(metas, user_id, catalog_id, lambda meta: meta["id"])
     elif custom_sort and sort_by != "default":
         metas = sort_watchlist_items(metas, sort_by, sort_order, "discovery", title_lang=title_lang)
 
     paged = metas[offset : offset + page_limit]
     formatted = await format_catalog_metas_async(paged, user, catalog_type, catalog_id)
-    return await respond_with({"metas": formatted}, max_age=300, stale_while_revalidate=600)
+    return await respond(formatted)
 
 
 async def preview_custom_catalog(user: dict, payload: dict) -> tuple[dict, int]:
@@ -517,38 +667,52 @@ async def preview_custom_catalog(user: dict, payload: dict) -> tuple[dict, int]:
     if not isinstance(payload, dict):
         return {"ok": False, "error": "Invalid preview request."}, 400
 
-    kind = str(payload.get("kind") or "").strip()
-    raw_params = payload.get("params") or {}
     try:
+        kind = _text(payload.get("kind"))
+        raw_params = payload.get("params", {})
         canonical = canonicalize_custom_params(kind, raw_params)
     except ValueError as exc:
         return {"ok": False, "error": str(exc)}, 400
 
-    api_key = str(payload.get("mdblist_api_key") or user.get("mdblist_api_key") or "").strip()
     try:
+        stored_key = user.get("mdblist_api_key") or ""
+        api_key = ""
+        if kind == "mdblist":
+            api_key = validate_mdblist_key(payload.get("mdblist_api_key", "")) or stored_key
         metas, matched, total = await fetch_custom_catalog_items(
-            kind, canonical, mdblist_api_key=api_key, bypass_cache=False
+            kind, canonical, mdblist_api_key=api_key, owner_uid=str(user["uid"]),
+            use_cache=kind != "mdblist" or api_key == stored_key,
         )
     except (anilist_api.AnilistAPIError, mal_api.MalPublicListError, mdblist_api.MdbListError, ValueError) as exc:
         return {"ok": False, "error": str(exc)}, 400
     except Exception:
-        return {"ok": False, "error": "Could not load that catalog right now. Please try again."}, 502
+        return {"ok": False, "error": _PREVIEW_LOAD_ERROR}, 502
 
     if user.get("hide_nsfw", True):
-        visible = [m for m in metas if not is_nsfw_meta(m)]
+        visible = filter_adult_catalog_metas(metas)
     else:
         visible = list(metas)
+    catalog_id = payload.get("catalog_id")
+    if any(entry["id"] == catalog_id for entry in user.get("custom_catalogs") or []):
+        visible = await apply_catalog_dub_filter(visible, user, catalog_id)
 
     posters = []
-    for m in visible:
-        p = m.get("poster")
+    candidates = (
+        await _mdblist_preview_posters(visible, user.get("hide_nsfw", True))
+        if kind == "mdblist" and any(not meta.get("poster") for meta in visible[:8])
+        else (meta.get("poster") for meta in visible)
+    )
+    for p in candidates:
         if isinstance(p, str) and p.startswith("https://") and p not in posters:
             posters.append(p)
         if len(posters) >= 8:
             break
 
     if kind == "mdblist":
-        message = f"{matched} of {total} titles are anime and were added"
+        if total > mdblist_api.MAX_ITEMS:
+            message = f"Found {len(visible)} anime in the first {mdblist_api.MAX_ITEMS} of {total} titles."
+        else:
+            message = f"{len(visible)} of {total} titles are anime and were added"
     elif len(visible) == 0:
         message = "No matching anime titles found."
     else:

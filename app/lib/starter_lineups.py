@@ -2,6 +2,7 @@
 
 from app.lib.simkl_credentials import simkl_version_for_token
 from app.services.recommendations.slots import SLOT_IDS, slot_count
+from app.services.recommendations.themes import THEME_IDS, theme_count
 
 CATALOG_EDITOR_ROWS = (
     ('anisync_search', 'Search', 'search'),
@@ -38,6 +39,7 @@ CATALOG_EDITOR_ROWS = (
     ('anisync_item_1', 'Because you watched (Slot 1)', 'rec'),
     ('anisync_item_2', 'Because you watched (Slot 2)', 'rec'),
     ('anisync_item_3', 'Because you watched (Slot 3)', 'rec'),
+    *((catalog, "A theme picked for you", "rec") for catalog in THEME_IDS),
     ('anisync_spotlight', 'Spotlight', 'discovery'),
     ('anisync_schedule', 'Weekly Release Calendar', 'discovery'),
     ('anisync_seasonal', 'Seasonal Showcase', 'discovery'),
@@ -89,14 +91,14 @@ _GROUPS = {"rec": "Recommendations", "discovery": "Discover", "search": "Search"
 
 def has_catalog_editor(user, kitsu_connected):
     return bool(
-        kitsu_connected or any(user.get(token) for token in _TOKENS.values())
+        not user.get("is_guest") or kitsu_connected or any(user.get(token) for token in _TOKENS.values())
         or user.get("enable_recommendations", False)
         or user.get("enable_discovery_catalogs", bool(user.get("is_guest")))
         or user.get("enable_search", True)
     )
 
 
-def build_starter_lineups(user, *, kitsu_connected, kitsu_expired, simkl_reconnect_needed=False):
+def build_starter_lineups(user, *, kitsu_connected, kitsu_expired, simkl_reconnect_needed=False, first_run=False):
     active = [tracker for tracker, token in _TOKENS.items() if user.get(token) and user.get(f"{tracker}_enabled", True)]
     if kitsu_connected and not kitsu_expired and user.get("kitsu_enabled", True):
         active.append("kitsu")
@@ -107,40 +109,43 @@ def build_starter_lineups(user, *, kitsu_connected, kitsu_expired, simkl_reconne
     titles = user.get("catalog_titles") or {}
     placements = user.get("catalog_placements") or {}
     rows = {}
+    generated_names = (*SLOT_IDS, *THEME_IDS)
     for catalog_id, label, source in CATALOG_EDITOR_ROWS:
         config = configs.get(catalog_id) or {}
         rows[catalog_id] = {
             "id": catalog_id,
-            "label": (config.get("title") or titles.get(catalog_id) or label) if catalog_id not in SLOT_IDS else label,
+            "label": (config.get("title") or titles.get(catalog_id) or label) if catalog_id not in generated_names else label,
             "group": _GROUPS.get(source, "Your lists"),
             "gate": {
                 "rec": "enable_recommendations", "discovery": "enable_discovery_catalogs", "search": "enable_search",
             }.get(source, "enable_catalogs"),
             "home": source != "search" and (config.get("placement") or placements.get(catalog_id)) != "discover_only",
-            "conditional": catalog_id in SLOT_IDS,
+            "conditional": catalog_id in generated_names,
         }
 
     lists = [catalog_id for catalog_id, _, source in CATALOG_EDITOR_ROWS if source in list_sources]
     discovery = [catalog_id for catalog_id, _, source in CATALOG_EDITOR_ROWS if source == "discovery"]
     recs = [] if user.get("is_guest") else ["anisync_rec", "anisync_loved"]
+    count = 2 if first_run and "rec_theme_rows" not in user else theme_count(user.get("rec_theme_rows"))
+    themes = list(THEME_IDS[:count]) if recs else []
     search = ["anisync_search"]
     if not lists:
         # Guests and Stremio/Nuvio-only accounts: Discover rows carry the home screen.
         selected = (
             ("minimal", "Minimal", recs[:1] + ["anisync_trending", "anisync_seasonal"] + search),
-            ("balanced", "Balanced", recs + ["anisync_spotlight", "anisync_trending", "anisync_seasonal",
+            ("balanced", "Balanced", recs + themes + ["anisync_spotlight", "anisync_trending", "anisync_seasonal",
                                              "anisync_top_airing"] + search),
             ("everything", "Everything", recs + (list(SLOT_IDS[:slot_count(user.get("rec_item_slots"))]) if recs else [])
-             + discovery + search),
+             + themes + discovery + search),
         )
     else:
         selected = None
     selected = selected or (
         ("minimal", "Minimal", [row for row in lists if row in _WATCHING] + recs[:1] + search),
         ("balanced", "Balanced", [row for row in lists if row in _STARTER_LISTS]
-         + recs + ["anisync_trending", "anisync_seasonal"] + search),
+         + recs + themes + ["anisync_trending", "anisync_seasonal"] + search),
         ("everything", "Everything", lists + recs + list(SLOT_IDS[:slot_count(user.get("rec_item_slots"))])
-         + discovery + search),
+         + themes + discovery + search),
     )
 
     sync_trackers = []
@@ -164,4 +169,5 @@ def build_starter_lineups(user, *, kitsu_connected, kitsu_expired, simkl_reconne
             for name, label, ids in selected
         ],
         "syncTrackers": sync_trackers,
+        "themeRows": count if recs else 0,
     }

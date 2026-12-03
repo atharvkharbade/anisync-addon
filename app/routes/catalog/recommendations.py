@@ -27,18 +27,24 @@ from app.services.recommendations.slots import (
     union_slot_items,
     visible_slot_ids,
 )
+from app.services.recommendations.themes import THEME_IDS, read_theme_map, theme_allowed, visible_theme_ids
+
+
+async def respond_private_recommendations(metas):
+    response = await respond_with({"metas": metas})
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 async def handle_recommendations_catalog(user, user_id, catalog_type, catalog_id, filters, extras=""):
-    private = catalog_id in (*SLOT_IDS, LEGACY_LIKED_ID)
+    is_theme = catalog_id in THEME_IDS
+    private = is_theme or catalog_id in (*SLOT_IDS, LEGACY_LIKED_ID)
     is_preview = bool(request.args.get("preview") or request.args.get("limit"))
     enabled = user.get("enable_recommendations", False) and not user.get("is_guest")
 
     async def respond(metas):
         if private:
-            response = await respond_with({"metas": metas})
-            response.headers["Cache-Control"] = "private, no-store"
-            return response
+            return await respond_private_recommendations(metas)
         if not metas:
             return await respond_with({"metas": []})
         return await respond_with({"metas": metas}, max_age=3600, stale_while_revalidate=7200)
@@ -47,13 +53,20 @@ async def handle_recommendations_catalog(user, user_id, catalog_type, catalog_id
         return await respond([])
     if catalog_id in SLOT_IDS and catalog_id not in SLOT_IDS[:slot_count(user.get("rec_item_slots"))]:
         return await respond([])
+    if is_theme and catalog_id not in visible_theme_ids(user):
+        return await respond([])
 
-    cache = get_cached_recommendations(user_id) or {}
+    cache = {} if is_theme else get_cached_recommendations(user_id) or {}
     alias_union = False
     if enabled:
         trigger_recommendation_update_background(user_id)
 
-    if catalog_id in SLOT_IDS:
+    if is_theme:
+        row = read_theme_map(user_id).get(catalog_id) or {}
+        if not theme_allowed(row, user):
+            return await respond([])
+        metas = [item for item in row.get("items") or () if matches_filters(item, user, strict_metadata=True)]
+    elif catalog_id in SLOT_IDS:
         row = (cache.get("slot_map") or {}).get(catalog_id) or {}
         if not row or (user.get("hide_nsfw", True) and row.get("is_adult")):
             return await respond([])

@@ -137,6 +137,7 @@ def invalidate_transfer_caches(user):
         db.get_collection(collection).delete_many({"uid": keys})
     uid = str(user["uid"])
     db.get_collection("recommendations_cache").delete_many({"$or": [{"uid": uid}, {"user_id": uid}]})
+    db.get_collection("recommendation_themes").delete_one({"_id": uid})
 
 
 def _attach_tracker(winner, provider, fields, *, moving):

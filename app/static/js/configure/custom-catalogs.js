@@ -29,11 +29,40 @@ document.addEventListener('DOMContentLoaded', () => {
     const alCustomWrap = document.getElementById('cc-al-custom-name-wrap');
     const mdbKeyModal = document.getElementById('cc-mdb-apikey');
     const mdbKeyHidden = document.getElementById('mdblist_api_key');
+    const mdbKeySaved = document.getElementById('cc-mdb-saved');
 
     let selectedKind = '';
     let selectedGenres = [];
     let selectedTags = [];
     let pendingCounter = 0;
+    let previewing = false;
+    let removeKey = false;
+
+    function syncKeyDraft() {
+        mdbKeyHidden.value = mdbKeyModal.value.trim();
+        mdbKeyHidden.disabled = !removeKey && !mdbKeyHidden.value;
+        for (const [id, hidden] of [
+            ['cc-mdb-key-present', removeKey], ['cc-mdb-key-removing', !removeKey],
+            ['cc-mdb-remove-label', removeKey], ['cc-mdb-keep-label', !removeKey],
+        ]) {
+            document.getElementById(id).hidden = hidden;
+        }
+        document.dispatchEvent(new CustomEvent('configure:changed'));
+    }
+
+    mdbKeyModal.addEventListener('input', () => {
+        removeKey = false;
+        syncKeyDraft();
+    });
+    document.getElementById('cc-mdb-remove-key').addEventListener('click', () => {
+        mdbKeyModal.value = '';
+        removeKey = !removeKey;
+        syncKeyDraft();
+    });
+
+    modalEl.addEventListener('hide.bs.modal', event => {
+        if (previewing) event.preventDefault();
+    });
 
     function readEntries() {
         try {
@@ -91,12 +120,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (addBtnTrigger) {
         addBtnTrigger.addEventListener('click', () => {
-            if (readEntries().length >= MAX_CUSTOM) {
-                if (typeof window.showToast === 'function') {
-                    window.showToast(`You can add at most ${MAX_CUSTOM} imported catalogs.`, 'warning');
-                }
-                return;
-            }
             openStep1();
             if (window.bootstrap && window.bootstrap.Modal) {
                 window.bootstrap.Modal.getOrCreateInstance(modalEl).show();
@@ -176,35 +199,42 @@ document.addEventListener('DOMContentLoaded', () => {
             const yf = document.getElementById('cc-al-year-from')?.value || '';
             const yt = document.getElementById('cc-al-year-to')?.value || '';
             const ms = document.getElementById('cc-al-min-score')?.value || '';
+            const sy = document.getElementById('cc-al-season-year')?.value || '';
+            const formats = [...document.getElementById('cc-al-format').selectedOptions].map(option => option.value);
             if (st) p.status = st;
             if (sn) p.season = sn;
             if (yf) p.yearFrom = Number(yf);
             if (yt) p.yearTo = Number(yt);
             if (ms) p.minScore = Number(ms);
+            if (sy) p.seasonYear = Number(sy);
+            if (formats.length) p.format = formats;
             return p;
         }
         return {list_url: (document.getElementById('cc-mdb-target')?.value || '').trim()};
     }
 
-    async function runPreview() {
-        showError('');
-        resetPreview();
-        const userId = window.currentUserId;
-        if (!userId) {
-            showError('Sign in to preview imported catalogs.');
-            return null;
-        }
+    function previewPayload() {
         const payload = {
             kind: selectedKind,
             params: collectParams(),
         };
-        if (selectedKind === 'mdblist' && mdbKeyModal) {
-            payload.mdblist_api_key = mdbKeyModal.value.trim();
+        const key = mdbKeyModal.value.trim();
+        if (selectedKind === 'mdblist' && key) {
+            payload.mdblist_api_key = key;
         }
-        previewBtn.disabled = true;
+        return payload;
+    }
+
+    async function runPreview(payload) {
+        if (previewing) return null;
+        previewing = true;
+        showError('');
+        resetPreview();
+        const controls = [...modalEl.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled)')];
+        controls.forEach(control => { control.disabled = true; });
         previewBtn.textContent = 'Loading…';
         try {
-            const resp = await fetch(`/${encodeURIComponent(userId)}/custom-catalog/preview`, {
+            const resp = await fetch('/custom-catalog/preview', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
                 body: JSON.stringify(payload),
@@ -227,12 +257,13 @@ document.addEventListener('DOMContentLoaded', () => {
             showError('Network error while previewing catalog.');
             return null;
         } finally {
-            previewBtn.disabled = false;
+            previewing = false;
+            controls.forEach(control => { control.disabled = false; });
             previewBtn.textContent = 'Preview';
         }
     }
 
-    if (previewBtn) previewBtn.addEventListener('click', runPreview);
+    if (previewBtn) previewBtn.addEventListener('click', () => runPreview(previewPayload()));
 
     function appendRowToDom(entry, posters) {
         const row = document.createElement('div');
@@ -293,6 +324,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (addBtn) {
         addBtn.addEventListener('click', async () => {
+            if (previewing) return;
             showError('');
             const name = (nameInput.value || '').trim();
             if (!name) {
@@ -308,19 +340,16 @@ document.addEventListener('DOMContentLoaded', () => {
                 showError(`You can add at most ${MAX_CUSTOM} imported catalogs.`);
                 return;
             }
-            const preview = await runPreview();
+            const payload = previewPayload();
+            const preview = await runPreview(payload);
             if (!preview) return;
-
-            if (selectedKind === 'mdblist' && mdbKeyModal && mdbKeyHidden) {
-                mdbKeyHidden.value = mdbKeyModal.value.trim();
-            }
 
             pendingCounter += 1;
             const entry = {
                 id: `pending_${pendingCounter}`,
-                kind: selectedKind,
+                kind: payload.kind,
                 name,
-                params: preview.params || collectParams(),
+                params: preview.params || payload.params,
             };
             entries.push(entry);
             appendRowToDom(entry, preview.posters || []);
@@ -359,7 +388,57 @@ document.addEventListener('DOMContentLoaded', () => {
             const entries = readEntries().filter(e => e.id !== cid);
             const row = listEl.querySelector(`.catalog-order-item[data-id="${cid}"]`);
             if (row) row.remove();
+            if (window.catalogConfigs) delete window.catalogConfigs[cid];
             writeEntries(entries);
         }
     });
+
+    window.applySavedCustomCatalogs = (result, posted) => {
+        const ids = result.custom_catalog_ids || {};
+        const realId = id => ids[id] || id;
+        const renameEntries = entries => entries.map(entry => ({...entry, id: realId(entry.id)}));
+        const remapConfigs = configs => Object.fromEntries(
+            Object.entries(configs).map(([id, config]) => [realId(id), config])
+        );
+        if (Object.keys(ids).length) {
+            jsonInput.value = JSON.stringify(renameEntries(readEntries()));
+            for (const row of listEl.querySelectorAll('.catalog-order-item[data-source="custom"]')) {
+                const oldId = row.dataset.id;
+                const newId = realId(oldId);
+                if (newId === oldId) continue;
+                row.dataset.id = newId;
+                for (const child of row.querySelectorAll('[id], [name], [for], [onclick], [data-custom-rename], [data-custom-remove]')) {
+                    for (const attr of ['id', 'name', 'for', 'onclick', 'data-custom-rename', 'data-custom-remove']) {
+                        const value = child.getAttribute(attr);
+                        if (value?.includes(oldId)) child.setAttribute(attr, value.replace(oldId, newId));
+                    }
+                }
+                if (window.catalogConfigs && Object.hasOwn(window.catalogConfigs, oldId)) {
+                    window.catalogConfigs[newId] = window.catalogConfigs[oldId];
+                    delete window.catalogConfigs[oldId];
+                }
+            }
+        }
+        if (typeof result.mdblist_key_saved === 'boolean') {
+            mdbKeySaved.hidden = !result.mdblist_key_saved;
+        }
+        if (posted.has('mdblist_api_key') && posted.get('mdblist_api_key') === mdbKeyHidden.value) {
+            mdbKeyModal.value = '';
+            removeKey = false;
+            syncKeyDraft();
+        }
+
+        const saved = new FormData();
+        for (let [name, value] of posted) {
+            if (name === 'mdblist_api_key') continue;
+            if (Object.keys(ids).length) {
+                if (name === 'custom_catalogs_json') value = JSON.stringify(renameEntries(JSON.parse(value)));
+                if (name === 'sorted_catalogs') value = value.split(',').map(realId).join(',');
+                if (name === 'catalog_configs') value = JSON.stringify(remapConfigs(JSON.parse(value)));
+                if (name.startsWith('cat_')) name = 'cat_' + realId(name.slice(4));
+            }
+            saved.append(name, value);
+        }
+        return saved;
+    };
 });

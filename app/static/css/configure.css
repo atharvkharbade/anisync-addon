@@ -2384,3 +2384,10 @@ body .as-ai-provider .as-select { width: 100%; min-height: 38px; height: 38px; p
         grid-template-columns: 1fr;
     }
 }
+
+/* The import picker is short; size it to its content instead of the tall catalog-settings modal. */
+@media (min-width: 768px) {
+    .catalog-modal-dialog.as-fit-modal { height: auto; max-height: calc(100vh - 48px); }
+    .catalog-modal-dialog.as-fit-modal .catalog-modal-content { height: auto; max-height: calc(100vh - 48px); }
+    .catalog-modal-dialog.as-fit-modal .modal-body { overflow-y: auto; min-height: 0; }
+}

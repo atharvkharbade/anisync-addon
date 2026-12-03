@@ -84,40 +84,43 @@ async def handle_discovery_catalog(user, user_id, catalog_type, catalog_id, filt
         else None
     )
 
-    def _find_doc(key: str):
-        if use_source:
-            doc = discovery_col.find_one({"catalog_id": key, "source": use_source})
-            if doc and doc.get("metas"):
-                return doc
-        doc = discovery_col.find_one({"catalog_id": key, "source": {"$exists": False}})
-        if doc is not None:
-            return doc
-        return discovery_col.find_one({"catalog_id": key})
+    def _find_blend(key: str):
+        return discovery_col.find_one({"catalog_id": key, "source": {"$exists": False}})
 
-    cached = None
-    base_cached = None
-    try:
-        base_cached = _find_doc(catalog_id)
+    def read_catalog():
+        source_base = discovery_col.find_one({"catalog_id": catalog_id, "source": use_source}) if use_source else None
+        base = source_base if source_base and source_base.get("metas") else _find_blend(catalog_id)
+        selected = base
         if genre:
-            cached = _find_doc(cache_key)
-            if (not cached or not cached.get("metas")) and base_cached:
-                base_metas = base_cached.get("metas", [])
+            selected = discovery_col.find_one({"catalog_id": cache_key, "source": use_source}) if use_source else None
+            if (not selected or not selected.get("metas")) and source_base and catalog_id == "anisync_seasonal":
+                matching = [m for m in source_base.get("metas", []) if m.get("season") == genre.upper()]
+                if matching:
+                    selected = {**source_base, "metas": matching}
+            if not selected or not selected.get("metas"):
+                selected = _find_blend(cache_key)
+            if (not selected or not selected.get("metas")) and base:
+                base_metas = base.get("metas", [])
                 if catalog_id == "anisync_schedule":
                     if genre == "Airing Today":
                         sub_metas = [m for m in base_metas if m.get("is_today")]
                     else:
                         sub_metas = [m for m in base_metas if m.get("airing_day") == genre]
-                    cached = {"metas": sub_metas, "expires_at": base_cached.get("expires_at", now)}
+                    selected = {"metas": sub_metas, "expires_at": base.get("expires_at", now)}
                 elif catalog_id == "anisync_seasonal":
                     if genre in ["Winter", "Spring", "Summer", "Fall"]:
                         sub_metas = [m for m in base_metas if m.get("season") == genre.upper()]
-                        cached = {"metas": sub_metas or base_metas, "expires_at": base_cached.get("expires_at", now)}
+                        selected = {"metas": sub_metas or base_metas, "expires_at": base.get("expires_at", now)}
                     else:
-                        cached = base_cached
+                        selected = base
                 else:
-                    cached = base_cached
-        else:
-            cached = base_cached
+                    selected = base
+        return selected, base
+
+    cached = None
+    base_cached = None
+    try:
+        cached, base_cached = read_catalog()
     except Exception as e:
         logger.error("Failed to query discovery_catalogs_cache: %s", type(e).__name__)
 
@@ -129,13 +132,17 @@ async def handle_discovery_catalog(user, user_id, catalog_type, catalog_id, filt
         metas = cached["metas"]
     elif base_cached and base_cached.get("metas"):
         # Serve parent base catalog immediately — zero latency stall for invalid/missing genres!
-        metas = base_cached["metas"]
+        metas = (cached or {}).get("metas") or base_cached["metas"]
         if base_exp is not None and base_exp <= now:
             trigger_discovery_catalogs_prefetch()
     else:
         try:
             all_metas = await update_discovery_catalogs_cache()
-            metas = all_metas.get(cache_key) or all_metas.get(catalog_id, [])
+            rebuilt, rebuilt_base = read_catalog()
+            metas = (
+                (rebuilt or {}).get("metas") or (rebuilt_base or {}).get("metas")
+                or all_metas.get(cache_key) or all_metas.get(catalog_id, [])
+            )
         except Exception as e:
             logger.error("Failed to update discovery catalogs from AniList: %s", type(e).__name__)
             metas = []
