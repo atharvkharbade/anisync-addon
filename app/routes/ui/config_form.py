@@ -8,6 +8,7 @@ from pymongo.errors import PyMongoError
 from quart import flash, has_request_context, redirect, request, session, url_for
 
 from app.lib.addon_url import manifest_url as build_manifest_url
+from app.lib.art_patterns import ART_PATTERN_FIELDS, validate_art_pattern
 from app.lib.catalog_defaults import DISCOVERY_CATALOG_IDS
 from app.lib.log import get_logger
 from app.routes.catalog.sorting import get_allowed_sorts_for_catalog
@@ -75,13 +76,13 @@ _PREFERENCE_FIELDS = (
     "anilist_sync_progress", "simkl_enabled", "simkl_sync_progress", "combine_watchlists",
     "tracking_events_enabled", "tracking_events_revision", "tracking_events_threshold", "sync_unlisted",
     "enable_new_episodes_badge", "sort_by_new_episodes", "enable_catalogs", "enable_search", "rpdb_in_search",
-    "show_filler_tags", "hide_nsfw", "show_watched_tags", "show_tracking_in_synopsis", "show_airing_in_synopsis",
+    "show_filler_tags", "show_recap_tags", "hide_nsfw", "show_watched_tags", "show_tracking_in_synopsis", "show_airing_in_synopsis",
     "title_language", "metadata_language", "metadata_provider", "meta_synopsis_provider", "meta_episodes_provider",
     "meta_poster_provider", "meta_backdrop_provider", "meta_artwork_provider", "meta_airing_provider",
     "rec_item_slots", "rec_theme_rows", "enable_recommendations", "recommendations_filter_watched",
     "enable_ai_recommendations",
     "enable_discovery_catalogs", "discover_source", "enable_dubbed_catalogs", "dubbed_language", "poster_provider", "badge_style",
-    "top_poster_key", "custom_poster_pattern", "ai_provider", "rpdb_api_key", "rpdb_key_valid",
+    "top_poster_key", "custom_poster_pattern", *ART_PATTERN_FIELDS, "ai_provider", "rpdb_api_key", "rpdb_key_valid",
     "rpdb_key_last_checked", "top_key_valid", "gemini_api_key", "gemini_key_valid",
     "deepseek_api_key", "deepseek_key_valid", "fanart_personal_key", "fanart_key_valid",
     "rec_excluded_movie_genres", "rec_excluded_series_genres", "manifest_token", "allow_legacy_uid",
@@ -111,7 +112,7 @@ _KEY_VALIDITY_FIELDS = {
     "deepseek_api_key": ("deepseek_key_valid",),
     "fanart_personal_key": ("fanart_key_valid",),
 }
-_CLEARABLE_FIELDS = (*_KEY_VALIDITY_FIELDS, "custom_poster_pattern", "mdblist_api_key")
+_CLEARABLE_FIELDS = (*_KEY_VALIDITY_FIELDS, "custom_poster_pattern", *ART_PATTERN_FIELDS, "mdblist_api_key")
 _CATALOG_FIELDS = (
     "catalogs", "catalogs_order", "catalog_configs", "rec_slots_migrated", "rec_item_slots", "rec_theme_rows", "enable_search",
 )
@@ -362,6 +363,15 @@ async def handle_configure_form(loaded_user: dict, form):
     """Processes the configure form submission and returns a JSON response if AJAX, or None."""
     user = loaded_user.copy()
     uid = user["uid"]
+    for field in ART_PATTERN_FIELDS:
+        if field in form:
+            try:
+                user[field] = validate_art_pattern(field, form.get(field, ""))
+            except ValueError as exc:
+                if not has_request_context() or _wants_json():
+                    return {"status": "error", "message": str(exc)}, 400
+                await flash(str(exc), "danger")
+                return redirect(url_for("ui.configure"))
     temp_id_map = {}
     previous_mdb_key = user.get("mdblist_api_key") or ""
     old_catalogs = tuple(loaded_user.get(key) for key in _MANIFEST_CATALOG_FIELDS)
@@ -413,6 +423,8 @@ async def handle_configure_form(loaded_user: dict, form):
         user["rpdb_in_search"] = form.get("rpdb_in_search") == "true"
     if "show_filler_tags" in form:
         user["show_filler_tags"] = form.get("show_filler_tags") == "true"
+    if "show_recap_tags" in form:
+        user["show_recap_tags"] = form.get("show_recap_tags") == "true"
     if "hide_nsfw" in form:
         user["hide_nsfw"] = form.get("hide_nsfw") == "true"
     if "show_watched_tags" in form:

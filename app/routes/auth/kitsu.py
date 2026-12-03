@@ -8,7 +8,7 @@ from quart import flash, redirect, request, session, url_for
 
 from app.api import kitsu as kitsu_api
 from app.lib.log import get_logger
-from app.routes.auth.access import owning_user
+from app.routes.auth.access import owning_user, settings_target
 from app.routes.utils import get_remote_ip
 from app.services.db.kitsu_grants import get_kitsu_grant, grants, invalidate_kitsu_cache, link_kitsu, unlink_kitsu
 from app.services.db.playback_grants import has_login
@@ -126,6 +126,12 @@ async def signin_kitsu():
         data = await request.get_json(silent=True) if request.is_json else await request.form
         username = data.get("username") if hasattr(data, "get") else None
         password = data.get("password") if hasattr(data, "get") else None
+        intent = data.get("intent") if hasattr(data, "get") else None
+        if intent not in (None, "signin", "settings"):
+            return await _connect_response(False, 400)
+        target = settings_target(session) if intent == "settings" else None
+        if intent == "settings" and not target:
+            return await _connect_response(False, 403)
         if not isinstance(username, str) or not username.strip() or len(username) > 320:
             return await _connect_response(False, 400)
         if not isinstance(password, str) or not password or len(password) > 4096:
@@ -149,7 +155,12 @@ async def signin_kitsu():
         from app.services.db.playback_grants import remember_tracker_authority
 
         users_col = db.get_collection("users")
-        matched = users_col.find_one({"kitsu_user_id": kitsu_user_id, "is_guest": {"$ne": True}})
+        query = {"kitsu_user_id": kitsu_user_id, "is_guest": {"$ne": True}}
+        if target:
+            query["uid"] = target
+        matched = users_col.find_one(query)
+        if target and (not matched or settings_target(session) != target):
+            return await _connect_response(False, 403)
         is_new = matched is None
 
         if matched:
@@ -161,10 +172,6 @@ async def signin_kitsu():
             if previous:
                 invalidate_kitsu_cache(uid, previous["link_id"])
         else:
-            current_uid = (session.get("user") or {}).get("uid")
-            if current_uid:
-                users_col.delete_one({"uid": str(current_uid), "is_guest": True})
-
             while True:
                 uid = str(100000000 + secrets.randbelow(900000000))
                 if not users_col.find_one({"uid": uid}):

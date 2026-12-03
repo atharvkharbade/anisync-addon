@@ -63,6 +63,7 @@
     <div class="as-card as-options-card">
         <h2>Episode and description extras</h2>
         {{ preference_switch('show_filler_tags', 'Label filler episodes', 'Add [Filler] before filler episode titles.', user.get('show_filler_tags', false)) }}
+        {{ preference_switch('show_recap_tags', 'Label recap episodes', 'Add [Recap] before recap episode titles. Recap data from MyAnimeList.', user.get('show_recap_tags', false)) }}
         {% if not user.get('is_guest') %}
         {{ preference_switch('show_watched_tags', 'Label watched episodes', 'Add [Watched] before episode titles you’ve finished.', user.get('show_watched_tags', false)) }}
         {{ preference_switch('show_tracking_in_synopsis', 'Show my progress in descriptions', 'Example: [Watching · Progress: 9/12 Ep]', user.get('show_tracking_in_synopsis', false)) }}

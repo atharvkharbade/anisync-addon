@@ -7,6 +7,8 @@ from config import Config
 
 logger = get_logger("meta")
 
+_TV_BACKGROUNDS = ("show4kbackground", "showbackground")
+_MOVIE_BACKGROUNDS = ("movie4kbackground", "moviebackground")
 
 PURGE_RETENTION_DAYS = 30
 _INFLIGHT_TIMEOUT_SECONDS = 10.5
@@ -156,36 +158,58 @@ def pick_fanart_background(data: dict | None) -> str | None:
     Prioritizes textless artwork (lang in ['', '00']), ordered by likes descending.
     Checks 4K background followed by standard 1080p backgrounds for TV and Movies.
     """
-    if not data or not isinstance(data, dict):
+    ranked = _rank_fanart_backgrounds(data, _TV_BACKGROUNDS + _MOVIE_BACKGROUNDS)
+    return ranked[0] if ranked else None
+
+
+def _likes(item: dict) -> int:
+    try:
+        return int(item.get("likes") or 0)
+    except (ValueError, TypeError, OverflowError):
+        return 0
+
+
+def _language(item: dict) -> str:
+    lang = item.get("lang")
+    return lang.strip().lower() if isinstance(lang, str) else ""
+
+
+def _rank_fanart_backgrounds(data: dict | None, keys: tuple[str, ...]) -> list[str | None]:
+    if not isinstance(data, dict):
+        return []
+
+    candidates = []
+    for key in keys:
+        entries = data.get(key)
+        if isinstance(entries, list):
+            candidates.extend(entry for entry in entries if isinstance(entry, dict))
+
+    candidates.sort(key=lambda entry: (_language(entry) in ("", "00"), _likes(entry)), reverse=True)
+    return [entry.get("url") for entry in candidates]
+
+
+def rank_fanart_series_backgrounds(data: dict | None) -> list[str | None]:
+    return _rank_fanart_backgrounds(data, _TV_BACKGROUNDS)
+
+
+def pick_fanart_seasonthumb(
+    data: dict | None, season: int, *, disallow: tuple[str, ...] = ()
+) -> str | None:
+    thumbs = data.get("seasonthumb") if isinstance(data, dict) else None
+    if not isinstance(thumbs, list):
         return None
 
     candidates = []
-    # TV backgrounds
-    for key in ("show4kbackground", "showbackground"):
-        bgs = data.get(key)
-        if isinstance(bgs, list):
-            candidates.extend(bgs)
+    for entry in thumbs:
+        if not isinstance(entry, dict) or str(entry.get("season")).strip().lstrip("0") != str(season):
+            continue
+        url = entry.get("url")
+        if not isinstance(url, str) or not url.strip() or url.strip() in disallow:
+            continue
+        language_rank = {"en": 0, "": 1, "00": 1}.get(_language(entry), 2)
+        candidates.append((language_rank, -_likes(entry), url.strip()))
 
-    # Movie backgrounds
-    for key in ("movie4kbackground", "moviebackground"):
-        bgs = data.get(key)
-        if isinstance(bgs, list):
-            candidates.extend(bgs)
-
-    if not candidates:
-        return None
-
-    def _score(item: dict):
-        try:
-            likes = int(item.get("likes") or 0)
-        except (ValueError, TypeError):
-            likes = 0
-        lang = (item.get("lang") or "").strip().lower()
-        is_textless = 1 if lang in ("", "00") else 0
-        return (is_textless, likes)
-
-    sorted_candidates = sorted(candidates, key=_score, reverse=True)
-    return sorted_candidates[0].get("url") if sorted_candidates else None
+    return min(candidates)[2] if candidates else None
 
 
 async def fetch_fanart(kind: str, ext_id: str | int | None, client_key: str | None = None) -> dict:

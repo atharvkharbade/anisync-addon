@@ -1286,8 +1286,13 @@ async def fetch_tvdb_episodes(
 
 
 def pick_tvdb_background(artworks: list[dict] | None) -> str | None:
+    ranked = rank_tvdb_backgrounds(artworks)
+    return ranked[0] if ranked else None
+
+
+def rank_tvdb_backgrounds(artworks: list[dict] | None) -> list[str]:
     """
-    Selects the highest-ranked 1080p/4K background from TheTVDB artworks.
+    Ranks 1080p/4K backgrounds from TheTVDB artworks.
     Filters:
       - width >= 1280 (if width is provided)
       - valid image URL
@@ -1297,7 +1302,7 @@ def pick_tvdb_background(artworks: list[dict] | None) -> str | None:
       3. Artwork score descending
     """
     if not artworks or not isinstance(artworks, list):
-        return None
+        return []
 
     candidates = []
     for art in artworks:
@@ -1310,9 +1315,6 @@ def pick_tvdb_background(artworks: list[dict] | None) -> str | None:
         if width is not None and width < 1280:
             continue
         candidates.append(art)
-
-    if not candidates:
-        return None
 
     def _rank_key(item: dict):
         # 1. Textless first
@@ -1338,8 +1340,8 @@ def pick_tvdb_background(artworks: list[dict] | None) -> str | None:
 
         return (is_textless, lang_score, score)
 
-    sorted_candidates = sorted(candidates, key=_rank_key, reverse=True)
-    return sorted_candidates[0].get("image") if sorted_candidates else None
+    candidates.sort(key=_rank_key, reverse=True)
+    return [art["image"] for art in candidates]
 
 
 async def bg_warm_tvdb(items: list[tuple[str, str]]):

@@ -2,6 +2,7 @@ import asyncio
 import datetime
 import re
 
+from app.lib.art_patterns import tmdb_from_mapping
 from app.lib.log import get_logger
 from app.services.http import get_client
 from config import Config, kitsu_login_enabled
@@ -78,6 +79,7 @@ def resolve_external_ids(
     simkl_id: str | None = None,
     mal_id: str | None = None,
     anilist_id: str | None = None,
+    art_ids: dict | None = None,
 ) -> tuple[str | None, str | None, str | None, bool]:
     """
     Resolves (imdb_id, tvdb_id, simkl_id, is_movie) using AniZip mappings first,
@@ -96,7 +98,7 @@ def resolve_external_ids(
         resolved_simkl = str(mappings.get("simkl_id")).strip()
 
     clean_kitsu = str(kitsu_id).replace("kitsu:", "").strip() if kitsu_id is not None else ""
-    if clean_kitsu and (not imdb_id or not tvdb_id or not resolved_simkl):
+    if clean_kitsu and (art_ids is not None or not imdb_id or not tvdb_id or not resolved_simkl):
         from app.services.db import cache_ids, db, get_cached_ids
 
         cached_ids = get_cached_ids(clean_kitsu)
@@ -110,7 +112,8 @@ def resolve_external_ids(
             if not resolved_simkl and cached_ids.get("simkl_id") not in (None, ""):
                 resolved_simkl = str(cached_ids.get("simkl_id")).strip()
 
-        if not imdb_id or not tvdb_id or not resolved_simkl:
+        fribb_doc = None
+        if art_ids is not None or not imdb_id or not tvdb_id or not resolved_simkl:
             try:
                 if clean_kitsu.isdigit():
                     fribb_doc = db.fribb_mappings.find_one({"kitsu_id": int(clean_kitsu)})
@@ -145,6 +148,20 @@ def resolve_external_ids(
                             pass
             except Exception as e:
                 logger.warning("Failed to query fribb_mappings for kitsu_id=%s: %s", clean_kitsu, type(e).__name__)
+
+        if art_ids is not None:
+            cached = cached_ids if isinstance(cached_ids, dict) else {}
+            fribb = fribb_doc if isinstance(fribb_doc, dict) else {}
+            art_ids.update(
+                kitsu_id=clean_kitsu,
+                mal_id=mal_id or fribb.get("mal_id") or cached.get("mal_id"),
+                anilist_id=anilist_id or fribb.get("anilist_id") or cached.get("anilist_id"),
+                simkl_id=resolved_simkl,
+                imdb_id=imdb_id or clean_imdb_id(fribb.get("imdb_id")) or clean_imdb_id(cached.get("imdb_id")),
+                tvdb_id=tvdb_id or fribb.get("tvdb_id") or fribb.get("thetvdb_id") or cached.get("tvdb_id"),
+                tmdb_id=tmdb_from_mapping(fribb, is_movie=is_movie) or tmdb_from_mapping(cached, is_movie=is_movie),
+                tvdb_season=fribb.get("tvdb_season"),
+            )
 
     return imdb_id, tvdb_id, resolved_simkl, is_movie
 

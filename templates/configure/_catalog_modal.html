@@ -3,7 +3,7 @@
 <div class="modal fade" id="catalogConfigModal" tabindex="-1" aria-labelledby="catalogConfigModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-lg modal-fullscreen-sm-down catalog-modal-dialog">
         <div class="modal-content as-modal catalog-modal-content">
-            <div class="modal-header border-0 pb-2 pt-3 px-4 d-flex align-items-center justify-content-between">
+            <div class="modal-header border-0 pb-2 pt-3 px-3 px-sm-4 d-flex align-items-center justify-content-between">
                 <div class="d-flex align-items-center gap-2">
                     <h5 class="modal-title fw-bold text-white mb-0" id="catalogConfigModalLabel" style="font-size: 1.1rem;">
                         <span id="modalCatalogName">Catalog</span>
@@ -11,7 +11,7 @@
                 </div>
                 <button type="button" class="btn-close btn-close-white opacity-75" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
-            <div class="modal-body catalog-modal-body px-4 py-3">
+            <div class="modal-body catalog-modal-body px-3 px-sm-4 py-3">
                 <div class="row g-4 align-items-stretch catalog-modal-row">
                     <!-- Left: Configuration Form -->
                     <div class="col-12 col-md-7 d-flex flex-column gap-3 catalog-modal-form-col order-2 order-md-1">
@@ -174,6 +174,10 @@
                                 </button>
                             </div>
                         </div>
+                        <div class="as-imported-mobile-actions" id="modalImportedActions" hidden>
+                            <button type="button" class="as-btn" data-imported-action="rename">Rename imported catalog</button>
+                            <button type="button" class="as-btn as-btn--danger" data-imported-action="remove">Remove imported catalog</button>
+                        </div>
                     </div>
 
                     <!-- Right: Live Preview -->
@@ -186,13 +190,16 @@
 
                             <!-- Search Preview Query Input (Search Catalog Only) -->
                             <div id="modalSearchPreviewBar" class="mb-2 d-none">
-                                <div class="input-group input-group-sm" style="background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 8px; overflow: hidden;">
-                                    <span class="input-group-text bg-transparent border-0 text-secondary ps-2 pe-1" style="font-size: 0.78rem;">
+                                <div class="as-preview-search">
+                                    <label class="as-preview-search-icon" for="modalSearchPreviewInput" aria-hidden="true">
                                         <i class="fa-solid fa-magnifying-glass"></i>
-                                    </span>
-                                    <input type="text" id="modalSearchPreviewInput" aria-label="Search anime preview" class="form-control bg-transparent border-0 text-light py-1 px-2 shadow-none" placeholder="Search anime (e.g. Haikyu!!, Solo Leveling)..." style="font-size: 0.8rem;" value="Haikyu!!" oninput="onModalSearchPreviewInput()">
-                                    <button type="button" class="btn btn-sm btn-link text-secondary text-decoration-none px-2 py-0 border-0" id="modalSearchPreviewClear" aria-label="Clear search preview" onclick="clearModalSearchPreview()" style="font-size: 0.75rem;">
-                                        <i class="fa-solid fa-xmark"></i>
+                                    </label>
+                                    <input type="text" id="modalSearchPreviewInput" aria-label="Search anime preview"
+                                           inputmode="search" enterkeyhint="search" autocomplete="off" placeholder="Search anime"
+                                           value="Haikyu!!" oninput="onModalSearchPreviewInput()">
+                                    <button type="button" id="modalSearchPreviewClear" aria-label="Clear search preview"
+                                            onclick="clearModalSearchPreview()">
+                                        <i class="fa-solid fa-xmark" aria-hidden="true"></i>
                                     </button>
                                 </div>
                             </div>
@@ -206,11 +213,10 @@
                     </div>
                 </div>
             </div>
-            <div class="modal-footer border-top border-secondary border-opacity-10 pt-3 pb-3 px-4 d-flex align-items-center justify-content-between">
+            <div class="modal-footer border-top border-secondary border-opacity-10 pt-3 pb-3 px-3 px-sm-4 d-flex align-items-center justify-content-between">
                 <button type="button" class="btn-modal-reset" onclick="resetCurrentCatalogConfig()">
                     <i class="fa-solid fa-rotate-left"></i>Reset all
                 </button>
-                <p class="as-row-help as-modal-save-note">Click Save to keep changes.</p>
                 <div class="as-modal-actions">
                     <button type="button" class="as-btn" id="btnModalCancel" data-bs-dismiss="modal">Cancel</button>
                     <button type="button" class="btn-modal-done" id="btnModalApply">Apply</button>

@@ -6,8 +6,8 @@
                     <p class="as-note as-note--warn as-install-unsaved" role="status">
                         Save your changes before reinstalling AniSync.
                     </p>
-                    <p class="as-note as-note--warn" role="status" data-reinstall-banner hidden>
-                        Reinstall AniSync to apply catalog or playback permission changes.
+                    <p class="as-note" role="status" data-reinstall-banner hidden>
+                        Reinstall AniSync in Stremio or Nuvio to apply your saved changes.
                     </p>
                     <div class="mb-3 manifest-wrap">
                         <label for="manifest_url" class="manifest-label">Manifest URL</label>
@@ -15,7 +15,7 @@
                     </div>
                     {% set nuvio_grant = (playback_grants|default({})).get('nuvio') %}
                     <div class="as-install-actions">
-                        <a class="as-btn as-btn--primary" href="{{ manifest_magnet }}" id="direct_install_btn">Open in Stremio</a>
+                        <a class="as-btn as-btn--connect fw-semibold" href="{{ manifest_magnet }}" id="direct_install_btn">Open in Stremio</a>
                         <a class="as-btn" href="https://web.stremio.com/#/addons?addon={{ manifest_url | urlencode }}"
                            id="stremio-web-install" target="_blank" rel="noopener noreferrer">Stremio Web</a>
                         {% if nuvio_grant and not nuvio_grant.expired and nuvio_config %}

@@ -2,8 +2,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const view = document.getElementById('configure-setup');
     if (!view) return;
 
-    const {lineups, syncTrackers, themeRows} = JSON.parse(document.getElementById('starter-lineups').textContent);
+    const starter = JSON.parse(document.getElementById('starter-lineups').textContent);
+    const {syncTrackers} = starter;
     const form = document.getElementById('prefs-form');
+    const userId = form.elements.user_id.value;
     const editor = document.getElementById('drag-drop-catalog-list');
     const choices = document.getElementById('setup-choices');
     const preview = document.getElementById('setup-preview');
@@ -11,7 +13,6 @@ document.addEventListener('DOMContentLoaded', () => {
     const groups = document.getElementById('setup-preview-rows');
     const summary = document.getElementById('setup-summary');
     const metadata = document.getElementById('setup-metadata-language');
-    const playback = document.getElementById('setup-playback');
     const back = document.getElementById('setup-back');
     const next = document.getElementById('setup-next');
     const apply = document.getElementById('setup-apply');
@@ -20,9 +21,15 @@ document.addEventListener('DOMContentLoaded', () => {
     const signIn = document.getElementById('setup-sign-in');
     const rerun = document.getElementById('run-setup-again');
     const unsaved = document.getElementById('setup-unsaved');
-    const syncInputs = syncTrackers.map(tracker => document.getElementById(tracker + '_sync_progress'))
-        .filter(input => input && !input.disabled);
+    const syncInputs = syncTrackers.map(tracker => ({
+        tracker,
+        setting: document.getElementById(tracker + '_sync_progress'),
+        choice: view.querySelector('[data-setup-sync="' + tracker + '"]'),
+    })).filter(({setting, choice}) => setting && !setting.disabled && choice);
+    let currentRows;
+    let currentChoices;
     let firstRun;
+    let presetOptions = starter;
     let disabledRows;
     let undoSave;
     let setupAfterSave = false;
@@ -31,12 +38,62 @@ document.addEventListener('DOMContentLoaded', () => {
         return view.querySelector('input[name="' + name + '"]:checked')?.value;
     }
 
+    function restoreRadio(name, value) {
+        const option = [...view.querySelectorAll('input[name="' + name + '"]')]
+            .find(input => input.value === value && !input.closest('label').hidden);
+        if (option) option.checked = true;
+    }
+
+    function setupLocation() {
+        return /^#setup(-start)?(-review)?$/.exec(window.location.hash);
+    }
+
+    function rememberSetup(push = false) {
+        if (view.hidden) return;
+        const draft = {
+            userId,
+            review: view.dataset.step === 'preview',
+            lineup: radio('setup-lineup'),
+            title: radio('setup-title-language'),
+            metadata: metadata.value,
+            destination: radio('setup-destination'),
+            sync: Object.fromEntries(syncInputs.map(({tracker, choice}) => [tracker, choice.checked])),
+            disabledRows: [...disabledRows],
+            currentChoices: [...currentChoices],
+            // The initial server render can offer starter theme rows that are not yet saved.
+            starter: firstRun ? presetOptions : null,
+        };
+        window.history[push ? 'pushState' : 'replaceState']({...window.history.state, anisyncSetup: draft}, '', '#setup');
+    }
+
     function lineup() {
-        return lineups.find(item => item.id === radio('setup-lineup'));
+        const id = radio('setup-lineup');
+        if (id === 'current') return {id, label: 'Current lineup', rows: currentRows};
+        const preset = presetOptions.lineups.find(item => item.id === id);
+        return {...preset, rows: [...preset.rows, ...currentRows.filter(row => row.imported && row.checkbox.checked)]};
+    }
+
+    function rowEnabled(row, current) {
+        return current ? (currentChoices.get(row.id) ?? row.checkbox.checked) : !disabledRows.has(row.id);
     }
 
     function selection() {
-        return lineup().rows.filter(row => !disabledRows.has(row.id));
+        const {id, rows} = lineup();
+        return rows.filter(row => rowEnabled(row, id === 'current'));
+    }
+
+    function applyCurrentLineup() {
+        const previous = new Map();
+        for (const {id, checkbox} of currentRows) {
+            if (!currentChoices.has(id) || currentChoices.get(id) === checkbox.checked) continue;
+            previous.set(checkbox, checkbox.checked);
+            checkbox.checked = currentChoices.get(id);
+        }
+        if (previous.size) document.dispatchEvent(new Event('configure:changed'));
+        return () => {
+            previous.forEach((checked, checkbox) => { checkbox.checked = checked; });
+            if (previous.size) document.dispatchEvent(new Event('configure:changed'));
+        };
     }
 
     function catalogCount(count) {
@@ -46,8 +103,9 @@ document.addEventListener('DOMContentLoaded', () => {
     function updateSummary() {
         const count = catalogCount(selection().length);
         summary.textContent = lineup().label + ' · ' + count;
-        document.getElementById('setup-preview-total').textContent = count + '.';
-        apply.textContent = 'Apply ' + count;
+        document.getElementById('setup-preview-total').textContent = lineup().id === 'current'
+            ? count + '. Turn catalogs on or off. Your catalog order stays the same.'
+            : count + '. Switch off any catalogs you don’t want.';
     }
 
     function setFeedback(message, signInUrl) {
@@ -70,7 +128,8 @@ document.addEventListener('DOMContentLoaded', () => {
     function showPreview() {
         const sections = new Map();
         groups.replaceChildren();
-        for (const row of lineup().rows) {
+        const {id, rows} = lineup();
+        for (const row of rows) {
             if (!sections.has(row.group)) {
                 const section = document.createElement('section');
                 section.className = 'as-card';
@@ -88,9 +147,10 @@ document.addEventListener('DOMContentLoaded', () => {
             toggle.type = 'checkbox';
             toggle.className = 'form-check-input as-switch';
             toggle.setAttribute('role', 'switch');
-            toggle.checked = !disabledRows.has(row.id);
+            toggle.checked = rowEnabled(row, id === 'current');
             toggle.addEventListener('change', () => {
-                if (toggle.checked) disabledRows.delete(row.id);
+                if (id === 'current') currentChoices.set(row.id, toggle.checked);
+                else if (toggle.checked) disabledRows.delete(row.id);
                 else disabledRows.add(row.id);
                 updateSummary();
             });
@@ -100,7 +160,7 @@ document.addEventListener('DOMContentLoaded', () => {
         setStep(true);
     }
 
-    function setStep(showPreview) {
+    function setStep(showPreview, push = false) {
         view.dataset.step = showPreview ? 'preview' : 'choices';
         stepText.textContent = showPreview ? 'Step 2 of 2 · Review catalogs' : 'Step 1 of 2 · Starting point';
         choices.hidden = showPreview;
@@ -108,42 +168,78 @@ document.addEventListener('DOMContentLoaded', () => {
         back.hidden = apply.hidden = !showPreview;
         next.hidden = showPreview;
         setFeedback();
-        document.getElementById(showPreview ? 'setup-preview-title' : 'setup-title').focus({preventScroll: true});
+        const title = document.getElementById('setup-title');
+        const previewTitle = document.getElementById('setup-preview-title');
+        title.hidden = showPreview;
+        previewTitle.hidden = !showPreview;
+        const heading = showPreview ? previewTitle : title;
+        view.setAttribute('aria-labelledby', heading.id);
+        heading.focus({preventScroll: true});
         window.scrollTo(0, 0);
         updateSummary();
+        rememberSetup(push);
     }
 
-    function start(initial) {
+    function start(initial, draft, showReview = false, push = false) {
         firstRun = initial;
+        presetOptions = initial && draft?.starter ? draft.starter : starter;
+        const groupsBySource = {search: 'Search', rec: 'Recommendations', discovery: 'Discover', custom: 'Imported catalogs'};
+        currentRows = [...editor.querySelectorAll('.catalog-order-item:not(.d-none)')]
+            .map(row => {
+                const {id, source} = row.dataset;
+                return {id, checkbox: row.querySelector('.catalog-checkbox'),
+                    label: row.querySelector('.catalog-item-title').textContent.trim(),
+                    group: groupsBySource[source] || 'Your lists', imported: source === 'custom'};
+            });
         disabledRows = new Set();
-        if (playback) playback.checked = false;
+        currentChoices = new Map(draft?.currentChoices);
+        document.getElementById('setup-title').textContent = initial ? 'Let’s set up AniSync' : 'Set up your lineup';
+        document.getElementById('setup-intro').textContent = initial
+            ? 'Choose the anime rows you want to see in your app.'
+            : 'Keep your current catalogs or review what a preset would change.';
+        document.getElementById('setup-keep-lineup').hidden = initial;
+        view.querySelector('input[name="setup-destination"][value="default"]').checked = true;
         metadata.value = form.elements.metadata_language.value;
         view.querySelectorAll('input[name="setup-lineup"]').forEach(input => {
-            input.checked = input.value === 'balanced';
+            input.checked = input.value === (initial ? 'balanced' : 'current');
         });
+        for (const preset of presetOptions.lineups) {
+            const card = view.querySelector('input[name="setup-lineup"][value="' + preset.id + '"]').closest('label');
+            const discoverOnly = preset.catalogs - preset.home - 1;
+            card.querySelector('.as-setup-counts').textContent =
+                preset.home + (preset.home === 1 ? ' home row' : ' home rows') + ' · Search' +
+                (discoverOnly ? ' · ' + discoverOnly + ' Discover only' : '');
+            card.querySelector('.as-row-help').textContent = preset.rows.slice(0, 3).map(row => row.label).join(', ');
+        }
         view.querySelectorAll('input[name="setup-title-language"]').forEach(input => {
             input.checked = input.value === form.elements.title_language.value;
         });
-        const sync = new Set(syncInputs.map(input => input.checked));
-        view.querySelectorAll('input[name="setup-sync"]').forEach(input => {
-            input.checked = initial ? input.value === 'yes'
-                : sync.size === 1 && (input.value === 'yes') === sync.has(true);
-        });
-        document.getElementById('setup-replace-notice').hidden = initial;
+        syncInputs.forEach(({setting, choice}) => { choice.checked = setting.checked; });
         view.hidden = false;
         view.parentElement.dataset.setupOpen = '';
-        setStep(false);
+        if (draft) {
+            restoreRadio('setup-lineup', draft.lineup);
+            restoreRadio('setup-title-language', draft.title);
+            restoreRadio('setup-destination', draft.destination);
+            if ([...metadata.options].some(option => option.value === draft.metadata)) metadata.value = draft.metadata;
+            syncInputs.forEach(({tracker, choice}) => {
+                if (typeof draft.sync[tracker] === 'boolean') choice.checked = draft.sync[tracker];
+            });
+            disabledRows = new Set(draft.disabledRows);
+        }
+        if (showReview) showPreview();
+        else setStep(false, push);
     }
 
-    function close(section, scrollToPlayback = false) {
+    function hideSetup() {
         delete view.parentElement.dataset.setupOpen;
         view.hidden = true;
-        switchTab(section, {focus: true});
-        if (scrollToPlayback) {
-            const block = document.getElementById('playback-accounts');
-            block?.querySelector('summary')?.focus({preventScroll: true});
-            block?.scrollIntoView({block: 'start'});
-        }
+    }
+
+    function close(section) {
+        hideSetup();
+        window.history.replaceState(null, '', '#' + section);
+        switchTab(section, {historyEntry: false, focus: true});
     }
 
     function applyPreferences() {
@@ -156,15 +252,12 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         set(form.elements.metadata_language, 'value', metadata.value);
-        if (firstRun) set(form.elements.rec_theme_rows, 'value', String(themeRows));
+        if (firstRun) set(form.elements.rec_theme_rows, 'value', String(presetOptions.themeRows));
         const title = radio('setup-title-language');
         if (title) set(form.elements.title_language, 'value', title);
-        const sync = radio('setup-sync');
-        if (sync) {
-            for (const input of syncInputs) {
-                if (input.id === 'kitsu_sync_progress' && !form.elements.kitsu_prefs_link_id?.value) continue;
-                set(input, 'checked', sync === 'yes');
-            }
+        for (const {tracker, setting, choice} of syncInputs) {
+            if (tracker === 'kitsu' && !form.elements.kitsu_prefs_link_id?.value) continue;
+            set(setting, 'checked', choice.checked);
         }
         return () => {
             previous.forEach(([control, property, value]) => { control[property] = value; });
@@ -178,6 +271,7 @@ document.addEventListener('DOMContentLoaded', () => {
             updateSummary();
         });
     });
+    view.addEventListener('change', () => rememberSetup());
     next.addEventListener('click', showPreview);
     back.addEventListener('click', () => setStep(false));
     skip.addEventListener('click', () => close('accounts'));
@@ -187,7 +281,7 @@ document.addEventListener('DOMContentLoaded', () => {
             setFeedback('Some settings need attention. Skip setup to review them and try again.');
             return;
         }
-        const undoLineup = applyCatalogLineup(editor, selection());
+        const undoLineup = lineup().id === 'current' ? applyCurrentLineup() : applyCatalogLineup(editor, selection());
         if (!undoLineup) {
             setFeedback('Your catalogs changed. Reload settings and try again.');
             return;
@@ -212,7 +306,7 @@ document.addEventListener('DOMContentLoaded', () => {
         setFeedback(event.detail.message, event.detail.signInUrl);
         apply.focus();
     });
-    document.addEventListener('configure:save-complete', event => {
+    document.addEventListener('configure:save-complete', () => {
         if (setupAfterSave) {
             setupAfterSave = false;
             restartFromSavedSettings();
@@ -221,15 +315,23 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!undoSave) return;
         undoSave = null;
         setBusy(false);
-        if (event.detail.migrated) {
+        const destination = view.querySelector('input[name="setup-destination"]:checked');
+        if (destination.value === 'default') close('catalogs');
+        else if (destination.value === 'install') close('install');
+        else if (destination.dataset.connected === 'true') {
             close('install');
-            document.querySelector('.manifest-wrap')?.scrollIntoView({block: 'center'});
+            document.getElementById(destination.value === 'stremio' ? 'direct_install_btn' : 'nuvio-install-dialog')
+                ?.focus();
+        } else {
+            close('accounts');
+            const trigger = document.querySelector('.as-playback-trigger[data-provider="' + destination.value + '"]');
+            trigger?.focus();
+            trigger?.click();
         }
-        else if (playback?.checked) close('accounts', true);
-        else close(firstRun ? 'install' : 'catalogs');
     });
 
     function moveFocus(event) {
+        if (event.defaultPrevented) return;
         if (event.currentTarget === view && event.key === 'Escape' && !undoSave) {
             event.preventDefault();
             close('accounts');
@@ -241,6 +343,7 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
         if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+        if (event.target.matches('input[type="radio"]')) return;
         if (event.target.matches('select') && ['ArrowUp', 'ArrowDown'].includes(event.key)) return;
         const controls = [...event.currentTarget.querySelectorAll('button, input, select, a[href]')]
             .filter(control => !control.disabled && control.getClientRects().length);
@@ -257,7 +360,7 @@ document.addEventListener('DOMContentLoaded', () => {
     rerun.addEventListener('click', () => {
         if (form.dataset.saving === 'true') return;
         if (form.dataset.dirty === 'true') unsaved.showModal();
-        else start(false);
+        else start(false, null, false, true);
     });
     document.getElementById('setup-save-first').addEventListener('click', () => {
         unsaved.close();
@@ -270,10 +373,20 @@ document.addEventListener('DOMContentLoaded', () => {
         restartFromSavedSettings();
     });
     document.getElementById('setup-keep-editing').addEventListener('click', () => unsaved.close());
-    if (window.location.hash === '#setup') {
-        window.history.replaceState(null, '', '#catalogs');
-        start(false);
-    } else if (view.dataset.firstRun === 'true') {
+    function openFromLocation() {
+        const match = setupLocation();
+        if (!match) return false;
+        const draft = window.history.state?.anisyncSetup;
+        const ownDraft = draft?.userId === userId ? draft : null;
+        const initial = Boolean(ownDraft?.starter || view.dataset.firstRun === 'true');
+        start(initial, ownDraft, ownDraft?.review ?? Boolean(match[2]));
+        return true;
+    }
+
+    window.addEventListener('hashchange', () => {
+        if (!undoSave && !openFromLocation()) hideSetup();
+    });
+    if (!openFromLocation() && view.dataset.firstRun === 'true') {
         start(true);
     }
 });

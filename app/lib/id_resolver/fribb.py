@@ -1,6 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
 import httpx
+from pymongo.errors import DuplicateKeyError
 
 from app.lib.log import get_logger
 from app.services.db import db
@@ -8,7 +9,7 @@ from app.services.db import db
 from .constants import FRIBB_API
 
 logger = get_logger("idmap")
-_SCHEMA_VERSION = 2
+_SCHEMA_VERSION = 3
 
 
 def clean_id(val) -> str | None:
@@ -31,6 +32,15 @@ def clean_id(val) -> str | None:
     return val.strip("'\" ")
 
 
+def _fribb_is_current() -> bool:
+    meta = db.fribb_meta.find_one({"key": "last_updated"})
+    return bool(
+        meta
+        and meta.get("schema_version") == _SCHEMA_VERSION
+        and datetime.now(UTC).replace(tzinfo=None) - meta["timestamp"] < timedelta(hours=24)
+    )
+
+
 async def ensure_fribb_mappings(client: httpx.AsyncClient):
     """
     Ensures that the fribb_mappings collection has been populated and updated
@@ -38,8 +48,7 @@ async def ensure_fribb_mappings(client: httpx.AsyncClient):
     """
     now = datetime.now(UTC).replace(tzinfo=None)
     try:
-        meta = db.fribb_meta.find_one({"key": "last_updated"})
-        if meta and meta.get("schema_version") == _SCHEMA_VERSION and (now - meta["timestamp"]) < timedelta(hours=24):
+        if _fribb_is_current():
             return
     except Exception as e:
         logger.error("Failed to query Fribb metadata: %s", type(e).__name__)
@@ -68,12 +77,12 @@ async def ensure_fribb_mappings(client: httpx.AsyncClient):
                 return
             else:
                 logger.warning("Stale Fribb rebuild lock detected. Removing it.")
-                db.fribb_meta.delete_one({"key": "rebuild_lock"})
+                db.fribb_meta.delete_one({"_id": lock["_id"], "locked_at": locked_at})
 
         # Atomically acquire rebuild lock
         res = db.fribb_meta.find_one_and_update(
             {"key": "rebuild_lock"},
-            {"$setOnInsert": {"key": "rebuild_lock", "locked_at": now}},
+            {"$setOnInsert": {"_id": "rebuild_lock", "key": "rebuild_lock", "locked_at": now}},
             upsert=True,
             return_document=False,
         )
@@ -91,6 +100,9 @@ async def ensure_fribb_mappings(client: httpx.AsyncClient):
                     return
             logger.info("Another worker acquired the Fribb rebuild lock. Skipping.")
             return
+    except DuplicateKeyError:
+        logger.info("Another worker acquired the Fribb rebuild lock. Skipping.")
+        return
     except Exception as e:
         logger.error("Failed to acquire Fribb rebuild lock: %s", type(e).__name__)
         return
@@ -98,8 +110,7 @@ async def ensure_fribb_mappings(client: httpx.AsyncClient):
     try:
         # Recheck last_updated after acquiring lock
         try:
-            meta = db.fribb_meta.find_one({"key": "last_updated"})
-            if meta and (datetime.now(UTC).replace(tzinfo=None) - meta["timestamp"]) < timedelta(hours=24):
+            if _fribb_is_current():
                 return
         except Exception:
             pass
@@ -126,19 +137,22 @@ async def ensure_fribb_mappings(client: httpx.AsyncClient):
                     tmdb_movie_id = clean_id(tmdb_obj.get("movie")) if isinstance(tmdb_obj, dict) else None
                     tmdb_id = tmdb_tv_id or tmdb_movie_id if isinstance(tmdb_obj, dict) else clean_id(tmdb_obj)
 
-                    docs.append(
-                        {
-                            "kitsu_id": int(kitsu_id),
-                            "mal_id": str(mal_id) if mal_id is not None else None,
-                            "anilist_id": str(anilist_id) if anilist_id is not None else None,
-                            "simkl_id": str(simkl_id) if simkl_id is not None else None,
-                            "imdb_id": clean_id(imdb_id),
-                            "tmdb_id": tmdb_id,
-                            "tmdb_tv_id": tmdb_tv_id,
-                            "tmdb_movie_id": tmdb_movie_id,
-                            "tvdb_id": clean_id(tvdb_id),
-                        }
-                    )
+                    doc = {
+                        "kitsu_id": int(kitsu_id),
+                        "mal_id": str(mal_id) if mal_id is not None else None,
+                        "anilist_id": str(anilist_id) if anilist_id is not None else None,
+                        "simkl_id": str(simkl_id) if simkl_id is not None else None,
+                        "imdb_id": clean_id(imdb_id),
+                        "tmdb_id": tmdb_id,
+                        "tmdb_tv_id": tmdb_tv_id,
+                        "tmdb_movie_id": tmdb_movie_id,
+                        "tvdb_id": clean_id(tvdb_id),
+                    }
+                    season = entry.get("season")
+                    tvdb_season = season.get("tvdb") if isinstance(season, dict) else None
+                    if type(tvdb_season) is int and tvdb_season > 0:
+                        doc["tvdb_season"] = tvdb_season
+                    docs.append(doc)
 
             if docs:
                 temp_coll = db.get_collection("fribb_mappings_temp")
@@ -166,6 +180,6 @@ async def ensure_fribb_mappings(client: httpx.AsyncClient):
             logger.error("Failed to update Fribb mappings cache: %s", type(e).__name__)
     finally:
         try:
-            db.fribb_meta.delete_one({"key": "rebuild_lock"})
+            db.fribb_meta.delete_one({"_id": "rebuild_lock", "locked_at": now})
         except Exception as e:
             logger.error("Failed to release Fribb rebuild lock: %s", type(e).__name__)

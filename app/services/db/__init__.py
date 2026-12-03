@@ -25,7 +25,9 @@ from .media import (
     cache_anilist_media,
     get_al_cover,
     get_cached_anilist_media,
+    get_jikan_episode_flags,
     get_jikan_filler_cache,
+    set_jikan_episode_flags,
     set_jikan_filler_cache,
 )
 from .tokens import (
@@ -97,7 +99,9 @@ __all__ = [
     "is_fallback_miss",
     "id_fallback_misses_collection",
     "JIKAN_CACHE_TTL_HOURS",
+    "get_jikan_episode_flags",
     "get_jikan_filler_cache",
+    "set_jikan_episode_flags",
     "set_jikan_filler_cache",
     "get_cached_anilist_media",
     "cache_anilist_media",

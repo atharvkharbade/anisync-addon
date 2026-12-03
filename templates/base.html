@@ -17,24 +17,6 @@
         .navbar-brand { font-weight: 700; letter-spacing: 0.03em; font-size: var(--as-text-lg); }
         .github-link { color: #a1a1aa; transition: color 0.2s ease, background-color 0.2s ease, border-color 0.2s ease; text-decoration: none; font-weight: 500; font-size: var(--as-text-sm); }
         .github-link:hover { color: var(--as-fg); }
-        .btn-logout {
-            background: var(--as-muted);
-            border: 1px solid var(--as-hairline-strong);
-            color: var(--as-fg);
-            font-size: var(--as-text-sm);
-            font-weight: 500;
-            padding: 0.35rem 0.85rem;
-            border-radius: 8px;
-            transition: color 0.2s ease, background-color 0.2s ease, border-color 0.2s ease;
-            display: inline-flex;
-            align-items: center;
-        }
-        .btn-logout:hover {
-            background: var(--as-hover);
-            border-color: var(--as-accent-border);
-            color: var(--as-accent-bright);
-            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
-        }
         .card-dark { background: #161616; border: 1px solid #2a2a2a; border-radius: 12px; }
         .manifest-box, .manifest-box:focus, .manifest-box:active { background: #1a1a1a !important; border: 1px solid #333 !important; color: var(--as-fg) !important; font-family: monospace; font-size: var(--as-text-xs); box-shadow: none !important; z-index: 1 !important; }
         .input-group > .btn { position: relative; z-index: 2 !important; }
@@ -106,23 +88,6 @@
                 transform: translateY(0) scale(1);
             }
         }
-        .btn-whats-new {
-            background: rgba(255, 255, 255, 0.06);
-            border: 1px solid rgba(255, 255, 255, 0.14);
-            color: #e2e8f0;
-            font-size: var(--as-text-sm);
-            font-weight: 500;
-            padding: 0.35rem 0.85rem;
-            border-radius: 8px;
-            transition: color 0.2s ease, background-color 0.2s ease, border-color 0.2s ease;
-            display: inline-flex;
-            align-items: center;
-        }
-        .btn-whats-new:hover {
-            background: rgba(255, 255, 255, 0.12);
-            border-color: rgba(255, 255, 255, 0.25);
-            color: #ffffff;
-        }
         .btn-kofi {
             background: var(--as-muted);
             border: 1px solid var(--as-hairline-strong);
@@ -158,7 +123,7 @@
         .kofi-footer-link:hover {
             color: var(--as-fg);
         }
-        .navbar :is(.navbar-brand, .btn-whats-new, .btn-logout),
+        .navbar :is(.navbar-brand, .as-btn),
         footer :is(a, button) {
             min-width: 44px;
             min-height: 44px;
@@ -179,11 +144,11 @@
                 <span>AniSync</span>
             </a>
             <div class="d-flex gap-2 align-items-center">
-                <button type="button" aria-label="What's New" class="btn btn-whats-new d-inline-flex align-items-center justify-content-center" data-bs-toggle="modal" data-bs-target="#whatsNewModal" onclick="fetchGitHubReleases();">
-                    <i class="fa-regular fa-bell" aria-hidden="true"></i><span class="d-none d-sm-inline font-semibold ms-2">What's New</span>
+                <button type="button" aria-label="What's New" class="as-btn as-btn--compact" data-bs-toggle="modal" data-bs-target="#whatsNewModal" onclick="fetchGitHubReleases();">
+                    <i class="fa-regular fa-bell" aria-hidden="true"></i><span class="d-none d-sm-inline">What's New</span>
                 </button>
-                <button type="submit" form="logout-form" class="btn btn-logout d-inline-flex align-items-center justify-content-center" aria-label="Log out">
-                    <i class="fa-solid fa-right-from-bracket"></i><span class="d-none d-sm-inline ms-2">Logout</span>
+                <button type="submit" form="logout-form" class="as-btn as-btn--compact" aria-label="Log out">
+                    <i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i><span class="d-none d-sm-inline">Logout</span>
                 </button>
                 <form id="logout-form" action="{{ url_for('auth.logout') }}" method="POST" style="display:none;"></form>
             </div>
@@ -195,24 +160,24 @@
     <div class="modal fade" id="whatsNewModal" tabindex="-1" aria-labelledby="whatsNewModalLabel" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg">
             <div class="modal-content text-start">
-                <div class="modal-header border-bottom border-white border-opacity-10 px-4 py-3">
+                <div class="modal-header border-bottom border-white border-opacity-10 px-3 px-sm-4 py-3">
                     <div class="d-flex align-items-center gap-2">
-                        <i class="fa-regular fa-bell fs-5"></i>
-                        <h5 class="modal-title fw-bold text-white mb-0" id="whatsNewModalLabel">What's New in AniSync</h5>
+                        <i class="fa-regular fa-bell fs-5" aria-hidden="true"></i>
+                        <h2 class="modal-title fw-bold text-white mb-0" id="whatsNewModalLabel">What's New in AniSync</h2>
                     </div>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
-                <div class="modal-body px-4 py-3" id="whatsNewContent" style="max-height: 70vh;">
+                <div class="modal-body px-3 px-sm-4 py-3" id="whatsNewContent" style="max-height: 70vh;">
                     <!-- Dynamically populated from GitHub Releases API -->
                     <div class="text-center py-4 text-secondary">
                         <i class="fa-solid fa-circle-notch fa-spin fs-4 text-info mb-2"></i><br>Fetching releases...
                     </div>
                 </div>
-                <div class="modal-footer border-top border-white border-opacity-10 px-4 py-2.5 d-flex justify-content-between">
+                <div class="modal-footer border-top border-white border-opacity-10 px-3 px-sm-4 py-2 justify-content-between">
                     <a href="https://github.com/atharvkharbade/anisync-addon/releases" target="_blank" rel="noopener noreferrer" class="small text-secondary text-decoration-none">
                         <i class="fa-brands fa-github me-1"></i>View on GitHub
                     </a>
-                    <button type="button" class="btn btn-secondary btn-sm px-3" data-bs-dismiss="modal">Close</button>
+                    <button type="button" class="as-btn as-btn--compact" data-bs-dismiss="modal">Close</button>
                 </div>
             </div>
         </div>
@@ -240,7 +205,7 @@
                     </div>
                 </div>
                 <div class="modal-footer border-top border-white border-opacity-10 px-4 py-2.5 d-flex justify-content-end">
-                    <button type="button" class="btn btn-secondary btn-sm px-3" data-bs-dismiss="modal">Close</button>
+                    <button type="button" class="as-btn as-btn--compact" data-bs-dismiss="modal">Close</button>
                 </div>
             </div>
         </div>
@@ -325,7 +290,7 @@
             if (!str) return '';
             return str
                 // Markdown Links: [text](url) -> formatted anchor tag
-                .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer" class="release-link" style="color: var(--as-accent-bright); text-decoration: none; font-size: var(--as-text-xs); background: var(--as-accent-soft); border: 1px solid var(--as-accent-border); padding: 1px 6px; border-radius: 4px; transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;">$1</a>')
+                .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer" class="release-link">$1</a>')
                 // Bold: **text**
                 .replace(/\*\*([^*]+)\*\*/g, '<strong class="text-white fw-semibold">$1</strong>')
                 // Inline code: `text` -> neutral code chip
@@ -398,16 +363,16 @@
                     
                     html += `
                         <div class="${isLast ? '' : 'mb-4 pb-3 border-bottom border-white border-opacity-10'}">
-                            <div class="d-flex align-items-center justify-content-between mb-2 flex-wrap gap-2">
+                            <div class="as-release-header mb-2">
                                 <div class="d-flex align-items-center gap-2">
                                     <h6 class="fw-bold text-white mb-0" style="font-size: var(--as-text-lg);">
                                         ${r.tag_name} ${r.name && r.name !== r.tag_name ? '<span class="text-secondary font-monospace fs-7 fw-normal ms-1">— ' + r.name + '</span>' : ''}
                                     </h6>
                                 </div>
-                                <div class="d-flex align-items-center gap-2">
-                                    <small class="text-secondary opacity-75 me-1">${pubDate}</small>
-                                    <a href="${releaseUrl}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-secondary py-0.5 px-2 font-monospace text-nowrap" style="font-size: var(--as-text-xs); border-color: rgba(255,255,255,0.18); color: #cbd5e1;" title="View ${r.tag_name} on GitHub">
-                                        <i class="fa-solid fa-arrow-up-right-from-square me-1"></i>View Release
+                                <div class="as-release-meta">
+                                    <small class="text-secondary">${pubDate}</small>
+                                    <a href="${releaseUrl}" target="_blank" rel="noopener noreferrer" class="as-btn as-btn--compact" title="View ${r.tag_name} on GitHub">
+                                        <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>View Release
                                     </a>
                                 </div>
                             </div>
@@ -437,16 +402,16 @@
                     </ul>
                 </section>
                 <div class="mb-4 pb-3 border-bottom border-white border-opacity-10">
-                    <div class="d-flex align-items-center justify-content-between mb-2 flex-wrap gap-2">
+                    <div class="as-release-header mb-2">
                         <div class="d-flex align-items-center gap-2">
                             <h6 class="fw-bold text-white mb-0" style="font-size: var(--as-text-lg);">
                                 v1.5.2
                             </h6>
                         </div>
-                        <div class="d-flex align-items-center gap-2">
-                            <small class="text-secondary opacity-75 me-1">Nov 06, 2026</small>
-                            <a href="https://github.com/atharvkharbade/anisync-addon/releases/tag/v1.5.2" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-secondary py-0.5 px-2 font-monospace text-nowrap" style="font-size: var(--as-text-xs); border-color: rgba(255,255,255,0.18); color: #cbd5e1;" title="View v1.5.2 on GitHub">
-                                <i class="fa-solid fa-arrow-up-right-from-square me-1"></i>View Release
+                        <div class="as-release-meta">
+                            <small class="text-secondary">Nov 06, 2026</small>
+                            <a href="https://github.com/atharvkharbade/anisync-addon/releases/tag/v1.5.2" target="_blank" rel="noopener noreferrer" class="as-btn as-btn--compact" title="View v1.5.2 on GitHub">
+                                <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>View Release
                             </a>
                         </div>
                     </div>
@@ -459,16 +424,16 @@
                     </ul>
                 </div>
                 <div class="mb-4 pb-3 border-bottom border-white border-opacity-10">
-                    <div class="d-flex align-items-center justify-content-between mb-2 flex-wrap gap-2">
+                    <div class="as-release-header mb-2">
                         <div class="d-flex align-items-center gap-2">
                             <h6 class="fw-bold text-white mb-0" style="font-size: var(--as-text-lg);">
                                 v1.4.2
                             </h6>
                         </div>
-                        <div class="d-flex align-items-center gap-2">
-                            <small class="text-secondary opacity-75 me-1">Sep 06, 2026</small>
-                            <a href="https://github.com/atharvkharbade/anisync-addon/releases/tag/v1.4.2" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-secondary py-0.5 px-2 font-monospace text-nowrap" style="font-size: var(--as-text-xs); border-color: rgba(255,255,255,0.18); color: #cbd5e1;" title="View v1.4.2 on GitHub">
-                                <i class="fa-solid fa-arrow-up-right-from-square me-1"></i>View Release
+                        <div class="as-release-meta">
+                            <small class="text-secondary">Sep 06, 2026</small>
+                            <a href="https://github.com/atharvkharbade/anisync-addon/releases/tag/v1.4.2" target="_blank" rel="noopener noreferrer" class="as-btn as-btn--compact" title="View v1.4.2 on GitHub">
+                                <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>View Release
                             </a>
                         </div>
                     </div>
@@ -480,16 +445,16 @@
                     </ul>
                 </div>
                 <div class="mb-4 pb-3 border-bottom border-white border-opacity-10">
-                    <div class="d-flex align-items-center justify-content-between mb-2 flex-wrap gap-2">
+                    <div class="as-release-header mb-2">
                         <div class="d-flex align-items-center gap-2">
                             <h6 class="fw-bold text-white mb-0" style="font-size: var(--as-text-lg);">
                                 v1.4.0 <span class="text-secondary font-monospace fs-7 fw-normal ms-1">— Multi-Tracker & Discovery</span>
                             </h6>
                         </div>
-                        <div class="d-flex align-items-center gap-2">
-                            <small class="text-secondary opacity-75 me-1">Aug 15, 2026</small>
-                            <a href="https://github.com/atharvkharbade/anisync-addon/releases/tag/v1.4.0" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-secondary py-0.5 px-2 font-monospace text-nowrap" style="font-size: var(--as-text-xs); border-color: rgba(255,255,255,0.18); color: #cbd5e1;" title="View v1.4.0 on GitHub">
-                                <i class="fa-solid fa-arrow-up-right-from-square me-1"></i>View Release
+                        <div class="as-release-meta">
+                            <small class="text-secondary">Aug 15, 2026</small>
+                            <a href="https://github.com/atharvkharbade/anisync-addon/releases/tag/v1.4.0" target="_blank" rel="noopener noreferrer" class="as-btn as-btn--compact" title="View v1.4.0 on GitHub">
+                                <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>View Release
                             </a>
                         </div>
                     </div>
@@ -501,14 +466,14 @@
                     </ul>
                 </div>
                 <div class="mb-4 pb-3 border-bottom border-white border-opacity-10">
-                    <div class="d-flex align-items-center justify-content-between mb-2 flex-wrap gap-2">
+                    <div class="as-release-header mb-2">
                         <div class="d-flex align-items-center gap-2">
                             <h6 class="fw-bold text-white mb-0" style="font-size: var(--as-text-lg);">v1.3.0 <span class="text-secondary font-monospace fs-7 fw-normal ms-1">— Simkl & Watched Tags</span></h6>
                         </div>
-                        <div class="d-flex align-items-center gap-2">
-                            <small class="text-secondary opacity-75 me-1">Jun 17, 2026</small>
-                            <a href="https://github.com/atharvkharbade/anisync-addon/releases/tag/v1.3.0" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-secondary py-0.5 px-2 font-monospace text-nowrap" style="font-size: var(--as-text-xs); border-color: rgba(255,255,255,0.18); color: #cbd5e1;" title="View v1.3.0 on GitHub">
-                                <i class="fa-solid fa-arrow-up-right-from-square me-1"></i>View Release
+                        <div class="as-release-meta">
+                            <small class="text-secondary">Jun 17, 2026</small>
+                            <a href="https://github.com/atharvkharbade/anisync-addon/releases/tag/v1.3.0" target="_blank" rel="noopener noreferrer" class="as-btn as-btn--compact" title="View v1.3.0 on GitHub">
+                                <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>View Release
                             </a>
                         </div>
                     </div>
@@ -518,14 +483,14 @@
                     </ul>
                 </div>
                 <div>
-                    <div class="d-flex align-items-center justify-content-between mb-2 flex-wrap gap-2">
+                    <div class="as-release-header mb-2">
                         <div class="d-flex align-items-center gap-2">
                             <h6 class="fw-bold text-white mb-0" style="font-size: var(--as-text-lg);">v1.0.0 <span class="text-secondary font-monospace fs-7 fw-normal ms-1">— Initial Launch</span></h6>
                         </div>
-                        <div class="d-flex align-items-center gap-2">
-                            <small class="text-secondary opacity-75 me-1">Jun 5, 2026</small>
-                            <a href="https://github.com/atharvkharbade/anisync-addon/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-secondary py-0.5 px-2 font-monospace text-nowrap" style="font-size: var(--as-text-xs); border-color: rgba(255,255,255,0.18); color: #cbd5e1;" title="View v1.0.0 on GitHub">
-                                <i class="fa-solid fa-arrow-up-right-from-square me-1"></i>View Release
+                        <div class="as-release-meta">
+                            <small class="text-secondary">Jun 5, 2026</small>
+                            <a href="https://github.com/atharvkharbade/anisync-addon/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer" class="as-btn as-btn--compact" title="View v1.0.0 on GitHub">
+                                <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>View Release
                             </a>
                         </div>
                     </div>

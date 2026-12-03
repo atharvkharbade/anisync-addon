@@ -12,8 +12,8 @@
         ('mal', 'MyAnimeList', '/assets/mal_logo.png', user.get('mal_access_token'), user.get('mal_token_expired'), user.get('name')),
         ('anilist', 'AniList', '/assets/anilist_logo.png', user.get('anilist_token'), user.get('anilist_token_expired'), user.get('anilist_username')),
         ('simkl', 'Simkl', '/assets/simkl_logo.png', user.get('simkl_access_token'), user.get('simkl_token_expired'), user.get('simkl_username')),
-        ('kitsu', 'Kitsu', '', kitsu_connected, kitsu_expired, user.get('kitsu_username'))
-    ] if id != 'kitsu' or not user.get('is_guest') %}
+        ('kitsu', 'Kitsu', '/assets/kitsu_logo.png', kitsu_connected, kitsu_expired, user.get('kitsu_username'))
+    ] %}
         {% set enabled = user.get(id ~ '_enabled', true) %}
         {% set reconnect = id == 'simkl' and connected and simkl_reconnect_needed %}
         {% set activity = (user.get('last_sync') or {}).get(id) %}
@@ -60,12 +60,12 @@
 
             <div class="as-account-actions">
                 {% if id == 'kitsu' %}
-                    {% if not connected or expired %}
+                    {% if not playback_owner or not connected or expired %}
                     <button type="button" class="as-btn as-btn--connect" data-bs-toggle="modal" data-bs-target="#kitsuLoginModal">
-                        {{ 'Reconnect' if expired else 'Connect' }}
+                        {{ 'Reconnect' if connected else 'Connect' }}
                     </button>
                     {% endif %}
-                    {% if connected %}
+                    {% if connected and playback_owner %}
                     <button type="submit" class="as-btn as-btn--disconnect" form="disconnect-kitsu-form">Disconnect</button>
                     {% endif %}
                 {% else %}

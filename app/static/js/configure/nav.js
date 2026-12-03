@@ -153,6 +153,15 @@ function switchTab(section, {historyEntry = true, focus = false} = {}) {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+    const bottomBar = document.querySelector('.as-bottom-bar');
+    if (bottomBar && window.ResizeObserver) {
+        const updateBarHeight = () => document.documentElement.style.setProperty(
+            '--as-bottom-bar-height', bottomBar.offsetHeight + 'px'
+        );
+        updateBarHeight();
+        new ResizeObserver(updateBarHeight).observe(bottomBar);
+    }
+
     document.getElementById('disconnect-kitsu-form')?.addEventListener('submit', event => {
         if (!window.confirm('Disconnect Kitsu? Progress sync with this tracker will pause.')) event.preventDefault();
     });
@@ -165,15 +174,22 @@ document.addEventListener('DOMContentLoaded', () => {
     normalizeSectionHash(hash);
     if (mobileSettings.matches && !hash) showSettingsMenu();
 
-    buttons.forEach((button, index) => {
+    buttons.forEach(button => {
         button.addEventListener('click', () => switchTab(button.dataset.tab, {focus: mobileSettings.matches}));
+    });
+    const navItems = [...document.querySelectorAll('#settings-menu .as-nav-item')];
+    navItems.forEach((button, index) => {
         button.addEventListener('keydown', event => {
             if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
                 event.preventDefault();
                 const offset = event.key === 'ArrowUp' ? -1 : 1;
-                buttons[(index + offset + buttons.length) % buttons.length].focus();
+                navItems[(index + offset + navItems.length) % navItems.length].focus();
             } else if (event.key === 'ArrowRight') {
                 event.preventDefault();
+                if (!button.dataset.tab) {
+                    button.click();
+                    return;
+                }
                 if (mobileSettings.matches || activeSection !== button.dataset.tab) {
                     switchTab(button.dataset.tab, {focus: true});
                 }
@@ -196,7 +212,7 @@ document.addEventListener('DOMContentLoaded', () => {
         showSettingsMenu(true);
     });
     document.querySelectorAll('[data-open-install]').forEach(button => {
-        button.addEventListener('click', () => switchTab('install', {focus: mobileSettings.matches}));
+        button.addEventListener('click', () => switchTab('install', {focus: true}));
     });
     window.addEventListener('hashchange', () => {
         const section = sectionFromHash();

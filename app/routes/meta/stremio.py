@@ -3,6 +3,7 @@ import html
 import re
 from datetime import UTC, date, datetime
 
+from app.lib.art_patterns import entry_art_season, fill_art_pattern
 from app.lib.languages import get_anizp_language_key, normalize_metadata_language
 from app.lib.meta_providers import pick_backdrop
 
@@ -416,6 +417,11 @@ def map_kitsu_to_stremio(
     tvdb_translation: dict | None = None,
     tvdb_posters: dict | None = None,
     tvdb_episodes: list[dict] | None = None,
+    *,
+    show_recap_tags: bool = False,
+    pending_episode_flags: set[int] | None = None,
+    art_patterns: dict | None = None,
+    art_ids: dict | None = None,
 ) -> dict:
     data = kitsu_data.get("data", {})
     if not data:
@@ -528,6 +534,10 @@ def map_kitsu_to_stremio(
     anime_status = (attributes.get("status") or "").lower()
 
     # Videos / Episodes List
+    patterns = art_patterns or {}
+    values = dict(art_ids or {})
+    entry_season = None
+    thumbnail_pattern = patterns.get("thumbnail")
     videos = []
     included = kitsu_data.get("included") or []
 
@@ -546,7 +556,7 @@ def map_kitsu_to_stremio(
                 "season": 1,
                 "released": _normalize_iso_released(start_date),
                 "overview": synopsis,
-                "thumbnail": background or poster,
+                "thumbnail": fill_art_pattern(thumbnail_pattern, {**values, "entry_episode": 1}) or background or poster,
             }
         )
     else:
@@ -652,6 +662,12 @@ def map_kitsu_to_stremio(
             is_likely_sequel = True
         elif anime_start_year and cin_s1_year and (anime_start_year - cin_s1_year >= 2):
             is_likely_sequel = True
+
+        if patterns:
+            mapped_season = values.get("tvdb_season")
+            entry_season = entry_art_season(
+                mapped_season, canonical_title, likely_sequel=is_likely_sequel or subtype in {"ova", "special"},
+            )
 
         tvdb_by_id, tvdb_by_se, tvdb_by_abs = _index_tvdb_episodes(tvdb_episodes)
         allow_season_one_fallback = False
@@ -799,6 +815,21 @@ def map_kitsu_to_stremio(
                     or background
                 )
 
+            if thumbnail_pattern:
+                season = anizp_ep.get("seasonNumber")
+                episode = anizp_ep.get("episodeNumber")
+                if str(season) == "0" or str(values.get("tvdb_season")) == "0":
+                    season = episode = None
+                elif season is None and episode:
+                    season = entry_season
+                thumbnail = fill_art_pattern(thumbnail_pattern, {
+                    **values,
+                    "season": season,
+                    "episode": episode,
+                    "absolute_episode": anizp_ep.get("absoluteEpisodeNumber"),
+                    "entry_episode": ep_num,
+                }) or thumbnail
+
             ep_title, overview = _resolve_localized_episode_text(
                 norm_lang,
                 anizp_code,
@@ -810,30 +841,29 @@ def map_kitsu_to_stremio(
                 title_language,
             )
 
-            # Check filler status
-            is_filler = False
-            if mal_id and show_filler_tags:
-                from app.services.db import get_jikan_filler_cache
+            if mal_id and (show_filler_tags or show_recap_tags):
+                from app.services.db import get_jikan_episode_flags
 
-                cached = get_jikan_filler_cache(mal_id, ep_num)
-                if cached is not None:
-                    is_filler = cached
-                else:
-                    from app.routes.catalog import background_fetch_and_cache_filler, currently_fetching_pairs
+                flags = get_jikan_episode_flags(mal_id, ep_num)
+                if flags is None or (show_recap_tags and flags["recap"] is None):
+                    if pending_episode_flags is not None:
+                        pending_episode_flags.add(ep_num)
+                    if loop and loop.is_running():
+                        from app.routes.catalog import background_fetch_and_cache_filler, currently_fetching_pairs
 
-                    pair = (str(mal_id), ep_num)
-                    if pair not in currently_fetching_pairs:
-                        currently_fetching_pairs.add(pair)
-                        if loop and loop.is_running():
+                        pair = (str(mal_id), ep_num)
+                        if pair not in currently_fetching_pairs:
+                            currently_fetching_pairs.add(pair)
+                            fetch = background_fetch_and_cache_filler(mal_id, ep_num)
                             try:
-                                asyncio.run_coroutine_threadsafe(
-                                    background_fetch_and_cache_filler(mal_id, ep_num), loop
-                                )
-                            except Exception:
-                                pass
-
-            if is_filler:
-                ep_title = f"[Filler] {ep_title}"
+                                asyncio.run_coroutine_threadsafe(fetch, loop)
+                            except RuntimeError:
+                                fetch.close()
+                                currently_fetching_pairs.discard(pair)
+                elif show_recap_tags and flags["recap"]:
+                    ep_title = f"[Recap] {ep_title}"
+                elif show_filler_tags and flags["filler"]:
+                    ep_title = f"[Filler] {ep_title}"
             if show_watched_tags and ep_num <= watched_progress:
                 ep_title = f"[Watched] {ep_title}"
 
@@ -875,6 +905,10 @@ def map_kitsu_to_stremio(
     }
     if release_info:
         meta_obj["releaseInfo"] = release_info
+    if patterns:
+        values["season"] = entry_season
+        meta_obj["background"] = fill_art_pattern(patterns.get("background"), values) or background
+        logo = fill_art_pattern(patterns.get("logo"), values) or logo
     if logo:
         meta_obj["logo"] = logo
 

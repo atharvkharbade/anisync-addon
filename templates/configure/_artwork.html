@@ -34,15 +34,13 @@
                                 <input type="password" id="rpdb_api_key" name="rpdb_api_key" class="gemini-input"
                                     value="{{ user.get('rpdb_api_key', '') }}"
                                     placeholder="RPDB API key here" autocomplete="new-password">
-                                <button type="button" class="gemini-btn" id="toggle-rpdb-visibility" aria-label="Toggle RPDB key visibility"
-                                    style="border-right: 1px solid #2a2a2a; padding-right: 0.75rem; margin-right: 0.75rem;">
+                                <button type="button" class="gemini-btn" id="toggle-rpdb-visibility" aria-label="Toggle RPDB key visibility">
                                     <i class="fa-regular fa-eye"></i>
                                 </button>
-                                <button type="button" class="gemini-btn p-0" id="validate-rpdb-btn" aria-label="Test RPDB key"
+                                <button type="button" class="gemini-btn gemini-btn--validate" id="validate-rpdb-btn" aria-label="Test RPDB key"
                                     title="Validate Key">
                                     <i id="rpdb-check-icon"
-                                        class="fa-solid {% if user.get('rpdb_api_key') %}{% if user.get('rpdb_key_valid') == False %}fa-circle-xmark text-danger{% else %}fa-circle-check text-success{% endif %}{% else %}fa-circle-check text-secondary{% endif %}"
-                                        style="font-size: 1.1rem; transition: color 0.2s;"></i>
+                                        class="fa-solid {% if user.get('rpdb_api_key') %}{% if user.get('rpdb_key_valid') == False %}fa-circle-xmark text-danger{% else %}fa-circle-check text-success{% endif %}{% else %}fa-circle-check text-secondary{% endif %}"></i>
                                 </button>
                             </div>
                             <div class="d-flex justify-content-between align-items-center mt-2">
@@ -75,14 +73,12 @@
                                 <input type="password" id="top_poster_key" name="top_poster_key" class="gemini-input"
                                     value="{{ user.get('top_poster_key', '') }}"
                                     placeholder="TOP Posters API key here" autocomplete="new-password">
-                                <button type="button" class="gemini-btn" id="toggle-top-visibility" aria-label="Toggle TOP Posters key visibility"
-                                    style="border-right: 1px solid #2a2a2a; padding-right: 0.75rem; margin-right: 0.75rem;">
+                                <button type="button" class="gemini-btn" id="toggle-top-visibility" aria-label="Toggle TOP Posters key visibility">
                                     <i class="fa-regular fa-eye"></i>
                                 </button>
-                                <button type="button" class="gemini-btn p-0" id="validate-top-btn" aria-label="Test TOP Posters key" title="Validate Key">
+                                <button type="button" class="gemini-btn gemini-btn--validate" id="validate-top-btn" aria-label="Test TOP Posters key" title="Validate Key">
                                     <i id="top-check-icon"
-                                        class="fa-solid {% if user.get('top_poster_key') %}{% if user.get('top_key_valid') == False %}fa-circle-xmark text-danger{% else %}fa-circle-check text-success{% endif %}{% else %}fa-circle-check text-secondary{% endif %}"
-                                        style="font-size: 1.1rem; transition: color 0.2s;"></i>
+                                        class="fa-solid {% if user.get('top_poster_key') %}{% if user.get('top_key_valid') == False %}fa-circle-xmark text-danger{% else %}fa-circle-check text-success{% endif %}{% else %}fa-circle-check text-secondary{% endif %}"></i>
                                 </button>
                             </div>
                             <div class="d-flex justify-content-between align-items-center mt-2">
@@ -132,6 +128,28 @@
                             </p>
                         </div>
                     </div>
+                    <details class="as-advanced mt-3">
+                        <summary>URL patterns</summary>
+                        <p class="as-row-help mt-2">Use your own image URLs. If a placeholder has no value for a title, normal art is used.</p>
+                        {% for field, label, example in [
+                            ('custom_background_pattern', 'Background', 'https://example.com/background/{kitsu_id}.jpg'),
+                            ('custom_landscape_pattern', 'Landscape', 'https://example.com/landscape/{mal_id}.jpg'),
+                            ('custom_logo_pattern', 'Logo', 'https://example.com/logo/{tmdb_id}.png'),
+                            ('custom_thumbnail_pattern', 'Episode thumbnail', 'https://example.com/thumb/{imdb_id}/S{season}E{episode}.jpg')
+                        ] %}
+                        <div class="mb-3">
+                            <label for="{{ field }}">{{ label }}</label>
+                            <input type="text" inputmode="url" id="{{ field }}" name="{{ field }}" class="form-control as-input"
+                                maxlength="500" value="{{ user.get(field, '') or '' }}" placeholder="{{ example }}">
+                        </div>
+                        {% endfor %}
+                        <p class="as-row-help mb-1"><code>{kitsu_id}</code>, <code>{mal_id}</code>, <code>{anilist_id}</code>, <code>{simkl_id}</code> identify the anime entry.</p>
+                        <p class="as-row-help mb-1"><code>{imdb_id}</code>, <code>{tmdb_id}</code>, <code>{tvdb_id}</code> identify the mapped title.</p>
+                        <p class="as-row-help mb-1"><code>{season}</code> is the TVDB season.</p>
+                        <p class="as-row-help mb-1"><code>{episode}</code> is the episode within that TVDB season.</p>
+                        <p class="as-row-help mb-1"><code>{absolute_episode}</code> is the series-wide episode number.</p>
+                        <p class="as-row-help mb-0"><code>{entry_episode}</code> is the episode within this anime entry. Episode placeholders only work in thumbnail patterns.</p>
+                    </details>
                 </div>
 
                 <!-- Right Column: Poster Preview -->
@@ -220,14 +238,12 @@
                         <input type="password" id="fanart_personal_key" name="fanart_personal_key" class="gemini-input"
                             value="{{ user.get('fanart_personal_key', '') }}"
                             placeholder="Fanart API key here" autocomplete="new-password">
-                        <button type="button" class="gemini-btn" id="toggle-fanart-visibility" aria-label="Toggle Fanart.tv key visibility"
-                            style="border-right: 1px solid #2a2a2a; padding-right: 0.75rem; margin-right: 0.75rem;">
+                        <button type="button" class="gemini-btn" id="toggle-fanart-visibility" aria-label="Toggle Fanart.tv key visibility">
                             <i class="fa-regular fa-eye"></i>
                         </button>
-                        <button type="button" class="gemini-btn p-0" id="validate-fanart-btn" aria-label="Test Fanart.tv key" title="Validate Key">
+                        <button type="button" class="gemini-btn gemini-btn--validate" id="validate-fanart-btn" aria-label="Test Fanart.tv key" title="Validate Key">
                             <i id="fanart-check-icon"
-                                class="fa-solid {% if user.get('fanart_personal_key') %}{% if user.get('fanart_key_valid') == False %}fa-circle-xmark text-danger{% else %}fa-circle-check text-success{% endif %}{% else %}fa-circle-check text-secondary{% endif %}"
-                                style="font-size: 1.1rem; transition: color 0.2s;"></i>
+                                class="fa-solid {% if user.get('fanart_personal_key') %}{% if user.get('fanart_key_valid') == False %}fa-circle-xmark text-danger{% else %}fa-circle-check text-success{% endif %}{% else %}fa-circle-check text-secondary{% endif %}"></i>
                         </button>
                     </div>
                     <div class="d-flex justify-content-between align-items-center mt-1">

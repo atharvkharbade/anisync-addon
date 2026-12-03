@@ -6,14 +6,19 @@
     <img src="{{ static_asset('img/logo.png') }}" width="56" height="56" alt="AniSync Logo" class="as-signin-logo">
     <h1>{{ title }}</h1>
     <p class="as-row-help">{{ explanation }}</p>
-    {% if tracker_methods %}
+    {% if tracker_methods or kitsu_signin_available %}
     <ul class="as-signin-methods">
         {% for endpoint, label in tracker_methods %}
         <li><a class="as-btn as-btn--primary" href="{{ url_for(endpoint, intent='settings') }}">Sign in with {{ label }}</a></li>
         {% endfor %}
+        {% if kitsu_signin_available %}
+        <li><button class="as-btn as-btn--primary" type="button" data-bs-toggle="modal"
+                    data-bs-target="#kitsuLoginModal" aria-haspopup="dialog">Sign in with Kitsu</button></li>
+        {% endif %}
     </ul>
     {% endif %}
-    {% if playback_providers %}{% include 'playback_accounts.html' %}{% endif %}
+    {% if kitsu_signin_available %}{% include 'kitsu_dialog.html' %}{% endif %}
+    {% if playback_providers or kitsu_signin_available %}{% include 'playback_accounts.html' %}{% endif %}
     {% if guidance %}<p class="as-row-help">{{ guidance }}</p>{% endif %}
   </div>
 </main>

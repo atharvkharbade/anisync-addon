@@ -5,7 +5,7 @@
             <div class="modal-header"><h2 class="modal-title fs-5" id="installResetTitle">{{ install_reset_label }}</h2></div>
             <div class="modal-body"><p>{{ install_reset_confirmation }}</p></div>
             <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="as-btn" data-bs-dismiss="modal">Cancel</button>
                 <input type="hidden" name="csrf_token" value="{{ install_reset_csrf }}">
                 <button type="submit" class="btn btn-danger">{{ install_reset_label }}</button>
             </div>
@@ -74,34 +74,8 @@
 </div>
 {% endif %}
 
-{% if not user.get('is_guest') and (not kitsu_connected or kitsu_expired) %}
-<div class="modal fade" id="kitsuLoginModal" tabindex="-1" aria-labelledby="kitsuLoginTitle" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h2 id="kitsuLoginTitle" class="modal-title fs-5">{{ 'Reconnect to Kitsu' if kitsu_expired else 'Sign in to Kitsu' }}</h2>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-            </div>
-            <div class="modal-body">
-                <label for="kitsu_login_username">Email or username</label>
-                <input class="form-control as-input mb-3" id="kitsu_login_username" name="username" form="connect-kitsu-form"
-                       autocomplete="username" maxlength="320" required>
-                <label for="kitsu_login_password">Password</label>
-                <div class="as-password-field mb-2">
-                    <input class="form-control as-input" type="password" id="kitsu_login_password" name="password" form="connect-kitsu-form"
-                           autocomplete="current-password" maxlength="4096" required>
-                    <button type="button" class="as-password-toggle" aria-label="Show password" title="Show password">
-                        <i class="fa-regular fa-eye" aria-hidden="true"></i>
-                    </button>
-                </div>
-                <p class="as-row-help">Your login is used directly with Kitsu to generate an authentication token. If you signed up with Facebook, set a Kitsu password first.</p>
-            </div>
-            <div class="modal-footer">
-                <button type="submit" class="as-btn as-btn--primary" form="connect-kitsu-form">
-                    {{ 'Reconnect' if kitsu_expired else 'Connect' }}
-                </button>
-            </div>
-        </div>
-    </div>
-</div>
+{% if not playback_owner or not kitsu_connected or kitsu_expired %}
+{% with kitsu_connect_copy = true %}
+{% include 'kitsu_dialog.html' %}
+{% endwith %}
 {% endif %}

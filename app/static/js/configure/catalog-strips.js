@@ -1,4 +1,4 @@
-// Poster thumbnails for catalog rows the server could not fill (your lists, recommendations).
+// Poster thumbnails for Search, your lists and recommendations.
 // Discover rows arrive with posters already; the rest load their first few items lazily,
 // through the same preview endpoint the row settings use, once the row scrolls into view.
 document.addEventListener('DOMContentLoaded', () => {
@@ -20,23 +20,26 @@ document.addEventListener('DOMContentLoaded', () => {
             Object.assign(img, {src, alt: '', loading: 'lazy', width: 30, height: 42, referrerPolicy: 'no-referrer'});
             strip.appendChild(img);
         });
-        const badges = row.querySelector('.catalog-badges-wrap');
-        if (badges) badges.before(strip);
+        row.querySelector('.catalog-content-col')?.append(strip);
     }
 
     async function load(row) {
-        const userId = window.currentUserId;
-        if (!userId) return;
-        const url = `/${encodeURIComponent(userId)}/catalog/anime/${encodeURIComponent(row.dataset.id)}.json?limit=${STRIP_SIZE * 2}&preview=1&audio=all`;
         try {
-            const response = await fetch(url);
-            if (!response.ok) return;
-            const data = await response.json();
-            const posters = [...new Set(((data && data.metas) || [])
-                .map(meta => meta.poster)
-                .filter(src => typeof src === 'string' && src.startsWith('https://')))]
-                .slice(0, STRIP_SIZE);
-            addStrip(row, posters);
+            let posters;
+            if (row.dataset.source === 'search') {
+                const items = await window.fetchDefaultSearchPreview();
+                posters = items.filter(item => !item.is_sample_fallback).map(item => item.cover);
+            } else {
+                const userId = window.currentUserId;
+                if (!userId) return;
+                const url = `/${encodeURIComponent(userId)}/catalog/anime/${encodeURIComponent(row.dataset.id)}.json?limit=${STRIP_SIZE * 2}&preview=1&audio=all`;
+                const response = await fetch(url);
+                if (!response.ok) return;
+                const data = await response.json();
+                posters = (data.metas || []).map(meta => meta.poster);
+            }
+            const unique = [...new Set(posters.filter(src => typeof src === 'string' && src.startsWith('https://')))];
+            addStrip(row, unique.slice(0, STRIP_SIZE));
         } catch {
             // Decorative only; a failed row simply stays without posters.
         }
@@ -61,7 +64,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     list.querySelectorAll('.catalog-order-item').forEach(row => {
         const source = row.dataset.source;
-        if (source === 'search' || source === 'discovery' || row.querySelector('.as-catalog-strip')) return;
+        if (source === 'discovery' || row.querySelector('.as-catalog-strip')) return;
         observer.observe(row);
     });
 });

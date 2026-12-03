@@ -3,6 +3,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const results = document.getElementById('settings-search-results');
     const status = document.getElementById('settings-search-status');
     const index = [];
+    const presets = document.getElementById('run-setup-again');
+    if (presets) index.push({button: presets, title: presets.getAttribute('aria-label'), keywords: 'setup starting lineup'});
     for (const button of sectionButtons()) {
         const section = document.getElementById('tab-' + button.dataset.tab);
         const nodes = section.querySelectorAll('.as-row, .form-check, select[aria-label], h2, h3, h6');
@@ -29,7 +31,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const {button, target, catalog} = entry;
             if (catalog && target.matches('.d-none, .as-catalog-filtered')) return [];
             const title = catalog ? target.querySelector('.catalog-item-title').textContent.trim() : entry.title;
-            const keywords = catalog ? target.dataset.defaultName : target?.textContent;
+            const keywords = catalog ? target.dataset.defaultName : entry.keywords || target?.textContent;
             const text = [button.dataset.label, title, keywords].join(' ').toLowerCase();
             return terms.every(term => text.includes(term)) ? [{...entry, title}] : [];
         }).slice(0, 10);
@@ -43,6 +45,10 @@ document.addEventListener('DOMContentLoaded', () => {
             open.addEventListener('click', () => {
                 search.value = '';
                 search.dispatchEvent(new Event('input'));
+                if (!button.dataset.tab) {
+                    button.click();
+                    return;
+                }
                 for (let details = target?.closest('details'); details; details = details.parentElement.closest('details')) {
                     details.open = true;
                 }

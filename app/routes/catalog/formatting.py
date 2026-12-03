@@ -328,10 +328,10 @@ async def background_fetch_and_cache_filler(mal_id: str, episode: int):
             await asyncio.sleep(1.0)  # Rate limiting safety sleep
 
             # Check cache again inside the lock
-            from app.services.db import get_jikan_filler_cache, set_jikan_filler_cache
+            from app.services.db import get_jikan_episode_flags, set_jikan_episode_flags
 
-            cached = get_jikan_filler_cache(mal_id, episode)
-            if cached is not None:
+            cached = get_jikan_episode_flags(mal_id, episode)
+            if cached is not None and cached["recap"] is not None:
                 return
 
             from app.api.jikan import get_anime_episodes
@@ -343,16 +343,17 @@ async def background_fetch_and_cache_filler(mal_id: str, episode: int):
                     ep_num = item.get("mal_id")
                     if ep_num:
                         filler = bool(item.get("filler", False))
-                        set_jikan_filler_cache(mal_id, ep_num, filler)
+                        set_jikan_episode_flags(mal_id, ep_num, filler, bool(item.get("recap")))
                 logger.info(
                     "Cached Jikan filler page %s for mal_id=%s (found %s episodes)", page, mal_id, len(episodes_data)
                 )
                 success = True
 
-            # If we fetched successfully but this specific episode wasn't in the returned list,
-            # mark as False to avoid infinite loops.
-            if success and get_jikan_filler_cache(mal_id, episode) is None:
-                set_jikan_filler_cache(mal_id, episode, False)
+            # Mark an omitted episode without replacing its existing filler flag.
+            if success:
+                cached = get_jikan_episode_flags(mal_id, episode)
+                if cached is None or cached["recap"] is None:
+                    set_jikan_episode_flags(mal_id, episode, None, False)
     except Exception as e:
         logger.warning("Background Jikan filler fetch encountered error for mal_id=%s ep=%s: %s", mal_id, episode, type(e).__name__)
     finally:
@@ -446,6 +447,10 @@ def format_catalog_metas(metas_list: list, user: dict, catalog_type: str, catalo
     from app.services.poster import get_poster_url
 
     title_lang = _normalize_title_lang(resolve_title_lang(user))
+    catalog_shapes = (user.get("catalog_shapes") or {}) if user else {}
+    catalog_configs = (user.get("catalog_configs") or {}) if user else {}
+    cat_cfg = catalog_configs.get(catalog_id, {}) if isinstance(catalog_configs, dict) else {}
+    is_landscape = bool(catalog_id and (cat_cfg.get("shape") == "landscape" or catalog_shapes.get(catalog_id) == "landscape"))
     is_watchlist_catalog = bool(
         catalog_id
         and any(
@@ -576,12 +581,6 @@ def format_catalog_metas(metas_list: list, user: dict, catalog_type: str, catalo
         elif not simkl_id and stremio_id.startswith("simkl:"):
             simkl_id = stremio_id.split(":")[1]
 
-        # Handle card shape (landscape vs poster)
-        catalog_shapes = (user.get("catalog_shapes") or {}) if user else {}
-        catalog_configs = (user.get("catalog_configs") or {}) if user else {}
-        cat_cfg = catalog_configs.get(catalog_id, {}) if isinstance(catalog_configs, dict) else {}
-        is_landscape = bool(catalog_id and (cat_cfg.get("shape") == "landscape" or catalog_shapes.get(catalog_id) == "landscape"))
-
         # Apply RPDB poster overlay if configured (supports per-catalog poster art on/off toggle)
         catalog_poster_arts = (user.get("catalog_poster_arts") or {}) if user else {}
         cat_art_override = catalog_poster_arts.get(catalog_id)
@@ -664,26 +663,29 @@ def format_catalog_metas(metas_list: list, user: dict, catalog_type: str, catalo
 
     from app.lib.meta_providers import enrich_catalog_metas_artwork
 
-    enrich_catalog_metas_artwork(formatted_metas, user)
+    pattern_urls = {}
+    landscape_overrides = enrich_catalog_metas_artwork(
+        formatted_metas, user, landscape=is_landscape, pattern_urls=pattern_urls,
+    )
 
-    # Handle card shape (landscape vs poster) for Stremio and modern clients
-    catalog_shapes = (user.get("catalog_shapes") or {}) if user else {}
-    catalog_configs = (user.get("catalog_configs") or {}) if user else {}
-    cat_cfg = catalog_configs.get(catalog_id, {}) if isinstance(catalog_configs, dict) else {}
-    is_landscape = bool(catalog_id and (cat_cfg.get("shape") == "landscape" or catalog_shapes.get(catalog_id) == "landscape"))
-    for m in formatted_metas:
+    for index, m in enumerate(formatted_metas):
+        m.pop("_kitsu_banner", None)
+        landscape_override = landscape_overrides.get(index)
+        art = pattern_urls.get(index, {})
+        custom_landscape = art.get("landscape")
         bg = m.get("background")
         current_poster = str(m.get("poster") or "")
         clean_poster = str(m.get("clean_poster") or "")
         has_badge = bool(m.get("is_badge") or ("/poster/" in current_poster and "badge=new" in current_poster))
 
         landscape_badge_url = None
+        sequel_badge_url = None
         clean_bg = None
         if bg and isinstance(bg, str) and bg.strip():
             clean_bg = bg.strip()
 
         base_bg = clean_bg or clean_poster or (current_poster if not has_badge else None)
-        if has_badge:
+        if has_badge and not custom_landscape:
             try:
                 base_u = m.get("badge_base_url")
                 b_params = dict(m.get("badge_query_params") or {})
@@ -699,12 +701,20 @@ def format_catalog_metas(metas_list: list, user: dict, catalog_type: str, catalo
                 if "_land" not in base_u and base_u.endswith(".jpg"):
                     base_u = base_u[:-4] + "_land.jpg"
                 landscape_badge_url = f"{base_u}?{urllib.parse.urlencode(b_params)}"
+                if landscape_override:
+                    b_params["url"] = landscape_override
+                    sequel_badge_url = f"{base_u}?{urllib.parse.urlencode(b_params)}"
             except Exception as e:
                 logger.warning("Failed to construct landscape badge URL: %s", type(e).__name__)
 
         # Explicitly retain both portrait and landscape versions so preview modals and clients can toggle cleanly
         portrait_poster = current_poster
-        landscape_poster = landscape_badge_url if has_badge else (clean_bg or clean_poster or current_poster)
+        if custom_landscape:
+            landscape_poster = custom_landscape
+        elif has_badge:
+            landscape_poster = sequel_badge_url or landscape_badge_url
+        else:
+            landscape_poster = landscape_override or clean_bg or clean_poster or current_poster
 
         m["portrait_poster"] = portrait_poster
         m["landscape_poster"] = landscape_poster
@@ -714,11 +724,17 @@ def format_catalog_metas(metas_list: list, user: dict, catalog_type: str, catalo
             m["poster"] = landscape_poster
             # Update background with landscape badge so clients (such as Nuvio) that force
             # landscape row views will display the new episode badge on the 16:9 backdrop card
-            if landscape_badge_url:
+            if landscape_poster and (custom_landscape or user.get("custom_background_pattern")):
+                m["background"] = landscape_poster
+            elif landscape_badge_url:
                 m["background"] = landscape_badge_url
         else:
             m["posterShape"] = "poster"
             m["poster"] = portrait_poster
+            if art.get("background"):
+                m["background"] = art["background"]
+        if art.get("logo"):
+            m["logo"] = art["logo"]
 
         # Unescape HTML entities in card text (e.g. &amp;, &#039;, &quot;)
         if isinstance(m.get("name"), str) and "&" in m["name"]:

@@ -69,6 +69,11 @@
                 {% for group, items in sections %}
                 <div class="as-nav-group">
                     {% if group %}<p class="as-nav-group-label">{{ group }}</p>{% endif %}
+                    {% if group == 'Setup' and starter %}
+                    <button type="button" class="as-nav-item" id="run-setup-again" aria-label="Presets" aria-controls="configure-setup">
+                        <i class="fa-solid fa-sliders" aria-hidden="true"></i> Presets
+                    </button>
+                    {% endif %}
                     {% for id, title, icon in items %}
                     <button type="button" class="as-nav-item" data-tab="{{ id }}" data-label="{{ title }}" data-description="{{ section_descriptions.get(id, '') }}" id="tab-btn-{{ id }}"
                             aria-controls="tab-{{ id }}">
@@ -84,14 +89,15 @@
             <div class="as-sidebar-save">
                 <button type="button" class="as-btn as-btn--primary" data-preferences-save>Save</button>
                 <p class="as-save-status" data-save-status role="status"></p>
-                <div class="as-reinstall as-reinstall--card" data-reinstall-banner role="status" hidden>
-                    <p class="as-reinstall-title"><i class="fa-solid fa-rotate" aria-hidden="true"></i> Reinstall to apply</p>
-                    <p class="as-reinstall-text">Your saved catalog changes reach your app after you reinstall AniSync.</p>
-                    <button type="button" class="as-btn as-reinstall-button" data-open-install>Go to Install</button>
+                <div class="as-reinstall-card" data-reinstall-banner hidden>
+                    <div role="status">
+                        <p class="as-reinstall-title"><i class="fa-solid fa-rotate" aria-hidden="true"></i> Reinstall needed</p>
+                        <p class="as-reinstall-text">Apply changes in your app.</p>
+                    </div>
+                    <button type="button" class="as-btn as-reinstall-link" data-open-install>
+                        Go to Install <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
+                    </button>
                 </div>
-            </div>
-            <div class="as-settings-footer">
-                <a class="as-row-help" href="{{ url_for('ui.privacy_page') }}">What gets logged</a>
             </div>
         </aside>
         <main class="as-content" id="settings-content">
@@ -115,8 +121,7 @@
         {% with playback_split = true %}
         {% include 'playback_accounts.html' %}
         {% endwith %}
-        {% if not user.get('is_guest') %}
-        <form id="connect-kitsu-form" method="POST" action="{{ url_for('auth.connect_kitsu') }}"></form>
+        {% if playback_owner %}
         <form id="disconnect-kitsu-form" method="POST" action="{{ url_for('auth.disconnect_kitsu') }}"></form>
         {% endif %}
             <nav class="as-pager" aria-label="Adjacent settings sections">
@@ -128,7 +133,7 @@
     <div class="as-bottom-bar">
         <div class="me-auto">
             <p class="as-save-status" data-save-status role="status"></p>
-            <div class="as-reinstall" data-reinstall-banner role="status" hidden><button type="button" class="as-reinstall-action" data-open-install>Reinstall to apply</button><span class="as-reinstall-current">Reinstall to apply</span></div>
+            <p class="as-reinstall-mobile" data-reinstall-banner role="status" hidden>Reinstall needed</p>
         </div>
         <button type="button" class="as-btn as-btn--primary" data-preferences-save>Save</button>
         <button type="button" class="as-btn" data-open-install>Install</button>

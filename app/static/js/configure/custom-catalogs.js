@@ -4,7 +4,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const jsonInput = document.getElementById('custom_catalogs_json');
     const listEl = document.getElementById('drag-drop-catalog-list');
     const addBtnTrigger = document.getElementById('add-custom-catalog-btn');
-    if (!modalEl || !jsonInput || !listEl) return;
+    const rowActionsTemplate = document.getElementById('imported-catalog-row-actions');
+    if (!modalEl || !jsonInput || !listEl || !rowActionsTemplate) return;
 
     const MAX_CUSTOM = 20;
     const KIND_LABELS = {
@@ -265,12 +266,26 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (previewBtn) previewBtn.addEventListener('click', () => runPreview(previewPayload()));
 
+    function labelImportedActions(row, name) {
+        for (const [selector, label] of [
+            ['.grip-handle', `Drag to reorder ${name}`],
+            ['[data-move-catalog="first"]', `Move ${name} to top`],
+            ['[data-move-catalog="last"]', `Move ${name} to bottom`],
+            ['.catalog-config-btn', `Configure ${name}`],
+            ['[data-custom-rename]', `Rename ${name}`],
+            ['[data-custom-remove]', `Remove ${name}`],
+        ]) {
+            row.querySelector(selector).setAttribute('aria-label', label);
+        }
+    }
+
     function appendRowToDom(entry, posters) {
         const row = document.createElement('div');
         row.className = 'catalog-order-item as-list-row d-flex align-items-center justify-content-between p-2 mb-2 rounded';
         row.dataset.id = entry.id;
         row.dataset.source = 'custom';
         row.dataset.defaultName = entry.name;
+        if (window.defaultCatalogNames) window.defaultCatalogNames[entry.id] = entry.name;
 
         const stripHtml = (posters && posters.length)
             ? `<div class="as-catalog-strip" aria-hidden="true">${posters.slice(0, 4).map(src =>
@@ -281,7 +296,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const safeName = entry.name.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
         row.innerHTML = `
             <div class="d-flex align-items-center flex-grow-1 min-w-0 me-2 as-catalog-row-main">
-                <i class="fa-solid fa-grip-vertical text-secondary grip-handle" aria-hidden="true"></i>
+                <button type="button" class="grip-handle text-secondary" tabindex="-1">
+                    <i class="fa-solid fa-grip-vertical" aria-hidden="true"></i>
+                </button>
                 <input class="form-check-input catalog-checkbox flex-shrink-0" type="checkbox"
                        id="cat_${entry.id}" name="cat_${entry.id}" checked>
                 <div class="catalog-content-col flex-grow-1 overflow-hidden min-w-0">
@@ -290,35 +307,19 @@ document.addEventListener('DOMContentLoaded', () => {
                         <span id="label_text_${entry.id}">${safeName}</span>
                     </label>
                     ${stripHtml}
-                    <div class="catalog-badges-wrap flex-shrink-0">
-                        <span class="badge rounded-pill catalog-source-badge">CUSTOM</span>
-                        <span id="badge_placement_${entry.id}" class="badge rounded-pill catalog-discover-badge d-none">DISCOVER ONLY</span>
-                        <span id="badge_dub_${entry.id}" class="badge rounded-pill catalog-dub-badge d-none">DUBBED</span>
-                    </div>
                 </div>
             </div>
-            <div class="as-row-actions">
-                <div class="as-row-quick-actions">
-                    <button type="button" class="as-btn as-icon-btn" data-move-catalog="up" aria-label="Move ${safeName} up">↑</button>
-                    <button type="button" class="as-btn as-icon-btn" data-move-catalog="down" aria-label="Move ${safeName} down">↓</button>
-                    <button type="button" class="as-btn as-icon-btn catalog-config-btn" id="cfg_btn_${entry.id}"
-                            onclick="openCatalogConfigModal('${entry.id}')" aria-label="Configure ${safeName}">
-                        <i class="fa-solid fa-gear" aria-hidden="true"></i>
-                    </button>
-                </div>
-                <details class="as-row-menu">
-                    <summary class="as-btn as-icon-btn" aria-label="Actions for ${safeName}">⋯</summary>
-                    <div class="as-row-menu-actions">
-                        <button type="button" class="as-btn as-menu-narrow" data-move-catalog="up">Move up</button>
-                        <button type="button" class="as-btn as-menu-narrow" data-move-catalog="down">Move down</button>
-                        <button type="button" class="as-btn" data-move-catalog="first">Move to top</button>
-                        <button type="button" class="as-btn" data-move-catalog="last">Move to bottom</button>
-                        <button type="button" class="as-btn as-menu-narrow" onclick="openCatalogConfigModal('${entry.id}')">Configure</button>
-                        <button type="button" class="as-btn" data-custom-rename="${entry.id}">Rename</button>
-                        <button type="button" class="as-btn" data-custom-remove="${entry.id}">Remove</button>
-                    </div>
-                </details>
+            <div class="catalog-badges-wrap flex-shrink-0">
+                <span class="badge rounded-pill catalog-source-badge">CUSTOM</span>
+                <span id="badge_placement_${entry.id}" class="badge rounded-pill catalog-discover-badge d-none">DISCOVER ONLY</span>
+                <span id="badge_dub_${entry.id}" class="badge rounded-pill catalog-dub-badge d-none">DUBBED</span>
             </div>`;
+        const actions = rowActionsTemplate.content.cloneNode(true);
+        actions.querySelector('.catalog-config-btn').id = `cfg_btn_${entry.id}`;
+        actions.querySelector('[data-custom-rename]').dataset.customRename = entry.id;
+        actions.querySelector('[data-custom-remove]').dataset.customRemove = entry.id;
+        row.querySelector('.catalog-badges-wrap').before(actions);
+        labelImportedActions(row, entry.name);
         listEl.appendChild(row);
     }
 
@@ -361,7 +362,7 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // Rename & Remove handlers in the ⋯ menu for imported rows
+    // Rename and remove actions for imported rows
     listEl.addEventListener('click', event => {
         const renameBtn = event.target.closest('[data-custom-rename]');
         if (renameBtn) {
@@ -374,10 +375,14 @@ document.addEventListener('DOMContentLoaded', () => {
             const trimmed = nextName.trim();
             if (!trimmed || trimmed.length > 60) return;
             entry.name = trimmed;
+            if (window.defaultCatalogNames) window.defaultCatalogNames[cid] = trimmed;
             const label = document.getElementById(`label_text_${cid}`);
             if (label) label.textContent = trimmed;
             const row = listEl.querySelector(`.catalog-order-item[data-id="${cid}"]`);
-            if (row) row.dataset.defaultName = trimmed;
+            if (row) {
+                row.dataset.defaultName = trimmed;
+                labelImportedActions(row, trimmed);
+            }
             writeEntries(entries);
             return;
         }
@@ -389,6 +394,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const row = listEl.querySelector(`.catalog-order-item[data-id="${cid}"]`);
             if (row) row.remove();
             if (window.catalogConfigs) delete window.catalogConfigs[cid];
+            if (window.defaultCatalogNames) delete window.defaultCatalogNames[cid];
             writeEntries(entries);
         }
     });
@@ -407,8 +413,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 const newId = realId(oldId);
                 if (newId === oldId) continue;
                 row.dataset.id = newId;
-                for (const child of row.querySelectorAll('[id], [name], [for], [onclick], [data-custom-rename], [data-custom-remove]')) {
-                    for (const attr of ['id', 'name', 'for', 'onclick', 'data-custom-rename', 'data-custom-remove']) {
+                if (window.defaultCatalogNames) {
+                    window.defaultCatalogNames[newId] = row.dataset.defaultName;
+                    delete window.defaultCatalogNames[oldId];
+                }
+                for (const child of row.querySelectorAll('[id], [name], [for], [data-custom-rename], [data-custom-remove]')) {
+                    for (const attr of ['id', 'name', 'for', 'data-custom-rename', 'data-custom-remove']) {
                         const value = child.getAttribute(attr);
                         if (value?.includes(oldId)) child.setAttribute(attr, value.replace(oldId, newId));
                     }

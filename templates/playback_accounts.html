@@ -26,121 +26,153 @@
     {% endif %}
 {% endmacro %}
 
-<section id="playback-accounts" class="as-playback mb-3"{% if playback_split %} data-configure-aux="accounts" hidden{% endif %}>
-    {% if playback_guest %}<p>Sign in with Stremio or Nuvio to get recommendations.</p>{% endif %}
-    {% for provider, label in playback_providers|default([('stremio', 'Stremio'), ('nuvio', 'Nuvio')]) %}
-    {% set grant = (playback_grants|default({})).get(provider) %}
-    <details class="as-playback-provider" data-provider="{{ provider }}" {% if grant %}open{% endif %}>
-        <summary>
-            {% if provider == 'stremio' %}
-            <img src="{{ static_asset('img/stremio.png') }}" class="as-playback-icon as-stremio-icon" alt="" aria-hidden="true">
-            {% elif provider == 'nuvio' %}
-            <img src="{{ static_asset('img/nuvio.png') }}" class="as-playback-icon as-nuvio-icon" alt="" aria-hidden="true">
-            {% else %}
-            <i class="fa-solid as-playback-icon fa-circle-play" aria-hidden="true"></i>
-            {% endif %}
-            <span>{{ ('Sign in with ' if not grant and (playback_entry or playback_guest) else '') ~ label }}</span>
-            {% if grant %}
-            <span class="as-account-status {{ 'as-account-status--warn' if grant.expired else 'as-account-status--ok' }}">
-                {{ 'Reconnect required' if grant.expired else 'Connected' }}
-            </span>
-            {% endif %}
-            <i class="fa-solid fa-chevron-right as-playback-chevron" aria-hidden="true"></i>
-        </summary>
-        <form id="{{ provider }}-signin" autocomplete="off">
-            {% if grant %}
-            <p>
-                {{ grant.profile_name or 'Connected' }}{% if grant.email_hint %} · {{ grant.email_hint }}{% endif %}
-                {% if grant.expired %}<strong>Reconnect required</strong>{% endif %}
-                {% if not grant.login_enabled %} · Integration only{% endif %}
-            </p>
-            {% if grant.login_enabled and not playback_owner %}
-            <p>Sign out and sign in through a linked provider to manage this login.</p>
-            {% else %}
-            <button class="as-btn" type="button" id="{{ provider }}-disconnect">Disconnect</button>
-            {% endif %}
-            {% if provider == 'stremio' %}
-            <label><input class="form-check-input as-switch" role="switch" type="checkbox" id="stremio-push" {% if grant.push_enabled is not sameas false %}checked{% endif %}>
-                Keep row names updated in my Stremio account</label>
-            {% elif not grant.expired and nuvio_config %}
-            <button class="as-btn" type="button" id="nuvio-install">Install to this profile</button>
-            {% endif %}
-            {% if not playback_split %}{{ watched_controls(provider, grant) }}{% endif %}
-            {% endif %}
+{% macro media_icon(provider) %}
+<img src="{{ static_asset('img/' ~ provider ~ '.png') }}" class="as-playback-icon" width="24" height="24" alt="">
+{% endmacro %}
 
-            {% if (not grant or grant.expired or playback_owner) and (not grant or not grant.login_enabled or playback_owner) %}
-            {% if provider == 'stremio' or nuvio_config %}
-            <fieldset id="{{ provider }}-credentials">
-                <legend class="visually-hidden">{{ label }} credentials</legend>
-                {% if provider == 'stremio' and not grant %}
-                <div class="mb-3" style="max-width: 28rem;">
-                    <button type="button" class="as-btn as-btn--primary w-100" id="stremio-web-login-btn">
-                        <img src="{{ static_asset('img/stremio.png') }}" width="20" height="20" alt="" aria-hidden="true">
-                        <span>Sign in with Stremio</span>
-                    </button>
-                    <p class="as-row-help mt-1 mb-0" style="font-size: var(--as-text-xs); color: var(--as-subtle-fg);">
-                        Quickest. AniSync receives an auth key, which can expire and ask you to sign in again.
-                    </p>
-                </div>
-                <div class="as-divider-row mb-3">
-                    <hr class="flex-grow-1 border-secondary opacity-25">
-                    <span class="text-secondary px-2" style="font-size: var(--as-text-xs);">or</span>
-                    <hr class="flex-grow-1 border-secondary opacity-25">
-                </div>
-                {% endif %}
-                <p class="as-row-help mb-3" style="font-size: var(--as-text-xs); color: var(--as-subtle-fg);">
-                    {% if provider == 'stremio' %}
-                    Stored encrypted so AniSync can renew your Stremio auth key itself and the addon keeps working.
-                    {% else %}
-                    Your password goes directly to Nuvio. Stored encrypted so AniSync can renew your session and the addon keeps working.
-                    {% endif %}
-                </p>
-                <div id="{{ provider }}-email-login">
-                    <label for="{{ provider }}-email">Email</label>
-                    <input class="form-control as-input" id="{{ provider }}-email" type="email" autocomplete="username" maxlength="320" required>
-                    <label for="{{ provider }}-password">Password</label>
-                    <div class="as-password-field">
-                        <input class="form-control as-input" id="{{ provider }}-password" type="password" autocomplete="current-password" maxlength="4096" required>
-                        <button type="button" class="as-password-toggle" aria-label="Show password" title="Show password">
-                            <i class="fa-regular fa-eye" aria-hidden="true"></i>
-                        </button>
-                    </div>
-                </div>
-                <button class="as-btn as-btn--primary mt-2" type="submit">{{ 'Reconnect' if grant else 'Connect' }}</button>
-            </fieldset>
-            <fieldset id="{{ provider }}-profile-picker" hidden disabled>
-                <legend>{{ label }} profile</legend>
-                <label for="{{ provider }}-profile">Profile</label>
-                <select class="form-select as-select" id="{{ provider }}-profile" required></select>
-                {% if provider == 'stremio' %}
-                <div id="stremio-pin-row" hidden>
-                    <label for="stremio-pin">Profile PIN</label>
-                    <div class="as-password-field">
-                        <input class="form-control as-input" id="stremio-pin" type="password" inputmode="numeric" maxlength="128" disabled>
-                        <button type="button" class="as-password-toggle" aria-label="Show PIN" title="Show PIN">
-                            <i class="fa-regular fa-eye" aria-hidden="true"></i>
-                        </button>
-                    </div>
-                </div>
-                {% endif %}
-                <div class="d-flex align-items-center gap-2 mt-3">
-                    <button class="as-btn as-btn--primary" type="submit">Use this profile</button>
-                    <button class="as-btn as-btn--ghost" type="button" id="{{ provider }}-cancel">Start over</button>
-                </div>
-            </fieldset>
-            {% elif not grant %}
-            <p>Nuvio sign-in is unavailable on this instance.</p>
-            {% endif %}
-            {% endif %}
-            {% if not playback_entry and not playback_guest and not playback_owner and not grant %}
-            <p>This connection is for integration features. To add it as a login, first sign in through an existing login method.</p>
-            {% endif %}
-            <p id="{{ provider }}-status" role="status" aria-live="polite"></p>
-        </form>
-    </details>
+{% set media_providers = playback_providers|default([('stremio', 'Stremio'), ('nuvio', 'Nuvio')]) %}
+{% if media_providers and not playback_triggers_rendered %}
+<section id="playback-accounts" class="as-playback mb-3" aria-label="Media apps"{% if playback_split %} data-configure-aux="accounts" hidden{% endif %}>
+    {% if playback_guest %}<p>Sign in with Stremio or Nuvio to get recommendations.</p>{% endif %}
+    {% for provider, label in media_providers %}
+    {% set grant = (playback_grants|default({})).get(provider) %}
+    <button type="button" class="as-playback-provider as-playback-trigger" data-provider="{{ provider }}"
+            data-bs-toggle="modal" data-bs-target="#{{ provider }}PlaybackModal" aria-haspopup="dialog">
+        {{ media_icon(provider) }}
+        <span>{{ label if grant else ('Sign in with ' if playback_guest or playback_entry else 'Connect ') ~ label }}</span>
+        {% if grant %}
+        <span class="as-account-status {{ 'as-account-status--warn' if grant.expired else 'as-account-status--ok' }}">
+            {{ 'Reconnect required' if grant.expired else 'Connected' }}
+        </span>
+        {% endif %}
+        <i class="fa-solid fa-chevron-right as-playback-chevron" aria-hidden="true"></i>
+    </button>
     {% endfor %}
     {% if not playback_split %}{{ watched_notice() }}{% endif %}
 </section>
+{% endif %}
+
+{% for provider, label in media_providers %}
+{% set grant = (playback_grants|default({})).get(provider) %}
+{% set stremio_web = provider == 'stremio' and not grant and playback_signin_intent != 'settings' %}
+<div class="modal fade as-auth-dialog" id="{{ provider }}PlaybackModal" tabindex="-1"
+     aria-labelledby="{{ provider }}PlaybackTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 class="modal-title" id="{{ provider }}PlaybackTitle">
+                    {{ media_icon(provider) }}
+                    {{ 'Sign in with Stremio' if stremio_web else ('Reconnect ' if grant.expired else 'Manage ') ~ label if grant
+                       else ('Sign in with ' if playback_entry or playback_guest else 'Connect ') ~ label }}
+                </h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <form id="{{ provider }}-signin" autocomplete="off">
+                    {% if grant %}
+                    <div class="as-auth-management">
+                        <p>
+                            {{ grant.profile_name or 'Connected' }}{% if grant.email_hint %} · {{ grant.email_hint }}{% endif %}
+                            {% if grant.expired %}<strong>Reconnect required</strong>{% endif %}
+                            {% if not grant.login_enabled %} · Integration only{% endif %}
+                        </p>
+                        {% if grant.login_enabled and not playback_owner %}
+                        <p>Sign out and sign in through a linked provider to manage this login.</p>
+                        {% else %}
+                        <button class="as-btn" type="button" id="{{ provider }}-disconnect">Disconnect</button>
+                        {% endif %}
+                        {% if provider == 'stremio' %}
+                        <label><input class="form-check-input as-switch" role="switch" type="checkbox" id="stremio-push" {% if grant.push_enabled is not sameas false %}checked{% endif %}>
+                            Keep row names updated in my Stremio account</label>
+                        {% elif not grant.expired and nuvio_config %}
+                        <button class="as-btn" type="button" id="nuvio-install">Install to this profile</button>
+                        {% endif %}
+                        {% if not playback_split %}{{ watched_controls(provider, grant) }}{% endif %}
+                    </div>
+                    {% endif %}
+
+                    {% if (not grant or grant.expired or playback_owner) and (not grant or not grant.login_enabled or playback_owner) %}
+                    {% if provider == 'stremio' or nuvio_config %}
+                    {% if stremio_web %}
+                    <div id="stremio-signin-options">
+                        <button type="button" class="as-btn as-btn--primary w-100" id="stremio-web-login-btn">
+                            <img src="{{ static_asset('img/stremio.png') }}" width="20" height="20" alt="" aria-hidden="true">
+                            Continue on Stremio
+                        </button>
+                        <p class="as-row-help mt-2 mb-0">You may need to sign in again when your connection expires.</p>
+                        <div class="as-auth-alternative">
+                            <button type="button" class="as-btn as-auth-method" id="stremio-password-toggle"
+                                    aria-expanded="false" aria-controls="stremio-credentials" aria-describedby="stremio-password-help">
+                                Use email and password
+                                <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+                            </button>
+                            <p class="as-row-help mb-0" id="stremio-password-help">Your Stremio password is stored encrypted so your connection can renew automatically.</p>
+                        </div>
+                    </div>
+                    {% endif %}
+                    <fieldset id="{{ provider }}-credentials"{% if stremio_web %} class="mt-3" hidden disabled{% endif %}>
+                        <legend class="{{ 'fs-6 fw-semibold' if grant and not grant.expired else 'visually-hidden' }}">
+                            {{ 'Reconnect ' ~ label if grant else label ~ ' credentials' }}
+                        </legend>
+                        {% if not stremio_web %}
+                        <p class="as-row-help mb-3">
+                            {% if provider == 'stremio' %}
+                            Your Stremio password is stored encrypted so your connection can renew automatically.
+                            {% else %}
+                            Your password goes directly to Nuvio. An encrypted refresh token keeps your connection active.
+                            {% endif %}
+                        </p>
+                        {% endif %}
+                        <div id="{{ provider }}-email-login">
+                            <label for="{{ provider }}-email">Email</label>
+                            <input class="form-control as-input mb-3" id="{{ provider }}-email" type="email" autocomplete="username" maxlength="320" required>
+                            <label for="{{ provider }}-password">Password</label>
+                            <div class="as-password-field">
+                                <input class="form-control as-input" id="{{ provider }}-password" type="password" autocomplete="current-password" maxlength="4096" required>
+                                <button type="button" class="as-password-toggle" aria-label="Show password" title="Show password">
+                                    <i class="fa-regular fa-eye" aria-hidden="true"></i>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="as-auth-actions">
+                            <button class="as-btn" type="button" data-bs-dismiss="modal">Cancel</button>
+                            <button class="as-btn as-btn--connect" type="submit">{{ 'Reconnect' if grant else 'Connect' }}</button>
+                        </div>
+                    </fieldset>
+                    <fieldset id="{{ provider }}-profile-picker" hidden disabled>
+                        <legend class="fs-6 fw-semibold">Choose a {{ label }} profile</legend>
+                        <label for="{{ provider }}-profile">Profile</label>
+                        <select class="form-control as-input as-auth-profile" id="{{ provider }}-profile" required></select>
+                        {% if provider == 'stremio' %}
+                        <div id="stremio-pin-row" hidden>
+                            <label for="stremio-pin">Profile PIN</label>
+                            <div class="as-password-field">
+                                <input class="form-control as-input" id="stremio-pin" type="password" inputmode="numeric" maxlength="128" disabled>
+                                <button type="button" class="as-password-toggle" aria-label="Show PIN" title="Show PIN" data-secret-label="PIN">
+                                    <i class="fa-regular fa-eye" aria-hidden="true"></i>
+                                </button>
+                            </div>
+                        </div>
+                        {% endif %}
+                        <div class="as-auth-actions">
+                            <button class="as-btn" type="button" id="{{ provider }}-cancel">Start over</button>
+                            <button class="as-btn as-btn--primary" type="submit">Use this profile</button>
+                        </div>
+                    </fieldset>
+                    {% elif not grant %}
+                    <p>Nuvio sign-in is unavailable on this instance.</p>
+                    {% endif %}
+                    {% endif %}
+                    {% if not playback_entry and not playback_guest and not playback_owner and not grant %}
+                    <p>This connection is for integration features. To add it as a login, first sign in through an existing login method.</p>
+                    {% endif %}
+                    <p id="{{ provider }}-status" class="as-auth-status as-row-help" role="status" aria-live="polite"></p>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endfor %}
 {% if playback_split and playback_grants %}
 <section id="playback-watched" data-configure-aux="tracking" hidden>
     {% for provider, label in playback_providers|default([('stremio', 'Stremio'), ('nuvio', 'Nuvio')]) %}
@@ -166,12 +198,24 @@
     const failed = 'Sign-in or connection failed. Check your credentials and try again.';
     const manualInstall = 'Copy the manifest URL from Install and add it in Nuvio under Settings → Addons.';
 
+    function setBusy(form, busy) {
+        form.setAttribute('aria-busy', String(busy));
+        form.querySelectorAll('button[type="submit"]').forEach(button => { button.disabled = busy; });
+    }
+
+    function protectSubmission(form, modal) {
+        modal.addEventListener('hide.bs.modal', event => {
+            if (form.getAttribute('aria-busy') === 'true') event.preventDefault();
+        });
+    }
+
     async function aniSync(path, data = {}) {
         const response = await fetch(path, {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             credentials: 'same-origin',
             redirect: 'error',
+            signal: AbortSignal.timeout?.(30000),
             body: JSON.stringify(signinIntent ? {...data, intent: signinIntent} : data)
         });
         if (!response.ok) {
@@ -193,6 +237,7 @@
             credentials: 'omit',
             redirect: 'error',
             referrerPolicy: 'no-referrer',
+            signal: AbortSignal.timeout?.(30000),
             body: body === undefined ? undefined : JSON.stringify(body)
         });
         if (!response.ok) throw new Error(failed);
@@ -207,11 +252,25 @@
         const picker = get(provider + '-profile-picker');
         const profile = get(provider + '-profile');
         const password = get(provider + '-password');
+        const modal = get(provider + 'PlaybackModal');
+        const stremioOptions = provider === 'stremio' ? get('stremio-signin-options') : null;
+        const passwordToggle = stremioOptions?.querySelector('#stremio-password-toggle');
+        const webButton = stremioOptions?.querySelector('#stremio-web-login-btn');
+        // Keep dialogs outside the mobile settings pane, which can be hidden by navigation.
+        document.body.appendChild(modal);
+        protectSubmission(form, modal);
         let pending = null;
-        let busy = false;
+        let passwordOpen = !passwordToggle;
         function showPicker(show) {
-            credentials.hidden = credentials.disabled = show;
+            if (stremioOptions) stremioOptions.hidden = show;
+            credentials.hidden = credentials.disabled = show || !passwordOpen;
             picker.hidden = picker.disabled = !show;
+        }
+        function setPasswordOpen(open) {
+            passwordOpen = open;
+            passwordToggle?.setAttribute('aria-expanded', String(open));
+            if (!open) credentials.dispatchEvent(new Event('auth:reset-secrets', {bubbles: true}));
+            showPicker(false);
         }
         function setProfiles(rows, makeOption) {
             profile.replaceChildren();
@@ -220,8 +279,11 @@
                 makeOption(option, row);
                 profile.append(option);
             }
-            if (!profile.querySelector('option:not(:disabled)')) throw new Error('No available profiles.');
+            const firstAvailable = profile.querySelector('option:not([disabled])');
+            if (!firstAvailable) throw new Error('No available profiles.');
+            profile.value = firstAvailable.value;
             showPicker(true);
+            profile.focus();
         }
         function updatePin() {
             const ask = profile.selectedOptions[0]?.dataset.pin === 'true';
@@ -230,54 +292,101 @@
             get('stremio-pin').required = ask;
         }
         if (provider === 'stremio' && credentials) {
-            const webBtn = get('stremio-web-login-btn');
-            if (webBtn) {
-                webBtn.addEventListener('click', () => {
-                    const callback = window.location.origin + '/stremio-callback';
-                    const url = 'https://www.stremio.com/login?appName=AniSync&appCallback=' + encodeURIComponent(callback);
-                    window.location.href = url;
-                });
-            }
+            webButton?.addEventListener('click', () => {
+                if (form.getAttribute('aria-busy') === 'true') return;
+                const callback = window.location.origin + '/stremio-callback';
+                const url = 'https://www.stremio.com/login?appName=AniSync&appCallback=' + encodeURIComponent(callback);
+                window.location.href = url;
+            });
+            passwordToggle?.addEventListener('click', () => {
+                if (form.getAttribute('aria-busy') !== 'true') setPasswordOpen(!passwordOpen);
+            });
             profile.addEventListener('change', updatePin);
         }
-        get(provider + '-cancel')?.addEventListener('click', () => {
+        function resetPicker() {
             pending = null;
-            if (provider === 'stremio') get('stremio-pin').value = '';
-            report('');
+            if (provider === 'stremio') {
+                get('stremio-pin-row').dispatchEvent(new Event('auth:reset-secrets', {bubbles: true}));
+                get('stremio-pin-row').hidden = true;
+            }
+            profile.replaceChildren();
             showPicker(false);
+        }
+        get(provider + '-cancel')?.addEventListener('click', () => {
+            resetPicker();
+            report('');
+            (passwordOpen ? get(provider + '-email') : webButton)?.focus();
         });
+        modal.addEventListener('hidden.bs.modal', () => {
+            if (credentials) {
+                if (passwordToggle) setPasswordOpen(false);
+                resetPicker();
+            }
+            report('');
+        });
+
+        function showStremioProfiles(result, attempt) {
+            setProfiles(result.profiles, (option, row) => {
+                option.value = row.id;
+                option.textContent = row.name;
+                option.dataset.pin = String(row.has_pin);
+            });
+            pending = attempt;
+            updatePin();
+        }
+        if (provider === 'stremio' && credentials) {
+            document.addEventListener('DOMContentLoaded', async () => {
+                const url = new URL(window.location.href);
+                const attempt = url.searchParams.get('stremio_attempt');
+                if (!attempt) return;
+                url.searchParams.delete('stremio_attempt');
+                window.history.replaceState(window.history.state, '', url);
+
+                const dialog = bootstrap.Modal.getOrCreateInstance(modal);
+                modal.addEventListener('shown.bs.modal', () => {
+                    (picker.hidden ? (passwordOpen ? get(provider + '-email') : webButton) : profile)?.focus();
+                }, {once: true});
+                dialog.show();
+                setBusy(form, true);
+                report('Loading Stremio profiles…');
+                try {
+                    const result = await aniSync('/connect-stremio/profiles', {attempt});
+                    showStremioProfiles(result, attempt);
+                    report('');
+                } catch {
+                    report('Could not reopen the Stremio profile picker. Sign in again.');
+                } finally {
+                    setBusy(form, false);
+                }
+            }, {once: true});
+        }
 
         form.addEventListener('submit', async (event) => {
             event.preventDefault();
-            if (!credentials || busy) return;
-            busy = true;
-            report('');
+            if (!credentials || (credentials.disabled && picker.disabled) || form.getAttribute('aria-busy') === 'true') return;
+            setBusy(form, true);
+            report('Connecting…');
             try {
                 if (provider === 'stremio') {
                     if (pending) {
                         const pin = get('stremio-pin');
                         const data = {attempt: pending, profile_id: profile.value, pin: pin.value};
-                        pin.value = '';
+                        get('stremio-pin-row').dispatchEvent(new Event('auth:reset-secrets', {bubbles: true}));
                         await aniSync('/connect-stremio/profile', data);
                     } else {
                         const data = {email: get('stremio-email').value, password: password.value};
-                        password.value = '';
+                        credentials.dispatchEvent(new Event('auth:reset-secrets', {bubbles: true}));
                         const result = await aniSync('/connect-stremio', data);
                         if (result.attempt) {
-                            pending = result.attempt;
-                            setProfiles(result.profiles, (option, row) => {
-                                option.value = row.id;
-                                option.textContent = row.name;
-                                option.dataset.pin = String(row.has_pin);
-                            });
-                            updatePin();
+                            showStremioProfiles(result, result.attempt);
+                            report('');
                             return;
                         }
                     }
                 } else if (!pending) {
                     const email = get('nuvio-email').value;
                     const pass = password.value;
-                    password.value = '';
+                    credentials.dispatchEvent(new Event('auth:reset-secrets', {bubbles: true}));
                     const start = await aniSync('/connect-nuvio/start');
                     const session = await nuvioRequest('/auth/v1/token?grant_type=password', {email, password: pass});
                     if (!session.access_token || !session.refresh_token) throw new Error(failed);
@@ -291,6 +400,7 @@
                         option.disabled = row.pin_enabled === true;
                     });
                     pending = {attempt: start.attempt, access_token: session.access_token, refresh_token: session.refresh_token};
+                    report('');
                     return;
                 } else {
                     const session = pending;
@@ -305,7 +415,7 @@
             } catch (error) {
                 report(error instanceof TypeError ? failed : error.message || failed);
             } finally {
-                busy = false;
+                setBusy(form, false);
             }
         });
 
@@ -404,5 +514,32 @@
     }
     setup('stremio');
     setup('nuvio');
+
+    document.addEventListener('DOMContentLoaded', () => {
+        const kitsu = get('kitsu-signin');
+        if (!kitsu) return;
+        const status = get('kitsu-status');
+        const modal = get('kitsuLoginModal');
+        const password = get('kitsu_login_password');
+        protectSubmission(kitsu, modal);
+        modal.addEventListener('hidden.bs.modal', () => { status.textContent = ''; });
+        kitsu.addEventListener('submit', async event => {
+            event.preventDefault();
+            if (kitsu.getAttribute('aria-busy') === 'true') return;
+            setBusy(kitsu, true);
+            status.textContent = 'Connecting…';
+            const data = {username: get('kitsu_login_username').value, password: password.value};
+            kitsu.dispatchEvent(new Event('auth:reset-secrets', {bubbles: true}));
+            try {
+                await aniSync(kitsu.action, data);
+                window.location.assign(configured);
+            } catch (error) {
+                status.textContent = error.message === failed ? 'Check your Kitsu credentials and try again.'
+                    : error.message === 'Too many attempts. Try again in a minute.' ? error.message : 'Could not connect to Kitsu. Try again.';
+            } finally {
+                setBusy(kitsu, false);
+            }
+        });
+    }, {once: true});
 })();
 </script>

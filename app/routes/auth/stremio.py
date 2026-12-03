@@ -106,24 +106,43 @@ async def connect_stremio():
         return connect_error(error)
 
 
+def _profile_attempt_filter(data: dict) -> dict:
+    target, signin_uid = connection_target(data)
+    attempt = field(data, "attempt", 100)
+    binding = session.get("stremio_attempt_binding")
+    if not binding:
+        raise PermissionError()
+    return {
+        "_id": identity_digest(attempt), "binding": binding, "target_uid": target, "signin_uid": signin_uid,
+        "expires_at": {"$gt": datetime.now(UTC)},
+    }
+
+
+@auth_bp.post("/connect-stremio/profiles")
+async def resume_stremio_profiles():
+    try:
+        where = _profile_attempt_filter(await payload())
+        pending = db.get_collection("stremio_signin_attempts").find_one(where, {"profiles": 1})
+        if not pending:
+            return response(404)
+        return response(ok=True, profiles=[
+            {"id": row["id"], "name": row["name"], "has_pin": row["has_pin"]}
+            for row in pending["profiles"]
+        ])
+    except Exception as error:
+        return connect_error(error)
+
+
 @auth_bp.post("/connect-stremio/profile")
 async def select_stremio_profile():
     try:
         data = await payload()
-        target, signin_uid = connection_target(data)
-        attempt = field(data, "attempt", 100)
+        where = _profile_attempt_filter(data)
         profile_id = field(data, "profile_id", 128)
         pin = field(data, "pin", 128, required=False)
-        binding = session.get("stremio_attempt_binding")
-        if not binding:
-            return response(403)
-        if not limit_attempt(PROVIDER, f"attempt:{attempt}"):
+        if not limit_attempt(PROVIDER, f"attempt:{data['attempt']}"):
             return response(429)
         collection = db.get_collection("stremio_signin_attempts")
-        where = {
-            "_id": identity_digest(attempt), "binding": binding, "target_uid": target, "signin_uid": signin_uid,
-            "expires_at": {"$gt": datetime.now(UTC)},
-        }
         lease_key = f"stremio-profile:{where['_id']}"
         owner = claim_write_lease(lease_key, duration=30)
         if not owner:
@@ -147,7 +166,7 @@ async def select_stremio_profile():
             email = pending.get("email")
             enc_password = pending.get("encrypted_password")
             return _connect(
-                key, user, profile, pending["local_key"], target, signin_uid,
+                key, user, profile, pending["local_key"], where["target_uid"], where["signin_uid"],
                 email=email, enc_password=enc_password, profile_pin=pin if pin else None,
             )
         finally:

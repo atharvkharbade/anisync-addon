@@ -142,20 +142,36 @@
                 if (otherTrigger) otherTrigger.setAttribute('aria-expanded', 'false');
             });
 
-            // Viewport bounds checking for upward vs downward open
-            const rect = trigger.getBoundingClientRect();
-            const spaceBelow = window.innerHeight - rect.bottom;
-            if (spaceBelow < 220 && rect.top > 220) {
-                wrap.classList.add('is-open-upward');
-            } else {
-                wrap.classList.remove('is-open-upward');
-            }
+            positionMenu();
 
             wrap.classList.add('is-open');
             trigger.setAttribute('aria-expanded', 'true');
             focusedIndex = select.selectedIndex;
             updateFocusedOption();
             scrollOptionIntoView(focusedIndex);
+        }
+
+        function positionMenu() {
+            const preferAbove = select.dataset.menuPlacement === 'top';
+            if (preferAbove && trigger.getBoundingClientRect().top < 140) {
+                trigger.scrollIntoView({block: 'center', behavior: 'instant'});
+            }
+            const rect = trigger.getBoundingClientRect();
+            let top = 0;
+            let bottom = window.innerHeight;
+            // Scrollable dialogs and panels can clip a menu before it reaches the viewport edge.
+            for (let parent = wrap.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+                if (getComputedStyle(parent).overflowY === 'visible') continue;
+                const bounds = parent.getBoundingClientRect();
+                const contentTop = bounds.top + parent.clientTop;
+                top = Math.max(top, contentTop);
+                bottom = Math.min(bottom, contentTop + parent.clientHeight);
+            }
+            const spaceBelow = bottom - rect.bottom;
+            const spaceAbove = rect.top - top;
+            const openUpward = preferAbove || (spaceBelow < 286 && spaceAbove > spaceBelow);
+            wrap.classList.toggle('is-open-upward', openUpward);
+            menu.style.setProperty('--as-select-menu-space', Math.max(0, (openUpward ? spaceAbove : spaceBelow) - 6) + 'px');
         }
 
         function close() {
@@ -189,10 +205,13 @@
         }
 
         function scrollOptionIntoView(index) {
-            const allOptionEls = menu.querySelectorAll('.as-custom-select-option');
-            if (allOptionEls[index]) {
-                allOptionEls[index].scrollIntoView({ block: 'nearest' });
-            }
+            const option = menu.querySelectorAll('.as-custom-select-option')[index];
+            if (!option) return;
+            const optionBounds = option.getBoundingClientRect();
+            const top = menu.getBoundingClientRect().top + menu.clientTop;
+            const bottom = top + menu.clientHeight;
+            if (optionBounds.top < top) menu.scrollTop += optionBounds.top - top;
+            else if (optionBounds.bottom > bottom) menu.scrollTop += optionBounds.bottom - bottom;
         }
 
         // Trigger click & keyboard interactions

@@ -1,5 +1,6 @@
     document.addEventListener("DOMContentLoaded", function () {
 
+        const defaultSearchQuery = document.getElementById('modalSearchPreviewInput')?.defaultValue || 'Haikyu!!';
         const selectActions = {
             badge_style: () => window.updateArtworkLivePreview?.(),
             poster_provider: syncPosterProviderFields,
@@ -274,7 +275,24 @@
 
         let catalogModalDraftBackup = null;
         let applyCatalogModalDraft = false;
+        let catalogModalTrigger;
         const catalogModal = document.getElementById('catalogConfigModal');
+        const importedActions = document.getElementById('modalImportedActions');
+        importedActions?.addEventListener('click', event => {
+            const action = event.target.closest('[data-imported-action]')?.dataset.importedAction;
+            const row = document.getElementById('cfg_btn_' + activeModalCatalogId)?.closest('.catalog-order-item');
+            if (!action || row?.dataset.source !== 'custom') return;
+            const button = row.querySelector('[data-custom-' + action + ']');
+            if (action === 'remove') bootstrap.Modal.getInstance(catalogModal).hide();
+            button?.click();
+            if (action === 'rename') {
+                const title = document.getElementById('modalCatalogName');
+                const input = document.getElementById('modalInputTitle');
+                const name = row.dataset.defaultName;
+                if (input.value === input.placeholder) input.value = name;
+                title.textContent = input.placeholder = name;
+            }
+        });
         document.getElementById('btnModalApply')?.addEventListener('click', () => {
             applyCatalogModalDraft = true;
             bootstrap.Modal.getInstance(catalogModal)?.hide();
@@ -293,7 +311,13 @@
             applyCatalogModalDraft = false;
         });
 
-        window.openCatalogConfigModal = function (catId) {
+        catalogModal?.addEventListener('hidden.bs.modal', () => {
+            if (catalogModalTrigger?.getClientRects().length) catalogModalTrigger.focus({preventScroll: true});
+            catalogModalTrigger = null;
+        });
+
+        window.openCatalogConfigModal = function (catId, trigger = document.activeElement) {
+            catalogModalTrigger = trigger;
             catalogModalDraftBackup = JSON.parse(JSON.stringify(catalogConfigs[catId] || null));
             activeModalCatalogId = catId;
             renderCatalogConfigModal(catId);
@@ -303,6 +327,10 @@
         function renderCatalogConfigModal(catId) {
             const cfg = catalogConfigs[catId] || {};
             const defName = defaultCatalogNames[catId] || catId;
+            if (importedActions) {
+                const row = document.getElementById('cfg_btn_' + catId)?.closest('.catalog-order-item');
+                importedActions.hidden = row?.dataset.source !== 'custom';
+            }
 
             // Modal Header
             const titleEl = document.getElementById('modalCatalogName');
@@ -326,7 +354,7 @@
             if (catId === 'anisync_search') {
                 const searchInput = document.getElementById('modalSearchPreviewInput');
                 if (searchInput && !searchInput.value.trim()) {
-                    searchInput.value = 'Haikyu!!';
+                    searchInput.value = defaultSearchQuery;
                 }
             }
 
@@ -630,7 +658,7 @@
         function fetchCatalogItems(catId, isDubbed = false, dubLang = 'english') {
             if (catId === 'anisync_search') {
                 const searchInput = document.getElementById('modalSearchPreviewInput');
-                const query = (searchInput ? searchInput.value.trim() : '') || 'Haikyu!!';
+                const query = (searchInput ? searchInput.value.trim() : '') || defaultSearchQuery;
                 return fetchSearchCatalogItems(query, isDubbed, dubLang);
             }
             const normLang = (dubLang || 'english').toLowerCase();
@@ -737,7 +765,7 @@
 
         function fetchSearchCatalogItems(query, isDubbed = false, dubLang = 'english') {
             const rawQuery = (query !== null && query !== undefined ? query : '').trim();
-            const effectiveQuery = rawQuery || 'Haikyu!!';
+            const effectiveQuery = rawQuery || defaultSearchQuery;
             const normLang = (dubLang || 'english').toLowerCase();
             const cacheKey = 'search_' + effectiveQuery.toLowerCase() + '_' + (isDubbed ? 'dub_' + normLang : 'all');
             if (catalogItemsCache[cacheKey]) {
@@ -746,6 +774,7 @@
                     return Promise.resolve(cachedItems);
                 }
             }
+            if (catalogFetchPromises[cacheKey]) return catalogFetchPromises[cacheKey];
             if (!window.currentUserId) {
                 return Promise.resolve(PREVIEW_ANIME_ITEMS);
             }
@@ -755,7 +784,7 @@
             } else {
                 fetchUrl += `&audio=all`;
             }
-            return fetch(fetchUrl, { cache: 'no-store' })
+            catalogFetchPromises[cacheKey] = fetch(fetchUrl, { cache: 'no-store' })
                 .then(res => {
                     if (!res.ok) throw new Error(`HTTP ${res.status}`);
                     return res.json();
@@ -837,21 +866,29 @@
                     });
                     catalogItemsCache[cacheKey] = items;
                     if (!isDubbed) {
-                        catalogItemsCache['search_' + query.toLowerCase()] = items;
+                        catalogItemsCache['search_' + effectiveQuery.toLowerCase()] = items;
                     }
                     return items;
                 })
                 .catch(err => {
                     console.warn(`Could not load search preview for "${query}":`, err);
                     return isDubbed ? [] : PREVIEW_ANIME_ITEMS;
-                });
+                })
+                .finally(() => { delete catalogFetchPromises[cacheKey]; });
+            return catalogFetchPromises[cacheKey];
         }
+
+        window.fetchDefaultSearchPreview = async () => {
+            const items = await fetchSearchCatalogItems(defaultSearchQuery);
+            return items === PREVIEW_ANIME_ITEMS ? [] : items;
+        };
 
         let searchPreviewDebounceTimer = null;
         function onModalSearchPreviewInput() {
             if (activeModalCatalogId !== 'anisync_search') return;
             clearTimeout(searchPreviewDebounceTimer);
             searchPreviewDebounceTimer = setTimeout(() => {
+                if (activeModalCatalogId !== 'anisync_search') return;
                 const queryInput = document.getElementById('modalSearchPreviewInput');
                 const query = queryInput ? queryInput.value.trim() : '';
                 loadCatalogPreviewItems('anisync_search', query);
@@ -862,7 +899,9 @@
         window.clearModalSearchPreview = function() {
             const queryInput = document.getElementById('modalSearchPreviewInput');
             if (queryInput) {
+                clearTimeout(searchPreviewDebounceTimer);
                 queryInput.value = '';
+                queryInput.focus();
                 loadCatalogPreviewItems('anisync_search', '');
             }
         };
@@ -962,7 +1001,7 @@
 
             if (isSearch) {
                 const searchInput = document.getElementById('modalSearchPreviewInput');
-                const query = (searchQuery !== null ? searchQuery : (searchInput ? searchInput.value.trim() : 'Haikyu!!')) || 'Haikyu!!';
+                const query = (searchQuery !== null ? searchQuery : searchInput?.value.trim()) || defaultSearchQuery;
                 const cacheKey = 'search_' + query.toLowerCase() + '_' + (isDubbed ? 'dub_' + dubLang : 'all');
 
                 if (catalogItemsCache[cacheKey]) {
@@ -1215,27 +1254,27 @@
 
                 if (shape === 'landscape') {
                     previewGrid.className = 'preview-grid landscape';
-                    previewGrid.innerHTML = listToRender.slice(0, 50).map(item => {
+                    previewGrid.innerHTML = listToRender.slice(0, 50).map((item, index) => {
                         const src = resolveItemPoster(item);
                         const cleanSrc = item.banner || item.landscape_poster || item.clean_poster || fallbackCover;
                         const safeTitle = escapeAttr(item.title);
                         const cardTooltip = getCardTooltip(item);
                         return `
                             <div class="preview-card" title="${cardTooltip}">
-                                <img src="${src}" alt="${safeTitle}" loading="eager" referrerpolicy="no-referrer" data-clean-src="${escapeAttr(cleanSrc)}" onerror="handlePreviewImgError(this)" />
+                                <img src="${src}" alt="${safeTitle}" loading="${index < 12 ? 'eager' : 'lazy'}" referrerpolicy="no-referrer" data-clean-src="${escapeAttr(cleanSrc)}" onerror="handlePreviewImgError(this)" />
                             </div>
                         `;
                     }).join('');
                 } else {
                     previewGrid.className = 'preview-grid portrait';
-                    previewGrid.innerHTML = listToRender.slice(0, 50).map(item => {
+                    previewGrid.innerHTML = listToRender.slice(0, 50).map((item, index) => {
                         const src = resolveItemPoster(item);
                         const cleanSrc = item.clean_poster || item.cover || fallbackCover;
                         const safeTitle = escapeAttr(item.title);
                         const cardTooltip = getCardTooltip(item);
                         return `
                             <div class="preview-card" title="${cardTooltip}">
-                                <img src="${src}" alt="${safeTitle}" loading="eager" referrerpolicy="no-referrer" data-clean-src="${escapeAttr(cleanSrc)}" onerror="handlePreviewImgError(this)" />
+                                <img src="${src}" alt="${safeTitle}" loading="${index < 12 ? 'eager' : 'lazy'}" referrerpolicy="no-referrer" data-clean-src="${escapeAttr(cleanSrc)}" onerror="handlePreviewImgError(this)" />
                             </div>
                         `;
                     }).join('');
@@ -1331,7 +1370,7 @@
             const dubLang = (cfg.dub_language || 'english').toLowerCase();
             if (activeModalCatalogId === 'anisync_search') {
                 const searchInput = document.getElementById('modalSearchPreviewInput');
-                const query = (searchInput ? searchInput.value.trim() : '') || 'Haikyu!!';
+                const query = (searchInput ? searchInput.value.trim() : '') || defaultSearchQuery;
                 const cacheKey = 'search_' + query.toLowerCase() + '_' + (isDubbed ? 'dub_' + dubLang : 'all');
                 if (catalogItemsCache[cacheKey] !== undefined) {
                     return catalogItemsCache[cacheKey];
@@ -1845,7 +1884,7 @@
                 if (!apiKey) {
                     geminiStatusSpan.textContent = "Key cannot be empty";
                     geminiStatusSpan.className = "small text-danger text-nowrap";
-                    checkIcon.className = "fa-solid fa-circle-check text-danger";
+                    checkIcon.className = "fa-solid fa-circle-xmark text-danger";
                     return;
                 }
                 geminiStatusSpan.textContent = "Verifying...";
@@ -1911,7 +1950,7 @@
                 if (!apiKey) {
                     deepseekStatusSpan.textContent = "Key cannot be empty";
                     deepseekStatusSpan.className = "small text-danger text-nowrap";
-                    deepseekCheckIcon.className = "fa-solid fa-circle-check text-danger";
+                    deepseekCheckIcon.className = "fa-solid fa-circle-xmark text-danger";
                     return;
                 }
                 deepseekStatusSpan.textContent = "Verifying...";
@@ -1978,7 +2017,7 @@
                 if (!apiKey) {
                     rpdbStatusSpan.textContent = "Key cannot be empty";
                     rpdbStatusSpan.className = "small text-danger";
-                    rpdbCheckIcon.className = "fa-solid fa-circle-check text-danger";
+                    rpdbCheckIcon.className = "fa-solid fa-circle-xmark text-danger";
                     return;
                 }
                 rpdbStatusSpan.textContent = "Verifying...";
@@ -2036,7 +2075,7 @@
                 if (!apiKey) {
                     topStatusSpan.textContent = "Key cannot be empty";
                     topStatusSpan.className = "small text-danger";
-                    topCheckIcon.className = "fa-solid fa-circle-check text-danger";
+                    topCheckIcon.className = "fa-solid fa-circle-xmark text-danger";
                     return;
                 }
                 topStatusSpan.textContent = "Verifying...";
@@ -2094,7 +2133,7 @@
                 if (!apiKey) {
                     fanartStatusSpan.textContent = "Key cannot be empty";
                     fanartStatusSpan.className = "small text-danger";
-                    fanartCheckIcon.className = "fa-solid fa-circle-check text-danger";
+                    fanartCheckIcon.className = "fa-solid fa-circle-xmark text-danger";
                     return;
                 }
                 fanartStatusSpan.textContent = "Verifying...";

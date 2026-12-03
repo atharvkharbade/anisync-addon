@@ -422,6 +422,7 @@ async def update_discovery_catalogs_cache() -> dict:
                     "title_obj": {"canonicalTitle": canonical, "titles": titles},
                     "poster": poster,
                     "background": cover,
+                    "_kitsu_banner": cover,
                     "kitsu_id": k_id,
                     "mal_id": None,
                     "anilist_id": None,

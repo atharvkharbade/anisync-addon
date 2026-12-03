@@ -152,6 +152,7 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
                         "title_obj": title_obj,
                         "poster": poster,
                         "background": cover,
+                        "_kitsu_banner": cover,
                         "kitsu_id": str(item["id"]),
                         "description": synopsis[:200] + "..." if len(synopsis) > 200 else synopsis,
                         "ageRating": attrs.get("ageRating"),

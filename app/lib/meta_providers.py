@@ -1,10 +1,14 @@
 import asyncio
 import contextvars
+from collections import defaultdict
+from urllib.parse import urlsplit
 
+from app.lib.art_patterns import entry_art_season, fill_art_pattern, tmdb_from_mapping
 from app.lib.languages import normalize_metadata_language
 
 # Event loop to schedule background warm-ups on when the enrichment runs in a worker thread (asyncio.to_thread).
 from app.lib.log import get_logger
+from config import Config
 
 logger = get_logger("meta")
 
@@ -190,7 +194,119 @@ def pick_backdrop(
     return None
 
 
-def enrich_catalog_metas_artwork(metas: list[dict], user: dict | None = None) -> None:
+_ENTRY_ID_FIELDS = ("kitsu_id", "mal_id", "anilist_id", "simkl_id")
+
+
+def _match_fribb_seasons(items: list[dict], docs: list[dict], *, use_backdrops: bool = True) -> None:
+    by_tracker_id = defaultdict(set)
+    for doc in docs:
+        ids = tuple(str(doc.get(field) or "") for field in _ENTRY_ID_FIELDS)
+        tvdb_id = str(doc.get("tvdb_id") or "").strip()
+        season = doc.get("tvdb_season")
+        pair = (tvdb_id, season if type(season) is int else None)
+        for field, value in zip(_ENTRY_ID_FIELDS, ids, strict=True):
+            if value:
+                by_tracker_id[field, value].add((ids, pair))
+
+    for item in items:
+        if (item["meta"].get("type") or "").lower() == "movie":
+            continue
+        ids = tuple(item[field] or "" for field in _ENTRY_ID_FIELDS)
+        matches = set()
+        for field, value in zip(_ENTRY_ID_FIELDS, ids, strict=True):
+            if value:
+                matches.update(by_tracker_id.get((field, value), ()))
+        if not matches or any(
+            any(given and mapped and given != mapped for given, mapped in zip(ids, mapped_ids, strict=True))
+            for mapped_ids, _ in matches
+        ):
+            continue
+        season_mappings = {(mapped_ids[0], pair) for mapped_ids, pair in matches}
+        if len(season_mappings) == 1:
+            kitsu_id, (tvdb_id, season) = season_mappings.pop()
+            item["art_season"] = season
+            if use_backdrops and tvdb_id and season is not None and season >= 2:
+                item["fribb_season"] = (tvdb_id, season, kitsu_id)
+
+
+def _is_kitsu_banner(url: str | None) -> bool:
+    if not isinstance(url, str):
+        return False
+    try:
+        parsed = urlsplit(url)
+        return (
+            parsed.scheme in ("http", "https")
+            and parsed.hostname in ("media.kitsu.app", "media.kitsu.io")
+            # Old: /anime/cover_images/<id>/..., new: /anime/<id>/cover_image/...
+            and parsed.path.startswith("/anime/")
+            and ("/cover_images/" in parsed.path or "/cover_image/" in parsed.path)
+        )
+    except ValueError:
+        return False
+
+
+def _cached_kitsu_cover(data: dict) -> str | None:
+    payload = data.get("data")
+    attributes = payload.get("attributes") if isinstance(payload, dict) else None
+    cover = attributes.get("coverImage") if isinstance(attributes, dict) else None
+    if isinstance(cover, dict):
+        return cover.get("original") or cover.get("large") or cover.get("medium")
+    return None
+
+
+def _pick_sequel_backdrop(
+    item: dict,
+    fanart: dict[str, dict],
+    kitsu: dict[str, dict],
+    tvdb: dict[str, list[dict]],
+    anizp_entries: tuple[dict | None, ...],
+    backdrop_pref: str,
+    disallow: tuple[str, ...],
+) -> str | None:
+    from app.services.fanart import pick_fanart_seasonthumb, rank_fanart_series_backgrounds
+    from app.services.tvdb import rank_tvdb_backgrounds
+
+    tvdb_id, season, kitsu_id = item["fribb_season"]
+    key = f"tv_{tvdb_id}"
+    fanart_data = fanart.get(key)
+    seasonthumb = pick_fanart_seasonthumb(fanart_data, season, disallow=disallow)
+    if seasonthumb:
+        return seasonthumb
+
+    meta = item["meta"]
+    original_background = meta.get("background")
+    for banner in (
+        meta.get("_kitsu_banner"),
+        meta.get("kitsu_cover"),
+        original_background if _is_kitsu_banner(original_background) else None,
+        _cached_kitsu_cover(kitsu.get(kitsu_id, {})),
+    ):
+        if isinstance(banner, str) and banner.strip() and banner.strip() not in disallow:
+            return banner.strip()
+
+    if backdrop_pref == "fanarttv":
+        ranked = rank_fanart_series_backgrounds(fanart_data)
+    elif backdrop_pref == "tvdb":
+        ranked = rank_tvdb_backgrounds(tvdb.get(key))
+    else:
+        ranked = []
+    distinct = list(dict.fromkeys(url.strip() for url in ranked if isinstance(url, str) and url.strip()))
+    if len(distinct) >= season and distinct[season - 1] not in disallow:
+        return distinct[season - 1]
+
+    for entry in anizp_entries:
+        episodes = entry.get("episodes") if isinstance(entry, dict) else None
+        episode_one = episodes.get("1") if isinstance(episodes, dict) else None
+        image = episode_one.get("image") if isinstance(episode_one, dict) else None
+        if isinstance(image, str) and image.strip() and image.strip() not in disallow:
+            return image.strip()
+    return None
+
+
+def enrich_catalog_metas_artwork(
+    metas: list[dict], user: dict | None = None, *, landscape: bool = False,
+    pattern_urls: dict[int, dict[str, str]] | None = None,
+) -> dict[int, str]:
     """Enriches catalog preview items with native 16:9 widescreen `background` and transparent `logo`
     for optimal rendering in modern clients like Nuvio (Hero catalog & Landscape poster mode).
 
@@ -199,14 +315,23 @@ def enrich_catalog_metas_artwork(metas: list[dict], user: dict | None = None) ->
     - Logo: AniZip Clearlogo/Logo, Cinemeta logo, Metahub logo.
 
     Never falls back to stretching portrait posters (which causes pixelation/distortion).
+
+    Returns landscape card overrides keyed by item index.
     """
     if not metas:
-        return
+        return {}
 
     from app.services.db import db
 
     effective = get_effective_meta_providers(user)
     backdrop_pref = effective.get("backdrop", "cinemeta")
+    landscape_overrides = {}
+    prefs = user or {}
+    patterns = {
+        name: prefs[f"custom_{name}_pattern"]
+        for name in ("background", "landscape", "logo")
+        if pattern_urls is not None and prefs.get(f"custom_{name}_pattern") and (name != "background" or not landscape)
+    }
 
     # 1. Gather all items and their known IDs
     extracted_items = []
@@ -278,6 +403,9 @@ def enrich_catalog_metas_artwork(metas: list[dict], user: dict | None = None) ->
         try:
             id_docs = list(db.id_cache.find({"$or": or_clauses}))
             fribb_docs = list(db.fribb_mappings.find({"$or": or_clauses}))
+            use_season_backdrops = landscape and backdrop_pref != "kitsu"
+            if use_season_backdrops or patterns:
+                _match_fribb_seasons(extracted_items, fribb_docs, use_backdrops=use_season_backdrops)
 
             for doc in fribb_docs + id_docs:
                 k = str(doc["kitsu_id"]) if doc.get("kitsu_id") else None
@@ -323,6 +451,12 @@ def enrich_catalog_metas_artwork(metas: list[dict], user: dict | None = None) ->
                     if tv_id and not existing_entry.get("tvdb_id"):
                         existing_entry["tvdb_id"] = tv_id
 
+                if patterns:
+                    for is_movie, field in ((True, "tmdb_movie_id"), (False, "tmdb_tv_id")):
+                        tmdb_id = tmdb_from_mapping(doc, is_movie=is_movie)
+                        if tmdb_id:
+                            existing_entry.setdefault(field, tmdb_id)
+
                 for key_tuple in keys_to_update:
                     id_map[key_tuple] = existing_entry
         except Exception as e:
@@ -358,23 +492,32 @@ def enrich_catalog_metas_artwork(metas: list[dict], user: dict | None = None) ->
                 known_simkl.add(resolved["simkl_id"])
             if not item_info.get("tvdb_id") and resolved.get("tvdb_id"):
                 item_info["tvdb_id"] = resolved["tvdb_id"]
+            if patterns:
+                item_info["tmdb_id"] = tmdb_from_mapping(
+                    resolved, is_movie=item_info["meta"].get("type") == "movie"
+                )
 
     # 3. Bulk fetch cached rich metadata (AniZip, Cinemeta, Kitsu, Fanart)
+    sequel_tvdb_ids = {item["fribb_season"][0] for item in extracted_items if "fribb_season" in item}
     anizp_by_key = {}
     anizp_keys = [f"al_{a}" for a in known_al if a] + [f"mal_{m}" for m in known_mal if m]
     if anizp_keys:
         try:
             anizp_proj = {"key": 1, "data.images": 1, "data.mappings.thetvdb_id": 1, "data.mappings.imdb_id": 1, "_id": 0}
+            if sequel_tvdb_ids:
+                anizp_proj["data.episodes.1.image"] = 1
             for doc in db.anizp_meta_cache.find({"key": {"$in": anizp_keys}}, anizp_proj):
                 if doc.get("key") and doc.get("data") is not None:
                     anizp_by_key[doc["key"]] = doc["data"]
         except Exception as e:
             logger.error("enrich_catalog_metas_artwork: anizp_meta_cache query failed: %s", type(e).__name__)
 
+    sequel_cache_keys = [{"kind": "tv", "ext_id": tvdb_id} for tvdb_id in sorted(sequel_tvdb_ids)]
     fanart_by_key = {}
+    sequel_fanart_warm = []
     missing_for_fanart = []
+    fanart_or = sequel_cache_keys.copy()
     if backdrop_pref == "fanarttv":
-        fanart_or = []
         for it in extracted_items:
             aid = it["anilist_id"]
             mid = it["mal_id"]
@@ -396,22 +539,28 @@ def enrich_catalog_metas_artwork(metas: list[dict], user: dict | None = None) ->
                 fanart_or.append({"kind": "tv", "ext_id": str(t_id)})
             elif im_id:
                 fanart_or.append({"kind": "movies", "ext_id": str(im_id)})
-        if fanart_or:
-            try:
-                fanart_proj = {"kind": 1, "ext_id": 1, "data": 1, "_id": 0}
-                for doc in db.fanart_meta_cache.find({"$or": fanart_or}, fanart_proj):
-                    k_kind = doc.get("kind")
-                    k_ext = doc.get("ext_id")
-                    # Cached misses ({}) count as cached so they are not re-queued for warming every request
-                    if k_kind and k_ext:
-                        fanart_by_key[f"{k_kind}_{k_ext}"] = doc.get("data") or {}
-            except Exception as e:
-                logger.error("enrich_catalog_metas_artwork: fanart_meta_cache query failed: %s", type(e).__name__)
+    if fanart_or:
+        try:
+            fanart_proj = {"kind": 1, "ext_id": 1, "data": 1, "_id": 0}
+            for doc in db.fanart_meta_cache.find({"$or": fanart_or}, fanart_proj):
+                k_kind = doc.get("kind")
+                k_ext = doc.get("ext_id")
+                # Cached misses ({}) count as cached so they are not re-queued for warming every request
+                if k_kind and k_ext:
+                    fanart_by_key[f"{k_kind}_{k_ext}"] = doc.get("data") or {}
+            if sequel_tvdb_ids and (Config.FANART_API_KEY or "").strip():
+                sequel_fanart_warm = [
+                    ("tv", tvdb_id, None)
+                    for tvdb_id in sorted(sequel_tvdb_ids)
+                    if f"tv_{tvdb_id}" not in fanart_by_key
+                ][:10]
+        except Exception as e:
+            logger.error("enrich_catalog_metas_artwork: fanart_meta_cache query failed: %s", type(e).__name__)
 
     tvdb_by_key = {}
     missing_for_tvdb = []
     if backdrop_pref == "tvdb":
-        tvdb_or = []
+        tvdb_or = sequel_cache_keys.copy()
         for it in extracted_items:
             aid = it["anilist_id"]
             mid = it["mal_id"]
@@ -456,17 +605,18 @@ def enrich_catalog_metas_artwork(metas: list[dict], user: dict | None = None) ->
             logger.error("enrich_catalog_metas_artwork: cinemeta_meta_cache query failed: %s", type(e).__name__)
 
     kitsu_by_id = {}
-    if known_kitsu:
+    kitsu_cover_ids = known_kitsu | {item["fribb_season"][2] for item in extracted_items if "fribb_season" in item}
+    if kitsu_cover_ids:
         try:
             kitsu_proj = {"kitsu_id": 1, "data.data.attributes.coverImage": 1, "_id": 0}
-            for doc in db.kitsu_meta_cache.find({"kitsu_id": {"$in": [str(k) for k in known_kitsu]}}, kitsu_proj):
+            for doc in db.kitsu_meta_cache.find({"kitsu_id": {"$in": list(kitsu_cover_ids)}}, kitsu_proj):
                 if doc.get("kitsu_id") and doc.get("data"):
                     kitsu_by_id[doc["kitsu_id"]] = doc["data"]
         except Exception as e:
             logger.error("enrich_catalog_metas_artwork: kitsu_meta_cache query failed: %s", type(e).__name__)
 
     # 4. Resolve Background and Logo for each item
-    for item_info in extracted_items:
+    for index, item_info in enumerate(extracted_items):
         m = item_info["meta"]
         _poster = m.get("poster")
         poster_url = _poster if isinstance(_poster, str) else ""
@@ -476,7 +626,9 @@ def enrich_catalog_metas_artwork(metas: list[dict], user: dict | None = None) ->
         imdb_id = item_info["imdb_id"]
 
         # AniZip artwork
-        anizp_data = (anizp_by_key.get(f"al_{aid}") if aid else None) or (anizp_by_key.get(f"mal_{mid}") if mid else None) or {}
+        anizp_al = anizp_by_key.get(f"al_{aid}") if aid else None
+        anizp_mal = anizp_by_key.get(f"mal_{mid}") if mid else None
+        anizp_data = anizp_al or anizp_mal or {}
         tvdb_fanart = None
         anizp_logo = None
         if anizp_data:
@@ -506,9 +658,16 @@ def enrich_catalog_metas_artwork(metas: list[dict], user: dict | None = None) ->
         if not kitsu_cover and m.get("kitsu_cover"):
             kitsu_cover = m.get("kitsu_cover")
         if not kitsu_cover and kid and kid in kitsu_by_id:
-            k_attrs = kitsu_by_id[kid].get("data", {}).get("attributes", {})
-            c_img = k_attrs.get("coverImage") or {}
-            kitsu_cover = c_img.get("original") or c_img.get("large") or c_img.get("medium")
+            kitsu_cover = _cached_kitsu_cover(kitsu_by_id[kid])
+
+        if "fribb_season" in item_info:
+            clean_poster = m.get("clean_poster")
+            disallow = tuple(url.strip() for url in (poster_url, clean_poster) if isinstance(url, str))
+            override = _pick_sequel_backdrop(
+                item_info, fanart_by_key, kitsu_by_id, tvdb_by_key, (anizp_al, anizp_mal), backdrop_pref, disallow
+            )
+            if override:
+                landscape_overrides[index] = override
 
         # Simkl fanart (16:9 widescreen)
         simkl_fanart = m.get("fanart") or m.get("simkl_fanart")
@@ -597,6 +756,18 @@ def enrich_catalog_metas_artwork(metas: list[dict], user: dict | None = None) ->
         if chosen_logo:
             m["logo"] = chosen_logo
 
+        if patterns:
+            values = {
+                **{field: item_info.get(field) for field in (*_ENTRY_ID_FIELDS, "imdb_id", "tvdb_id", "tmdb_id")},
+                "season": entry_art_season(
+                    item_info.get("art_season"), str(m.get("name") or ""), is_movie=m.get("type") == "movie",
+                ),
+            }
+            pattern_urls[index] = {
+                name: url for name, pattern in patterns.items()
+                if (url := fill_art_pattern(pattern, values))
+            }
+
     # 5. Background-warm missing AniZip metadata so subsequent requests have Clearlogo & Fanart
     missing_for_anizp = []
     for item_info in extracted_items:
@@ -607,17 +778,19 @@ def enrich_catalog_metas_artwork(metas: list[dict], user: dict | None = None) ->
 
     if missing_for_anizp:
         try:
-            batch = missing_for_anizp[:25]
-            _schedule_bg(lambda: bg_warm_anizip(batch))
+            anizip_batch = missing_for_anizp[:25]
+            _schedule_bg(lambda: bg_warm_anizip(anizip_batch))
         except (RuntimeError, Exception):
             pass
 
-    if missing_for_fanart:
+    if sequel_fanart_warm or missing_for_fanart:
         try:
             from app.services.fanart import bg_warm_fanart
-            unique_missing = list({(k, e): (k, e, ck) for (k, e, ck) in missing_for_fanart}.values())
-            batch = unique_missing[:25]
-            _schedule_bg(lambda: bg_warm_fanart(batch))
+            unique_missing = {(kind, ext_id): (kind, ext_id, key) for kind, ext_id, key in sequel_fanart_warm}
+            for kind, ext_id, key in missing_for_fanart:
+                unique_missing.setdefault((kind, ext_id), (kind, ext_id, key))
+            fanart_batch = list(unique_missing.values())[:25]
+            _schedule_bg(lambda: bg_warm_fanart(fanart_batch))
         except (RuntimeError, Exception):
             pass
 
@@ -625,10 +798,12 @@ def enrich_catalog_metas_artwork(metas: list[dict], user: dict | None = None) ->
         try:
             from app.services.tvdb import bg_warm_tvdb
             unique_tvdb = list(dict.fromkeys(missing_for_tvdb))
-            batch = unique_tvdb[:25]
-            _schedule_bg(lambda: bg_warm_tvdb(batch))
+            tvdb_batch = unique_tvdb[:25]
+            _schedule_bg(lambda: bg_warm_tvdb(tvdb_batch))
         except (RuntimeError, Exception):
             pass
+
+    return landscape_overrides
 
 
 async def bg_warm_anizip(item_infos: list[dict]):

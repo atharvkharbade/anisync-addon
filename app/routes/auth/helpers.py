@@ -81,7 +81,7 @@ def apply_verified_tracker(user, provider, fields, *, preserve_preferences=False
     user.pop("is_guest", None)
     if not preserve_preferences:
         user["enable_catalogs"] = True
-        for field in ("enable_recommendations", "enable_discovery_catalogs", "show_filler_tags",
+        for field in ("enable_recommendations", "enable_discovery_catalogs", "show_filler_tags", "show_recap_tags",
                       "show_airing_in_synopsis", "show_tracking_in_synopsis"):
             user.setdefault(field, False)
         user.setdefault("sync_unlisted", True)

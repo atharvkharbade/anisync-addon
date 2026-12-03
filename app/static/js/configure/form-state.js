@@ -82,7 +82,7 @@
                     if (result.status === 'success' || result.status === 'warning') {
                         const savedForm = window.applySavedCustomCatalogs?.(result, formData) || formData;
                         savedPayload = snapshot(savedForm);
-                        statusMessage = result.status === 'warning' ? 'Saved with warnings' : 'Saved';
+                        statusMessage = result.status === 'warning' ? 'Saved with warnings' : 'Changes saved';
                         // Dismiss existing "Saving preferences..." toast cleanly so toasts don't stack
                         document.querySelectorAll('.custom-toast').forEach(t => t.remove());
 
@@ -104,12 +104,9 @@
                         document.dispatchEvent(new CustomEvent('configure:saved', {detail: savedForm}));
                         if (result.migrated) {
                             showToast(result.message, "info", 7000);
-                            if (typeof switchTab === 'function') {
-                                switchTab('install');
-                            }
-                            const installCard = document.querySelector('.manifest-wrap');
-                            if (installCard) {
-                                installCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                            if (!document.querySelector('[data-setup-open]')) {
+                                if (typeof switchTab === 'function') switchTab('install');
+                                document.querySelector('.manifest-wrap')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
                             }
                         } else if (result.status === 'success') {
                             showToast(result.message || "Preferences saved successfully!", "success");
@@ -258,6 +255,9 @@
 
         const showFiller = document.getElementById('show_filler_tags');
         const showFillerVal = document.getElementById('show_filler_tags_val');
+        const showRecap = document.getElementById('show_recap_tags');
+        const showRecapVal = document.getElementById('show_recap_tags_val');
+        if (showRecap && showRecapVal) showRecapVal.value = showRecap.checked ? 'true' : 'false';
         if (showFiller && showFillerVal) showFillerVal.value = showFiller.checked ? 'true' : 'false';
 
         const hideNsfw = document.getElementById('hide_nsfw');
@@ -348,6 +348,7 @@
 const preferenceFieldOrder = new Map([
     'tracking_events_threshold',
     'badge_style', 'poster_provider', 'rpdb_api_key', 'top_poster_key', 'custom_poster_pattern',
+    'custom_background_pattern', 'custom_landscape_pattern', 'custom_logo_pattern', 'custom_thumbnail_pattern',
     'rec_item_slots', 'rec_theme_rows', 'rec_excluded_movie_genres__present', 'rec_excluded_movie_genres',
     'rec_excluded_series_genres__present', 'rec_excluded_series_genres',
     'ai_provider', 'gemini_api_key', 'deepseek_api_key',

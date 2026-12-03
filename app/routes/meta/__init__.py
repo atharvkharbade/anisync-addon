@@ -181,6 +181,12 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
         subtype = (k_attrs.get("subtype") or "tv").lower()
         media_type = "movie" if subtype == "movie" else "series"
 
+        art_patterns = {
+            name: user[f"custom_{name}_pattern"]
+            for name in ("background", "logo", "thumbnail")
+            if user.get(f"custom_{name}_pattern")
+        }
+        art_ids = {}
         imdb_id, tvdb_id, simkl_id, is_movie = resolve_external_ids(
             kitsu_id,
             anizp_data,
@@ -188,6 +194,7 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             simkl_id=simkl_id,
             mal_id=mal_id,
             anilist_id=anilist_id,
+            **({"art_ids": art_ids} if art_patterns else {}),
         )
         if imdb_id and not (isinstance(anizp_data, dict) and clean_imdb_id((anizp_data.get("mappings") or {}).get("imdb_id"))):
             if not isinstance(anizp_data, dict):
@@ -197,6 +204,7 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             anizp_data["mappings"]["imdb_id"] = imdb_id
 
         show_filler = user.get("show_filler_tags", False) if user else False
+        show_recap = user.get("show_recap_tags", False) if user else False
         show_watched = user.get("show_watched_tags", False) if user else False
         show_tracking = user.get("show_tracking_in_synopsis", False) if user else False
         show_airing = user.get("show_airing_in_synopsis", False) if user else False
@@ -382,6 +390,7 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
 
         # Offload CPU-bound mapping to worker threads
         run_loop = asyncio.get_running_loop()
+        pending_episode_flags = set()
         meta = await asyncio.to_thread(
             map_kitsu_to_stremio,
             kitsu_data,
@@ -389,6 +398,10 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             anizp_data=anizp_data,
             mal_id=mal_id,
             show_filler_tags=show_filler,
+            show_recap_tags=show_recap,
+            pending_episode_flags=pending_episode_flags,
+            art_patterns=art_patterns,
+            art_ids=art_ids,
             loop=run_loop,
             cinemeta_data=cinemeta_data,
             fanart_data=fanart_data,
@@ -475,7 +488,7 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
         has_personalized = bool(notice or dynamic_headers or (show_watched and watched_progress > 0))
         if has_personalized:
             cache_max_age, cache_stale = 60, 120
-        elif degraded:
+        elif degraded or pending_episode_flags:
             cache_max_age, cache_stale = 300, 600
         else:
             cache_max_age, cache_stale = 86400, 604800

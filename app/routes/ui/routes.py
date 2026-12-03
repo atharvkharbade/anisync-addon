@@ -170,6 +170,7 @@ def _start_guest_settings(user: dict) -> None:
 async def _settings_signin(user: dict):
     tracker_methods = []
     playback_providers = []
+    kitsu_signin_available = not user.get("is_guest") and bool(user.get("kitsu_user_id"))
     if not user.get("is_guest"):
         uid = str(user["uid"])
         remember_settings_target(session, uid)
@@ -189,11 +190,12 @@ async def _settings_signin(user: dict):
     guidance = None
     if user.get("is_guest"):
         guidance = GUEST_SIGN_OUT_FIRST
-    elif not (tracker_methods or playback_providers):
+    elif not (tracker_methods or kitsu_signin_available or playback_providers):
         guidance = SIGN_IN_PREVIOUS_TRACKER
     html = await render_template(
         "configure_signin.html", title=SIGN_IN_TITLE, explanation=SIGN_IN_ADDON_CONTINUES, guidance=guidance,
-        tracker_methods=tracker_methods, playback_providers=playback_providers, playback_grants={},
+        tracker_methods=tracker_methods, kitsu_signin_available=kitsu_signin_available,
+        playback_providers=playback_providers, playback_grants={},
         playback_entry=True, playback_signin_intent="settings", nuvio_config=nuvio.browser_config(),
     )
     return html, 403 if request.method == "POST" else 200, headers
@@ -363,9 +365,6 @@ async def configure(user_id: str = ""):
             new_episode_badge_enabled=new_episode_badge_enabled(user),
             starter_eligible=starter_eligible,
             starter=starter,
-            setup_offers_playback=not user.get("is_guest") and not any(
-                (grant or {}).get("login_enabled") for grant in playback_grants.values()
-            ),
             catalog_editor_visible=catalog_editor_visible,
             catalog_editor_rows=catalog_rows,
             anilist_vocab={

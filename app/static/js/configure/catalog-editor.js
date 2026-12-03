@@ -21,7 +21,7 @@ function applyCatalogLineup(list, lineup) {
     }
 
     const order = [...lineup.map(row => byId.get(row.id)), ...rows.filter(row => !selected.has(row.dataset.id))];
-    update(new Set(lineup.map(row => row.gate)), order, selected);
+    update(new Set(lineup.map(row => row.gate).filter(Boolean)), order, selected);
     return () => update(beforeGates, rows, beforeRows);
 }
 
@@ -30,6 +30,7 @@ function initCatalogEditor(list, updateOrder) {
     const rowSelector = '.catalog-order-item:not(.d-none):not(.as-catalog-filtered)';
     const status = document.getElementById('catalog-reorder-status');
     const filter = document.getElementById('catalog-hide-disabled');
+    let hideDisabled = false;
 
     function announceMove(row) {
         updateOrder();
@@ -40,27 +41,38 @@ function initCatalogEditor(list, updateOrder) {
 
     function applyFilter() {
         list.querySelectorAll('.catalog-order-item').forEach(row => {
-            row.classList.toggle('as-catalog-filtered', filter.checked && !row.querySelector('.catalog-checkbox').checked);
+            row.classList.toggle('as-catalog-filtered', hideDisabled && !row.querySelector('.catalog-checkbox').checked);
         });
     }
 
-    filter.addEventListener('change', applyFilter);
+    filter.addEventListener('click', () => {
+        hideDisabled = !hideDisabled;
+        filter.querySelector('span').textContent = hideDisabled ? 'Show all' : 'Hide disabled';
+        const icon = filter.querySelector('i');
+        icon.classList.toggle('fa-eye', hideDisabled);
+        icon.classList.toggle('fa-eye-slash', !hideDisabled);
+        applyFilter();
+    });
     document.addEventListener('configure:changed', applyFilter);
     list.addEventListener('change', applyFilter);
     list.addEventListener('click', event => {
-        const button = event.target.closest('button[data-move-catalog]');
+        const button = event.target.closest('button[data-move-catalog], .catalog-config-btn');
         if (!button) return;
-        const row = button.closest('.catalog-order-item');
+        const row = button.closest(rowSelector);
+        if (!row) return;
+        if (button.matches('.catalog-config-btn')) {
+            window.openCatalogConfigModal(row.dataset.id, button);
+            return;
+        }
+
         const rows = [...list.querySelectorAll(rowSelector)];
-        const index = rows.indexOf(row);
-        const direction = button.dataset.moveCatalog;
-        const destination = {up: index - 1, down: index + 1, first: 0, last: rows.length - 1}[direction];
-        const target = rows[destination];
-        if (!target || target === row) return;
-        if (destination < index) target.before(row);
+        const moveToTop = button.dataset.moveCatalog === 'first';
+        const target = moveToTop ? rows[0] : rows.at(-1);
+        if (target === row) return;
+        if (moveToTop) target.before(row);
         else target.after(row);
         announceMove(row);
-        button.focus();
+        button.focus({preventScroll: true});
         row.scrollIntoView({block: 'nearest'});
     });
 
@@ -83,13 +95,16 @@ function initCatalogEditor(list, updateOrder) {
     });
 
     if (window.Sortable) {
+        const touch = window.matchMedia('(any-pointer: coarse)').matches;
         window.Sortable.create(list, {
             draggable: rowSelector,
             handle: '.grip-handle',
-            delay: 200,
-            delayOnTouchOnly: true,
-            touchStartThreshold: 4,
-            animation: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 150,
+            direction: 'vertical',
+            forceFallback: touch,
+            fallbackOnBody: touch,
+            fallbackClass: 'as-catalog-drag-preview',
+            fallbackTolerance: 4,
+            animation: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : (touch ? 90 : 150),
             ghostClass: 'as-catalog-dragging',
             onEnd: event => {
                 if (event.oldIndex !== event.newIndex) announceMove(event.item);
