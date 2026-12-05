@@ -34,11 +34,16 @@ def release_write_lease(key: str, owner: str, *, collection=None, key_field: str
         )
 
 
-def renew_write_lease(key: str, owner: str, duration: int) -> bool:
+def renew_write_lease(
+    key: str, owner: str, duration: int, *, collection=None, key_field: str = "_id",
+) -> bool:
     now = datetime.now(UTC)
-    return bool(db.get_collection("tracker_write_leases").update_one(
-        {"_id": key, "owner": owner, "expires_at": {"$gt": now}},
-        {"$set": {"expires_at": now + timedelta(seconds=duration)}},
+    detached = collection is None
+    target = db.get_collection("tracker_write_leases") if detached else collection
+    owner_field, expiry_field = ("owner", "expires_at") if detached else ("lease_owner", "lease_until")
+    return bool(target.update_one(
+        {key_field: key, owner_field: owner, expiry_field: {"$gt": now}},
+        {"$set": {expiry_field: now + timedelta(seconds=duration)}},
     ).matched_count)
 
 

@@ -1,0 +1,4756 @@
+{
+  "generated_at": "2026-11-29T13:44:45.662741+00:00",
+  "shows": {
+    "86-eighty-six": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 11,
+          "mal_id": 41457
+        },
+        {
+          "afl_start": 12,
+          "episodes": 12,
+          "mal_id": 48569
+        }
+      ],
+      "status": "auto",
+      "title": "86 EIGHTY-SIX"
+    },
+    "a-certain-scientific-railgun": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 24,
+          "mal_id": 6213
+        },
+        {
+          "afl_start": 25,
+          "episodes": 24,
+          "mal_id": 16049
+        },
+        {
+          "afl_start": 49,
+          "episodes": 25,
+          "mal_id": 38481
+        }
+      ],
+      "status": "auto",
+      "title": "A Certain Scientific Railgun"
+    },
+    "abandoned-sacred-beasts": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 39199
+        }
+      ],
+      "status": "auto",
+      "title": "To the Abandoned Sacred Beasts"
+    },
+    "ace-attorney": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 24,
+          "mal_id": 31630
+        },
+        {
+          "afl_start": 25,
+          "episodes": 23,
+          "mal_id": 37490
+        }
+      ],
+      "status": "auto",
+      "title": "Ace Attorney"
+    },
+    "ace-diamond": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 75,
+          "mal_id": 18689
+        },
+        {
+          "afl_start": 76,
+          "episodes": 51,
+          "mal_id": 30230
+        }
+      ],
+      "status": "auto",
+      "title": "Ace of the Diamond"
+    },
+    "ace-diamond-act-ii": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Ace of the Diamond: Act II"
+    },
+    "ajin-demi-human": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 13,
+          "mal_id": 31580
+        },
+        {
+          "afl_start": 14,
+          "episodes": 13,
+          "mal_id": 33253
+        }
+      ],
+      "status": "auto",
+      "title": "AJIN: Demi-Human"
+    },
+    "akame-ga-kill": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 24,
+          "mal_id": 22199
+        }
+      ],
+      "status": "auto",
+      "title": "Akame ga Kill!"
+    },
+    "akatsuki-no-yona": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 24,
+          "mal_id": 25013
+        }
+      ],
+      "status": "auto",
+      "title": "Yona of the Dawn"
+    },
+    "ancient-magus-bride": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 24,
+          "mal_id": 35062
+        }
+      ],
+      "status": "auto",
+      "title": "The Ancient Magus' Bride"
+    },
+    "angel-beats": {
+      "candidates": [
+        {
+          "episodes": 13,
+          "mal_id": 6547,
+          "status": "Finished Airing",
+          "title": "Angel Beats!"
+        }
+      ],
+      "reason": "count mismatch 13 vs 16",
+      "status": "review",
+      "title": "Angel Beats!"
+    },
+    "angel-heart": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 50,
+          "mal_id": 282
+        }
+      ],
+      "status": "auto",
+      "title": "Angel Heart"
+    },
+    "another": {
+      "reason": "unrecognized AFL episode page",
+      "status": "failed"
+    },
+    "ansatsu-kyoushitsu-assassination-classroom": {
+      "reason": "unrecognized AFL episode page",
+      "status": "failed"
+    },
+    "aoashi": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 24,
+          "mal_id": 49052
+        }
+      ],
+      "status": "auto",
+      "title": "Aoashi"
+    },
+    "asterisk-war": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 30544
+        },
+        {
+          "afl_start": 13,
+          "episodes": 12,
+          "mal_id": 31737
+        }
+      ],
+      "status": "auto",
+      "title": "The Asterisk War"
+    },
+    "attack-on-titan-junior-high": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 31374
+        }
+      ],
+      "status": "auto",
+      "title": "Attack on Titan: Junior High"
+    },
+    "attack-titan": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 25,
+          "mal_id": 16498
+        },
+        {
+          "afl_start": 26,
+          "episodes": 12,
+          "mal_id": 25777
+        },
+        {
+          "afl_start": 38,
+          "episodes": 12,
+          "mal_id": 35760
+        },
+        {
+          "afl_start": 50,
+          "episodes": 10,
+          "mal_id": 38524
+        },
+        {
+          "afl_start": 60,
+          "episodes": 16,
+          "mal_id": 40028
+        },
+        {
+          "afl_start": 76,
+          "episodes": 12,
+          "mal_id": 48583
+        },
+        {
+          "afl_start": 88,
+          "episodes": 2,
+          "mal_id": 51535
+        }
+      ],
+      "status": "checked",
+      "title": "Attack on Titan"
+    },
+    "attack-titan-ova-0": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Attack on Titan OADs"
+    },
+    "bakemonogatari": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Food Wars! OVAs"
+    },
+    "beastars": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 39195
+        },
+        {
+          "afl_start": 13,
+          "episodes": 12,
+          "mal_id": 40935
+        }
+      ],
+      "status": "auto",
+      "title": "Beastars"
+    },
+    "beelzebub": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 60,
+          "mal_id": 9513
+        }
+      ],
+      "status": "auto",
+      "title": "Beelzebub"
+    },
+    "berserk": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 25,
+          "mal_id": 33
+        }
+      ],
+      "status": "auto",
+      "title": "Berserk"
+    },
+    "berserk-2016": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 32379
+        },
+        {
+          "afl_start": 13,
+          "episodes": 12,
+          "mal_id": 34055
+        }
+      ],
+      "status": "auto",
+      "title": "Berserk (2016)"
+    },
+    "berserk-golden-age-arc": {
+      "candidates": [
+        {
+          "episodes": 13,
+          "mal_id": 52976,
+          "status": "Finished Airing",
+          "title": "Berserk: Ougon Jidai-hen - Memorial Edition"
+        }
+      ],
+      "reason": "start date mismatch for MAL 52976",
+      "status": "review",
+      "title": "Berserk: The Golden Age Arc"
+    },
+    "berserk-golden-age-arc-memorial-edition": {
+      "candidates": [
+        {
+          "episodes": 13,
+          "mal_id": 52976,
+          "status": "Finished Airing",
+          "title": "Berserk: Ougon Jidai-hen - Memorial Edition"
+        }
+      ],
+      "reason": "count mismatch 13 vs 6",
+      "status": "review",
+      "title": "Berserk: The Golden Age Arc - Memorial Edition"
+    },
+    "beyblade-burst-all-seasons": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Black Butler OVAs"
+    },
+    "beyblade-burst-god": {
+      "candidates": [
+        {
+          "episodes": 51,
+          "mal_id": 34901,
+          "status": "Finished Airing",
+          "title": "Beyblade Burst God"
+        }
+      ],
+      "reason": "count mismatch 51 vs 1",
+      "status": "review",
+      "title": "Beyblade Burst Evolution"
+    },
+    "beyblade-burst-quadstrike": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Beyblade Burst QuadStrike"
+    },
+    "beyblade-metal-fight": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Beyblade Metal Fusion"
+    },
+    "beyblade-x": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "airing": true,
+          "mal_id": 56566
+        }
+      ],
+      "status": "auto",
+      "title": "Beyblade X"
+    },
+    "black-butler": {
+      "candidates": [
+        {
+          "episodes": 24,
+          "mal_id": 4898,
+          "status": "Finished Airing",
+          "title": "Kuroshitsuji"
+        }
+      ],
+      "reason": "multiple TV/ONA sequels for MAL 4898: [6707, 22145]",
+      "status": "review",
+      "title": "Black Butler"
+    },
+    "black-cat": {
+      "candidates": [
+        {
+          "episodes": 23,
+          "mal_id": 68,
+          "status": "Finished Airing",
+          "title": "Black Cat"
+        }
+      ],
+      "reason": "count mismatch 23 vs 24",
+      "status": "review",
+      "title": "Black Cat"
+    },
+    "black-clover": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 170,
+          "mal_id": 34572
+        },
+        {
+          "afl_start": 171,
+          "airing": true,
+          "mal_id": 61967
+        }
+      ],
+      "status": "auto",
+      "title": "Black Clover"
+    },
+    "black-lagoon": {
+      "candidates": [
+        {
+          "episodes": 12,
+          "mal_id": 889,
+          "status": "Finished Airing",
+          "title": "Black Lagoon"
+        },
+        {
+          "episodes": 12,
+          "mal_id": 1519,
+          "status": "Finished Airing",
+          "title": "Black Lagoon: The Second Barrage"
+        }
+      ],
+      "reason": "count mismatch 24 vs 29",
+      "status": "review",
+      "title": "Black Lagoon"
+    },
+    "blade-immortal-2019": {
+      "candidates": [
+        {
+          "episodes": 13,
+          "mal_id": 4151,
+          "status": "Finished Airing",
+          "title": "Mugen no Juunin"
+        }
+      ],
+      "reason": "start date mismatch for MAL 4151",
+      "status": "review",
+      "title": "Blade of the Immortal (2019)"
+    },
+    "bleach": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 366,
+          "mal_id": 269
+        }
+      ],
+      "status": "auto",
+      "title": "BLEACH"
+    },
+    "bleach-thousand-year-blood-war": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 13,
+          "mal_id": 41467
+        },
+        {
+          "afl_start": 14,
+          "episodes": 13,
+          "mal_id": 53998
+        },
+        {
+          "afl_start": 27,
+          "episodes": 14,
+          "mal_id": 56784
+        },
+        {
+          "afl_start": 41,
+          "episodes": 10,
+          "mal_id": 60636
+        }
+      ],
+      "status": "auto",
+      "title": "Bleach: Thousand-Year Blood War"
+    },
+    "blood-blockade-battlefront": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 24439
+        },
+        {
+          "afl_start": 13,
+          "episodes": 12,
+          "mal_id": 34451
+        }
+      ],
+      "status": "auto",
+      "title": "Blood Blockade Battlefront"
+    },
+    "blue-exorcist": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 25,
+          "mal_id": 9919
+        },
+        {
+          "afl_start": 26,
+          "episodes": 12,
+          "mal_id": 33506
+        }
+      ],
+      "status": "auto",
+      "title": "Blue Exorcist"
+    },
+    "blue-lock": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Black Clover Film"
+    },
+    "blue-lock-0": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 24,
+          "mal_id": 49596
+        }
+      ],
+      "status": "auto",
+      "title": "BLUE LOCK"
+    },
+    "blue-period": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "PSYCHO-PASS Films"
+    },
+    "blue-period-0": {
+      "reason": "unrecognized AFL episode page",
+      "status": "failed"
+    },
+    "bobobo-bo-bobo": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 76,
+          "mal_id": 1050
+        }
+      ],
+      "status": "auto",
+      "title": "Bobobo-bo Bo-bobo"
+    },
+    "boruto-naruto-movie": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Naruto Films"
+    },
+    "boruto-naruto-next-generations": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 293,
+          "mal_id": 34566
+        }
+      ],
+      "status": "auto",
+      "title": "Boruto: Naruto Next Generations"
+    },
+    "boruto-naruto-next-generations-definitive-filler-list": {
+      "candidates": [
+        {
+          "episodes": 293,
+          "mal_id": 34566,
+          "status": "Finished Airing",
+          "title": "Boruto: Naruto Next Generations"
+        }
+      ],
+      "reason": "AFL episode numbers have gaps or duplicates",
+      "status": "review",
+      "title": "Boruto: Naruto Next Generations (Definitive)"
+    },
+    "boruto-naruto-next-generations-manga-canon": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 11,
+          "mal_id": 9314
+        }
+      ],
+      "status": "auto",
+      "title": "Fractale"
+    },
+    "btooom": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 14345
+        }
+      ],
+      "status": "auto",
+      "title": "BTOOOM!"
+    },
+    "bungo-stray-dogs": {
+      "candidates": [
+        {
+          "episodes": 12,
+          "mal_id": 31478,
+          "status": "Finished Airing",
+          "title": "Bungou Stray Dogs"
+        },
+        {
+          "episodes": 12,
+          "mal_id": 32867,
+          "status": "Finished Airing",
+          "title": "Bungou Stray Dogs 2nd Season"
+        },
+        {
+          "episodes": 12,
+          "mal_id": 38003,
+          "status": "Finished Airing",
+          "title": "Bungou Stray Dogs 3rd Season"
+        },
+        {
+          "episodes": 13,
+          "mal_id": 50330,
+          "status": "Finished Airing",
+          "title": "Bungou Stray Dogs 4th Season"
+        },
+        {
+          "episodes": 11,
+          "mal_id": 54898,
+          "status": "Finished Airing",
+          "title": "Bungou Stray Dogs 5th Season"
+        }
+      ],
+      "reason": "start date mismatch for MAL 38003",
+      "status": "review",
+      "title": "Bungo Stray Dogs"
+    },
+    "burn-witch": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 3,
+          "mal_id": 41468
+        }
+      ],
+      "status": "auto",
+      "title": "BURN THE WITCH"
+    },
+    "buso-renkin": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 26,
+          "mal_id": 1536
+        }
+      ],
+      "status": "auto",
+      "title": "Buso Renkin"
+    },
+    "campione": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 13,
+          "mal_id": 12293
+        }
+      ],
+      "status": "auto",
+      "title": "Campione!"
+    },
+    "cardcaptor-sakura": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 70,
+          "mal_id": 232
+        },
+        {
+          "afl_start": 72,
+          "episodes": 22,
+          "mal_id": 33354
+        }
+      ],
+      "note": "AFL 71 is extra.",
+      "status": "checked",
+      "title": "Cardcaptor Sakura"
+    },
+    "carnival-phantasm": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Carnival Phantasm"
+    },
+    "cells-work": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Code Geass: Lelouch of the Rebellion Special Edition"
+    },
+    "cells-work-code-black": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Code Geass: Lelouch of the Rebellion Films"
+    },
+    "certain-magical-index": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 24,
+          "mal_id": 4654
+        },
+        {
+          "afl_start": 25,
+          "episodes": 24,
+          "mal_id": 8937
+        },
+        {
+          "afl_start": 49,
+          "episodes": 26,
+          "mal_id": 36432
+        }
+      ],
+      "status": "auto",
+      "title": "A Certain Magical Index"
+    },
+    "chainsaw-man": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 44511
+        }
+      ],
+      "status": "auto",
+      "title": "Chainsaw Man"
+    },
+    "charlotte": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 13,
+          "mal_id": 28999
+        }
+      ],
+      "status": "auto",
+      "title": "Charlotte"
+    },
+    "chrono-crusade": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Thus Spoke Rohan Kishibe"
+    },
+    "city-hunter": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Noragami OVAs"
+    },
+    "clannad": {
+      "candidates": [
+        {
+          "episodes": 23,
+          "mal_id": 2167,
+          "status": "Finished Airing",
+          "title": "Clannad"
+        },
+        {
+          "episodes": 24,
+          "mal_id": 4181,
+          "status": "Finished Airing",
+          "title": "Clannad: After Story"
+        }
+      ],
+      "reason": "start date mismatch for MAL 4181",
+      "status": "review",
+      "title": "Clannad"
+    },
+    "clannad-after-story": {
+      "candidates": [
+        {
+          "episodes": 24,
+          "mal_id": 4181,
+          "status": "Finished Airing",
+          "title": "Clannad: After Story"
+        }
+      ],
+      "reason": "count mismatch 24 vs 25",
+      "status": "review",
+      "title": "Clannad: After Story"
+    },
+    "classroom-elite": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 35507
+        },
+        {
+          "afl_start": 13,
+          "episodes": 13,
+          "mal_id": 51096
+        },
+        {
+          "afl_start": 26,
+          "episodes": 13,
+          "mal_id": 51180
+        }
+      ],
+      "status": "auto",
+      "title": "Classroom of the Elite"
+    },
+    "claymore": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 26,
+          "mal_id": 1818
+        }
+      ],
+      "status": "auto",
+      "title": "Claymore"
+    },
+    "cobra-animation": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Cobra: The Animation"
+    },
+    "code-geass": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 25,
+          "mal_id": 1575
+        },
+        {
+          "afl_start": 26,
+          "episodes": 25,
+          "mal_id": 2904
+        }
+      ],
+      "status": "auto",
+      "title": "Code Geass: Lelouch of the Rebellion"
+    },
+    "cowboy-bebop": {
+      "candidates": [
+        {
+          "episodes": 26,
+          "mal_id": 1,
+          "status": "Finished Airing",
+          "title": "Cowboy Bebop"
+        }
+      ],
+      "reason": "start date mismatch for MAL 1",
+      "status": "review",
+      "title": "Cowboy Bebop"
+    },
+    "d-frag": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 20031
+        }
+      ],
+      "status": "auto",
+      "title": "D-Frag!"
+    },
+    "d-gray-man": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 103,
+          "mal_id": 1482
+        },
+        {
+          "afl_start": 104,
+          "episodes": 13,
+          "mal_id": 32370
+        }
+      ],
+      "status": "auto",
+      "title": "D.Gray-man"
+    },
+    "dagashi-kashi": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 31636
+        },
+        {
+          "afl_start": 13,
+          "episodes": 12,
+          "mal_id": 36049
+        }
+      ],
+      "status": "auto",
+      "title": "Dagashi Kashi"
+    },
+    "dandadan": {
+      "candidates": [
+        {
+          "episodes": 12,
+          "mal_id": 57334,
+          "status": "Finished Airing",
+          "title": "Dandadan"
+        }
+      ],
+      "reason": "count mismatch 12 vs 3",
+      "status": "review",
+      "title": "DAN DA DAN"
+    },
+    "darling-franxx": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 24,
+          "mal_id": 35849
+        }
+      ],
+      "status": "auto",
+      "title": "Darling in the FranXX"
+    },
+    "darwins-game": {
+      "candidates": [
+        {
+          "episodes": 11,
+          "mal_id": 38656,
+          "status": "Finished Airing",
+          "title": "Darwin's Game"
+        }
+      ],
+      "reason": "count mismatch 11 vs 10",
+      "status": "review",
+      "title": "Darwin's Game"
+    },
+    "deadman-wonderland": {
+      "reason": "unrecognized AFL episode page",
+      "status": "failed"
+    },
+    "death-note": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 37,
+          "mal_id": 1535
+        }
+      ],
+      "status": "auto",
+      "title": "Death Note"
+    },
+    "death-parade": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 28223
+        }
+      ],
+      "status": "auto",
+      "title": "Death Parade"
+    },
+    "demon-slayer-kimetsu-no-yaiba": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 26,
+          "mal_id": 38000
+        },
+        {
+          "afl_start": 27,
+          "episodes": 7,
+          "mal_id": 49926
+        },
+        {
+          "afl_start": 34,
+          "episodes": 11,
+          "mal_id": 47778
+        },
+        {
+          "afl_start": 45,
+          "episodes": 11,
+          "mal_id": 51019
+        },
+        {
+          "afl_start": 56,
+          "episodes": 8,
+          "mal_id": 55701
+        }
+      ],
+      "status": "auto",
+      "title": "Demon Slayer: Kimetsu no Yaiba"
+    },
+    "demon-slayer-kimetsu-no-yaiba-movie-mugen-train": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Demon Slayer: Kimetsu no Yaiba the Movie: Mugen Train"
+    },
+    "dennou-coil": {
+      "candidates": [
+        {
+          "episodes": 26,
+          "mal_id": 2164,
+          "status": "Finished Airing",
+          "title": "Dennou Coil"
+        }
+      ],
+      "reason": "count mismatch 26 vs 13",
+      "status": "review",
+      "title": "Den-noh Coil"
+    },
+    "detective-conan": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "airing": true,
+          "mal_id": 235
+        }
+      ],
+      "status": "auto",
+      "title": "Detective Conan"
+    },
+    "detective-school-q": {
+      "candidates": [
+        {
+          "episodes": 45,
+          "mal_id": 407,
+          "status": "Finished Airing",
+          "title": "Tantei Gakuen Q"
+        }
+      ],
+      "reason": "AFL episode numbers have gaps or duplicates",
+      "status": "review",
+      "title": "Detective School Q"
+    },
+    "devil-part-timer": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 13,
+          "mal_id": 15809
+        }
+      ],
+      "status": "auto",
+      "title": "The Devil Is a Part-Timer!"
+    },
+    "devilman-birth": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Ghost In the Shell: Stand Alone Complex Films"
+    },
+    "devilman-crybaby": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 10,
+          "mal_id": 35120
+        }
+      ],
+      "status": "auto",
+      "title": "Devilman Crybaby"
+    },
+    "digimon-adventure": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 54,
+          "mal_id": 552
+        }
+      ],
+      "status": "auto",
+      "title": "Digimon Adventure"
+    },
+    "digimon-adventure-02": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Code Geass: Akito the Exiled"
+    },
+    "digimon-adventure-2020": {
+      "candidates": [
+        {
+          "episodes": 67,
+          "mal_id": 41074,
+          "status": "Finished Airing",
+          "title": "Digimon Adventure:"
+        }
+      ],
+      "reason": "count mismatch 67 vs 23",
+      "status": "review",
+      "title": "Digimon Adventure:"
+    },
+    "digimon-adventure-tri": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Digimon Adventure tri. Films"
+    },
+    "digimon-frontier": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Attack on Titan Films"
+    },
+    "digimon-tamers": {
+      "reason": "unrecognized AFL episode page",
+      "status": "failed"
+    },
+    "don%E2%80%99t-toy-me-miss-nagatoro": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 42361
+        }
+      ],
+      "status": "auto",
+      "title": "DON'T TOY WITH ME, MISS NAGATORO"
+    },
+    "dororo": {
+      "candidates": [
+        {
+          "episodes": 26,
+          "mal_id": 5760,
+          "status": "Finished Airing",
+          "title": "Dororo to Hyakkimaru"
+        }
+      ],
+      "reason": "start date mismatch for MAL 5760",
+      "status": "review",
+      "title": "Dororo (2019)"
+    },
+    "dr-stone": {
+      "candidates": [
+        {
+          "episodes": 24,
+          "mal_id": 38691,
+          "status": "Finished Airing",
+          "title": "Dr. Stone"
+        },
+        {
+          "episodes": 11,
+          "mal_id": 40852,
+          "status": "Finished Airing",
+          "title": "Dr. Stone: Stone Wars"
+        }
+      ],
+      "reason": "count mismatch 35 vs 58",
+      "status": "review",
+      "title": "Dr. STONE"
+    },
+    "dragon-ball": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 153,
+          "mal_id": 223
+        }
+      ],
+      "status": "auto",
+      "title": "Dragon Ball"
+    },
+    "dragon-ball-gt": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 64,
+          "mal_id": 225
+        }
+      ],
+      "note": "AFL 65 is the special.",
+      "status": "checked",
+      "title": "Dragon Ball GT"
+    },
+    "dragon-ball-heroes": {
+      "candidates": [
+        {
+          "episodes": 56,
+          "mal_id": 37885,
+          "status": "Finished Airing",
+          "title": "Super Dragon Ball Heroes"
+        }
+      ],
+      "reason": "count mismatch 56 vs 40",
+      "status": "review",
+      "title": "Super Dragon Ball Heroes"
+    },
+    "dragon-ball-super": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 131,
+          "mal_id": 30694
+        }
+      ],
+      "status": "auto",
+      "title": "Dragon Ball Super"
+    },
+    "dragon-ball-super-broly": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 38668
+        }
+      ],
+      "status": "auto",
+      "title": "Dorohedoro"
+    },
+    "dragon-ball-super-broly-0": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Dragon Ball Super Films"
+    },
+    "dragon-ball-z": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 291,
+          "mal_id": 813
+        }
+      ],
+      "status": "auto",
+      "title": "Dragon Ball Z"
+    },
+    "dragon-ball-z-kai": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 97,
+          "mal_id": 6033
+        }
+      ],
+      "note": "The Final Chapters use international numbering on AFL.",
+      "status": "checked",
+      "title": "Dragon Ball Z Kai"
+    },
+    "dragon-quest-adventure-dai": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "DRAGON QUEST The Adventure of Dai (2020)"
+    },
+    "drifters": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 31339
+        }
+      ],
+      "status": "auto",
+      "title": "Drifters"
+    },
+    "durarara": {
+      "candidates": [
+        {
+          "episodes": 24,
+          "mal_id": 6746,
+          "status": "Finished Airing",
+          "title": "Durarara!!"
+        },
+        {
+          "episodes": 12,
+          "mal_id": 23199,
+          "status": "Finished Airing",
+          "title": "Durarara!!x2 Shou"
+        },
+        {
+          "episodes": 12,
+          "mal_id": 27831,
+          "status": "Finished Airing",
+          "title": "Durarara!!x2 Ten"
+        },
+        {
+          "episodes": 12,
+          "mal_id": 27833,
+          "status": "Finished Airing",
+          "title": "Durarara!!x2 Ketsu"
+        }
+      ],
+      "reason": "start date mismatch for MAL 23199",
+      "status": "review",
+      "title": "DURARARA!!"
+    },
+    "edens-zero": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 25,
+          "mal_id": 42192
+        },
+        {
+          "afl_start": 26,
+          "episodes": 25,
+          "mal_id": 50002
+        }
+      ],
+      "status": "auto",
+      "title": "EDENS ZERO"
+    },
+    "elemental-gelade": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 25,
+          "mal_id": 49785
+        }
+      ],
+      "status": "auto",
+      "title": "Fairy Tail: 100 Years Quest"
+    },
+    "elfen-lied": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 13,
+          "mal_id": 226
+        }
+      ],
+      "status": "auto",
+      "title": "Elfen Lied"
+    },
+    "emma-victorian-romance": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 345
+        },
+        {
+          "afl_start": 13,
+          "episodes": 12,
+          "mal_id": 2035
+        }
+      ],
+      "status": "auto",
+      "title": "Emma: A Victorian Romance"
+    },
+    "erased": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 31043
+        }
+      ],
+      "status": "auto",
+      "title": "ERASED"
+    },
+    "excel-saga": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 26,
+          "mal_id": 379
+        }
+      ],
+      "status": "auto",
+      "title": "Excel Saga"
+    },
+    "f-zero-legend-falcon": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "F-Zero Legend of Falcon"
+    },
+    "fairy-tail": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 175,
+          "mal_id": 6702
+        },
+        {
+          "afl_start": 176,
+          "episodes": 102,
+          "mal_id": 22043
+        },
+        {
+          "afl_start": 278,
+          "episodes": 51,
+          "mal_id": 35972
+        }
+      ],
+      "status": "auto",
+      "title": "Fairy Tail"
+    },
+    "familiar-zero": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 13,
+          "mal_id": 1195
+        },
+        {
+          "afl_start": 14,
+          "episodes": 12,
+          "mal_id": 1840
+        },
+        {
+          "afl_start": 26,
+          "episodes": 12,
+          "mal_id": 3712
+        },
+        {
+          "afl_start": 38,
+          "episodes": 12,
+          "mal_id": 11319
+        }
+      ],
+      "status": "auto",
+      "title": "The Familiar Of Zero"
+    },
+    "fate-apocrypha": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 25,
+          "mal_id": 34662
+        }
+      ],
+      "status": "auto",
+      "title": "Fate/Apocrypha"
+    },
+    "fate-zero": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 13,
+          "mal_id": 10087
+        },
+        {
+          "afl_start": 14,
+          "episodes": 12,
+          "mal_id": 11741
+        }
+      ],
+      "status": "auto",
+      "title": "Fate/Zero"
+    },
+    "fatekaleid-liner-prisma-illya": {
+      "candidates": [
+        {
+          "episodes": 10,
+          "mal_id": 14829,
+          "status": "Finished Airing",
+          "title": "Fate/kaleid liner Prisma☆Illya"
+        },
+        {
+          "episodes": 10,
+          "mal_id": 20509,
+          "status": "Finished Airing",
+          "title": "Fate/kaleid liner Prisma☆Illya 2wei!"
+        },
+        {
+          "episodes": 10,
+          "mal_id": 27525,
+          "status": "Finished Airing",
+          "title": "Fate/kaleid liner Prisma☆Illya 2wei Herz!"
+        },
+        {
+          "episodes": 12,
+          "mal_id": 31706,
+          "status": "Finished Airing",
+          "title": "Fate/kaleid liner Prisma☆Illya 3rei!!"
+        }
+      ],
+      "reason": "count mismatch 42 vs 43",
+      "status": "review",
+      "title": "Fate/Kaleid Liner Prisma Illya"
+    },
+    "fatestay-night": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 24,
+          "mal_id": 356
+        }
+      ],
+      "status": "auto",
+      "title": "Fate/stay night"
+    },
+    "fatestay-night-unlimited-blade-works": {
+      "reason": "unrecognized AFL episode page",
+      "status": "failed"
+    },
+    "fighting-spirit": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Hajime no Ippo: The Fighting!"
+    },
+    "fire-force": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 24,
+          "mal_id": 38671
+        },
+        {
+          "afl_start": 25,
+          "episodes": 24,
+          "mal_id": 40956
+        }
+      ],
+      "status": "auto",
+      "title": "Fire Force"
+    },
+    "fist-of-the-blue-sky": {
+      "candidates": [
+        {
+          "episodes": 22,
+          "mal_id": 1541,
+          "status": "Finished Airing",
+          "title": "Souten no Ken"
+        },
+        {
+          "episodes": 12,
+          "mal_id": 36655,
+          "status": "Finished Airing",
+          "title": "Souten no Ken: Regenesis"
+        }
+      ],
+      "reason": "start date mismatch for MAL 36655",
+      "status": "review",
+      "title": "Fist of the Blue Sky"
+    },
+    "fist-of-the-blue-sky-regenesis": {
+      "candidates": [
+        {
+          "episodes": 12,
+          "mal_id": 36655,
+          "status": "Finished Airing",
+          "title": "Souten no Ken: Regenesis"
+        }
+      ],
+      "reason": "start date mismatch for MAL 36655",
+      "status": "review",
+      "title": "Fist of the Blue Sky: Regenesis"
+    },
+    "food-wars-fifth-plate": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Black Clover OVAs"
+    },
+    "food-wars-fourth-plate": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Bleach OVAs"
+    },
+    "food-wars-second-plate-1": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Death Note: Relight"
+    },
+    "food-wars-third-plate-1": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Psycho-Pass: Extended Edition"
+    },
+    "fruits-basket-2001": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 26,
+          "mal_id": 120
+        }
+      ],
+      "status": "auto",
+      "title": "Fruits Basket"
+    },
+    "fruits-basket-2019": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 25,
+          "mal_id": 38680
+        },
+        {
+          "afl_start": 26,
+          "episodes": 25,
+          "mal_id": 40417
+        },
+        {
+          "afl_start": 51,
+          "episodes": 13,
+          "mal_id": 42938
+        }
+      ],
+      "status": "auto",
+      "title": "Fruits Basket (2019)"
+    },
+    "full-metal-panic": {
+      "candidates": [
+        {
+          "episodes": 24,
+          "mal_id": 71,
+          "status": "Finished Airing",
+          "title": "Full Metal Panic!"
+        },
+        {
+          "episodes": 13,
+          "mal_id": 73,
+          "status": "Finished Airing",
+          "title": "Full Metal Panic! The Second Raid"
+        },
+        {
+          "episodes": 12,
+          "mal_id": 31931,
+          "status": "Finished Airing",
+          "title": "Full Metal Panic! Invisible Victory"
+        }
+      ],
+      "reason": "start date mismatch for MAL 73",
+      "status": "review",
+      "title": "Full Metal Panic!"
+    },
+    "fullmetal-alchemist": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 51,
+          "mal_id": 121
+        }
+      ],
+      "status": "auto",
+      "title": "Fullmetal Alchemist"
+    },
+    "fullmetal-alchemist-brotherhood": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 64,
+          "mal_id": 5114
+        }
+      ],
+      "status": "auto",
+      "title": "Fullmetal Alchemist: Brotherhood"
+    },
+    "future-diary": {
+      "candidates": [
+        {
+          "episodes": 26,
+          "mal_id": 10620,
+          "status": "Finished Airing",
+          "title": "Mirai Nikki (TV)"
+        }
+      ],
+      "reason": "count mismatch 26 vs 27",
+      "status": "review",
+      "title": "The Future Diary"
+    },
+    "gachiakuta": {
+      "candidates": [
+        {
+          "episodes": 24,
+          "mal_id": 59062,
+          "status": "Finished Airing",
+          "title": "Gachiakuta"
+        }
+      ],
+      "reason": "count mismatch 24 vs 2",
+      "status": "review",
+      "title": "Gachiakuta"
+    },
+    "gangsta": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 25183
+        }
+      ],
+      "status": "auto",
+      "title": "GANGSTA."
+    },
+    "gantz": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 13,
+          "mal_id": 384
+        },
+        {
+          "afl_start": 14,
+          "episodes": 13,
+          "mal_id": 395
+        }
+      ],
+      "status": "auto",
+      "title": "GANTZ"
+    },
+    "ghost-shell-arise": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 10,
+          "mal_id": 29325
+        }
+      ],
+      "status": "auto",
+      "title": "Ghost in the Shell: Arise"
+    },
+    "ghost-shell-stand-alone-complex": {
+      "candidates": [
+        {
+          "episodes": 26,
+          "mal_id": 467,
+          "status": "Finished Airing",
+          "title": "Koukaku Kidoutai: Stand Alone Complex"
+        },
+        {
+          "episodes": 26,
+          "mal_id": 801,
+          "status": "Finished Airing",
+          "title": "Koukaku Kidoutai: Stand Alone Complex 2nd GIG"
+        }
+      ],
+      "reason": "count mismatch 52 vs 53",
+      "status": "review",
+      "title": "Ghost In the Shell: Stand Alone Complex"
+    },
+    "gintama": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 201,
+          "mal_id": 918
+        },
+        {
+          "afl_start": 202,
+          "episodes": 51,
+          "mal_id": 9969
+        },
+        {
+          "afl_start": 253,
+          "episodes": 13,
+          "mal_id": 15417
+        },
+        {
+          "afl_start": 266,
+          "episodes": 51,
+          "mal_id": 28977
+        },
+        {
+          "afl_start": 317,
+          "episodes": 12,
+          "mal_id": 34096
+        },
+        {
+          "afl_start": 329,
+          "episodes": 13,
+          "mal_id": 35843
+        },
+        {
+          "afl_start": 342,
+          "episodes": 12,
+          "mal_id": 36838
+        },
+        {
+          "afl_start": 354,
+          "episodes": 14,
+          "mal_id": 37491
+        }
+      ],
+      "note": "AFL 368-369 are the 2021 ONA.",
+      "status": "checked",
+      "title": "Gintama"
+    },
+    "girlfriend-girlfriend": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 43969
+        }
+      ],
+      "status": "auto",
+      "title": "Girlfriend, Girlfriend"
+    },
+    "girls-last-tour": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 35838
+        }
+      ],
+      "status": "auto",
+      "title": "Girls' Last Tour"
+    },
+    "goblin-slayer": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 37349
+        }
+      ],
+      "status": "auto",
+      "title": "Goblin Slayer"
+    },
+    "god-high-school": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 13,
+          "mal_id": 41353
+        }
+      ],
+      "status": "auto",
+      "title": "The God of High School"
+    },
+    "golden-kamuy": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 36028
+        },
+        {
+          "afl_start": 13,
+          "episodes": 12,
+          "mal_id": 37989
+        }
+      ],
+      "status": "auto",
+      "title": "Golden Kamuy"
+    },
+    "gosick": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 24,
+          "mal_id": 8425
+        }
+      ],
+      "status": "auto",
+      "title": "Gosick"
+    },
+    "great-teacher-onizuka": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 43,
+          "mal_id": 245
+        }
+      ],
+      "status": "auto",
+      "title": "Great Teacher Onizuka"
+    },
+    "gurren-lagann": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 27,
+          "mal_id": 2001
+        }
+      ],
+      "status": "auto",
+      "title": "GURREN LAGANN"
+    },
+    "haikyuu": {
+      "candidates": [
+        {
+          "episodes": 25,
+          "mal_id": 20583,
+          "status": "Finished Airing",
+          "title": "Haikyuu!!"
+        },
+        {
+          "episodes": 25,
+          "mal_id": 28891,
+          "status": "Finished Airing",
+          "title": "Haikyuu!! Second Season"
+        },
+        {
+          "episodes": 10,
+          "mal_id": 32935,
+          "status": "Finished Airing",
+          "title": "Haikyuu!! Karasuno Koukou vs. Shiratorizawa Gakuen Koukou"
+        }
+      ],
+      "reason": "count mismatch 60 vs 87",
+      "status": "review",
+      "title": "Haikyu!!"
+    },
+    "hajime-no-ippo-champion-road": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Hajime no Ippo: Champion Road"
+    },
+    "hajime-no-ippo-mashiba-vs-kimura-execution": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Hajime no Ippo: Mashiba vs. Kimura - Execution"
+    },
+    "hakyu-hoshin-engi": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 23,
+          "mal_id": 36029
+        }
+      ],
+      "status": "auto",
+      "title": "Hakyu Hoshin Engi"
+    },
+    "hanamonogatari": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Hanamonogatari"
+    },
+    "handa-kun": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 32648
+        }
+      ],
+      "status": "auto",
+      "title": "Handa-kun"
+    },
+    "happy-go-lucky-days": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "DURARARA!! OADs"
+    },
+    "hayate-combat-butler": {
+      "candidates": [
+        {
+          "episodes": 52,
+          "mal_id": 2026,
+          "status": "Finished Airing",
+          "title": "Hayate no Gotoku!"
+        }
+      ],
+      "reason": "AFL episode numbers have gaps or duplicates",
+      "status": "review",
+      "title": "Hayate the Combat Butler"
+    },
+    "heavens-lost-property": {
+      "candidates": [
+        {
+          "episodes": 13,
+          "mal_id": 5958,
+          "status": "Finished Airing",
+          "title": "Sora no Otoshimono"
+        }
+      ],
+      "reason": "count mismatch 13 vs 28",
+      "status": "review",
+      "title": "Heaven's Lost Property"
+    },
+    "hell%E2%80%99s-paradise": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Hell’s Paradise"
+    },
+    "hell-girl": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 26,
+          "mal_id": 228
+        },
+        {
+          "afl_start": 27,
+          "episodes": 26,
+          "mal_id": 1594
+        },
+        {
+          "afl_start": 53,
+          "episodes": 26,
+          "mal_id": 3713
+        }
+      ],
+      "note": "Yoi no Togi counts differ.",
+      "status": "checked",
+      "title": "Hell Girl"
+    },
+    "hellsing": {
+      "candidates": [
+        {
+          "episodes": 13,
+          "mal_id": 270,
+          "status": "Finished Airing",
+          "title": "Hellsing"
+        }
+      ],
+      "reason": "start date mismatch for MAL 270",
+      "status": "review",
+      "title": "Hellsing"
+    },
+    "hellsing-ultimate": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Hellsing Ultimate"
+    },
+    "heroic-legend-arslan": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 25,
+          "mal_id": 28249
+        }
+      ],
+      "status": "auto",
+      "title": "The Heroic Legend of Arslan"
+    },
+    "high-school-dxd": {
+      "reason": "unrecognized AFL episode page",
+      "status": "failed"
+    },
+    "highschoool-dead": {
+      "candidates": [
+        {
+          "episodes": 12,
+          "mal_id": 8074,
+          "status": "Finished Airing",
+          "title": "Highschool of the Dead"
+        }
+      ],
+      "reason": "count mismatch 12 vs 13",
+      "status": "review",
+      "title": "Highschool of the Dead"
+    },
+    "hikaru-no-go": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 75,
+          "mal_id": 135
+        }
+      ],
+      "status": "auto",
+      "title": "Hikaru no Go"
+    },
+    "hokuto-no-ken": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 109,
+          "mal_id": 967
+        },
+        {
+          "afl_start": 110,
+          "episodes": 43,
+          "mal_id": 1356
+        }
+      ],
+      "status": "auto",
+      "title": "Fist of the North Star"
+    },
+    "hunter-x-hunter": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 148,
+          "mal_id": 11061
+        }
+      ],
+      "status": "checked",
+      "title": "Hunter × Hunter (2011)"
+    },
+    "hunter-x-hunter-1999": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 62,
+          "mal_id": 136
+        },
+        {
+          "afl_start": 63,
+          "episodes": 8,
+          "mal_id": 137
+        },
+        {
+          "afl_start": 71,
+          "episodes": 8,
+          "mal_id": 138
+        }
+      ],
+      "note": "Greed Island Final OVA dates don't line up.",
+      "status": "checked",
+      "title": "Hunter × Hunter"
+    },
+    "hunter-x-hunter-2011-films": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Hunter x Hunter (2011) Films"
+    },
+    "initial-d": {
+      "candidates": [
+        {
+          "episodes": 13,
+          "mal_id": 186,
+          "status": "Finished Airing",
+          "title": "Initial D Second Stage"
+        },
+        {
+          "episodes": 24,
+          "mal_id": 18,
+          "status": "Finished Airing",
+          "title": "Initial D Fourth Stage"
+        },
+        {
+          "episodes": 26,
+          "mal_id": 185,
+          "status": "Finished Airing",
+          "title": "Initial D First Stage"
+        },
+        {
+          "episodes": 14,
+          "mal_id": 15059,
+          "status": "Finished Airing",
+          "title": "Initial D Fifth Stage"
+        },
+        {
+          "episodes": 4,
+          "mal_id": 22507,
+          "status": "Finished Airing",
+          "title": "Initial D Final Stage"
+        }
+      ],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Initial D"
+    },
+    "initial-d-extra-stage": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Initial D Extra Stage"
+    },
+    "initial-d-extra-stage-2": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Initial D Extra Stage 2"
+    },
+    "initial-d-third-stage": {
+      "reason": "unrecognized AFL episode page",
+      "status": "failed"
+    },
+    "inuyasha": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 167,
+          "mal_id": 249
+        },
+        {
+          "afl_start": 168,
+          "episodes": 26,
+          "mal_id": 6811
+        }
+      ],
+      "status": "auto",
+      "title": "Inuyasha"
+    },
+    "inuyashiki-last-hero": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Inuyashiki Last Hero"
+    },
+    "it-wrong-try-pick-girls-dungeon": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 13,
+          "mal_id": 28121
+        },
+        {
+          "afl_start": 14,
+          "episodes": 12,
+          "mal_id": 37347
+        }
+      ],
+      "status": "auto",
+      "title": "Is It Wrong to Try to Pick Up Girls in a Dungeon?"
+    },
+    "it-wrong-try-pick-girls-dungeon-side-sword-oratoria": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Is It Wrong to Try to Pick Up Girls In a Dungeon? On the Side: Sword Oratoria"
+    },
+    "jojos-biarre-adenture-ova": {
+      "candidates": [
+        {
+          "episodes": 26,
+          "mal_id": 14719,
+          "status": "Finished Airing",
+          "title": "JoJo no Kimyou na Bouken (TV)"
+        }
+      ],
+      "reason": "start date mismatch for MAL 14719",
+      "status": "review",
+      "title": "JoJo's Bizarre Adventure (1993)"
+    },
+    "jojos-bizarre-adventure-tv": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 26,
+          "mal_id": 14719
+        },
+        {
+          "afl_start": 27,
+          "episodes": 24,
+          "mal_id": 20899
+        },
+        {
+          "afl_start": 51,
+          "episodes": 24,
+          "mal_id": 26055
+        },
+        {
+          "afl_start": 75,
+          "episodes": 39,
+          "mal_id": 31933
+        },
+        {
+          "afl_start": 114,
+          "episodes": 39,
+          "mal_id": 37991
+        },
+        {
+          "afl_start": 153,
+          "episodes": 12,
+          "mal_id": 48661
+        },
+        {
+          "afl_start": 165,
+          "episodes": 12,
+          "mal_id": 51367
+        },
+        {
+          "afl_start": 177,
+          "episodes": 14,
+          "mal_id": 53273
+        }
+      ],
+      "status": "auto",
+      "title": "JoJo's Bizarre Adventure"
+    },
+    "jujutsu-kaisen": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 24,
+          "mal_id": 40748
+        },
+        {
+          "afl_start": 25,
+          "episodes": 23,
+          "mal_id": 51009
+        },
+        {
+          "afl_start": 48,
+          "episodes": 12,
+          "mal_id": 57658
+        }
+      ],
+      "status": "auto",
+      "title": "JUJUTSU KAISEN"
+    },
+    "jujutsu-kaisen-0-movie": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Jujutsu Kaisen 0"
+    },
+    "k": {
+      "candidates": [
+        {
+          "episodes": 25,
+          "mal_id": 20583,
+          "status": "Finished Airing",
+          "title": "Haikyuu!!"
+        },
+        {
+          "episodes": 13,
+          "mal_id": 15417,
+          "status": "Finished Airing",
+          "title": "Gintama': Enchousen"
+        },
+        {
+          "episodes": 12,
+          "mal_id": 49233,
+          "status": "Finished Airing",
+          "title": "Youjo Senki II"
+        },
+        {
+          "episodes": 12,
+          "mal_id": 64577,
+          "status": "Finished Airing",
+          "title": "Youjo Shenki 2"
+        },
+        {
+          "episodes": 12,
+          "mal_id": 62076,
+          "status": "Finished Airing",
+          "title": "Super no Ura de Yani Suu Futari"
+        }
+      ],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "K"
+    },
+    "k-seven-stories": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "K: Seven Stories"
+    },
+    "kabaneri-iron-fortress": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 28623
+        }
+      ],
+      "status": "auto",
+      "title": "Kabaneri of the Iron Fortress"
+    },
+    "kaguya-sama-love-war": {
+      "candidates": [
+        {
+          "episodes": 12,
+          "mal_id": 40591,
+          "status": "Finished Airing",
+          "title": "Kaguya-sama wa Kokurasetai? Tensai-tachi no Renai Zunousen"
+        },
+        {
+          "episodes": 13,
+          "mal_id": 43608,
+          "status": "Finished Airing",
+          "title": "Kaguya-sama wa Kokurasetai: Ultra Romantic"
+        }
+      ],
+      "reason": "start date mismatch for MAL 40591",
+      "status": "review",
+      "title": "Kaguya-sama: Love is War"
+    },
+    "kaguya-sama-love-war-ovas": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Kaguya-sama: Love is War OVAs"
+    },
+    "kaiju-no8": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 52588
+        }
+      ],
+      "status": "auto",
+      "title": "Kaiju No. 8"
+    },
+    "kakegurui": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Dragon Ball Films"
+    },
+    "kamisama-kiss": {
+      "candidates": [
+        {
+          "episodes": 13,
+          "mal_id": 14713,
+          "status": "Finished Airing",
+          "title": "Kamisama Hajimemashita"
+        },
+        {
+          "episodes": 12,
+          "mal_id": 25681,
+          "status": "Finished Airing",
+          "title": "Kamisama Hajimemashita◎"
+        }
+      ],
+      "reason": "count mismatch 25 vs 30",
+      "status": "review",
+      "title": "Kamisama Kiss"
+    },
+    "katekyo-hitman-reborn": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 203,
+          "mal_id": 1604
+        }
+      ],
+      "status": "auto",
+      "title": "Reborn!"
+    },
+    "kenIchi-mightiest-disciple": {
+      "candidates": [
+        {
+          "episodes": 50,
+          "mal_id": 1559,
+          "status": "Finished Airing",
+          "title": "Shijou Saikyou no Deshi Kenichi"
+        }
+      ],
+      "reason": "AFL episode numbers have gaps or duplicates",
+      "status": "review",
+      "title": "KenIchi: The Mightiest Disciple"
+    },
+    "keroro-gunsou-sgtfrog": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 358,
+          "mal_id": 516
+        }
+      ],
+      "status": "auto",
+      "title": "Sgt. Frog"
+    },
+    "kill-la-kill": {
+      "candidates": [
+        {
+          "episodes": 24,
+          "mal_id": 18679,
+          "status": "Finished Airing",
+          "title": "Kill la Kill"
+        }
+      ],
+      "reason": "count mismatch 24 vs 25",
+      "status": "review",
+      "title": "KILL la KILL"
+    },
+    "killing-bites": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 34964
+        }
+      ],
+      "status": "auto",
+      "title": "Killing Bites"
+    },
+    "kingdom": {
+      "candidates": [
+        {
+          "episodes": 38,
+          "mal_id": 12031,
+          "status": "Finished Airing",
+          "title": "Kingdom"
+        },
+        {
+          "episodes": 39,
+          "mal_id": 17389,
+          "status": "Finished Airing",
+          "title": "Kingdom 2nd Season"
+        },
+        {
+          "episodes": 26,
+          "mal_id": 40682,
+          "status": "Finished Airing",
+          "title": "Kingdom 3rd Season"
+        },
+        {
+          "episodes": 26,
+          "mal_id": 50160,
+          "status": "Finished Airing",
+          "title": "Kingdom 4th Season"
+        }
+      ],
+      "reason": "count mismatch 129 vs 104",
+      "status": "review",
+      "title": "Kingdom"
+    },
+    "kinnikuman": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Fairy Tail OVAs"
+    },
+    "kirby-right-back-ya": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 100,
+          "mal_id": 2390
+        }
+      ],
+      "status": "auto",
+      "title": "Kirby: Right Back at Ya!"
+    },
+    "kiznaiver": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 31798
+        }
+      ],
+      "status": "auto",
+      "title": "Kiznaiver"
+    },
+    "kizumonogatari": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Kizumonogatari"
+    },
+    "komi-cant-communicate": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 48926
+        },
+        {
+          "afl_start": 13,
+          "episodes": 12,
+          "mal_id": 50631
+        }
+      ],
+      "status": "auto",
+      "title": "Komi Can't Communicate"
+    },
+    "konosuba-gods-blessing-wonderful-world": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "KONOSUBA -God's blessing on this wonderful world!"
+    },
+    "kuroko%E2%80%99s-basketball": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Kuroko’s Basketball"
+    },
+    "land-lustrous": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 35557
+        }
+      ],
+      "status": "auto",
+      "title": "Land of the Lustrous"
+    },
+    "latest-updates": {
+      "reason": "unrecognized AFL episode page",
+      "status": "failed"
+    },
+    "love-ru": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 26,
+          "mal_id": 3455
+        },
+        {
+          "afl_start": 27,
+          "episodes": 12,
+          "mal_id": 9181
+        }
+      ],
+      "status": "auto",
+      "title": "To Love Ru"
+    },
+    "love-ru-darkness": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "To Love Ru: Darkness"
+    },
+    "lupin-third-part-i": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Fairy Tail Films"
+    },
+    "madan-no-ou-vanadis-lord-marksman-and-vanadis": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 13,
+          "mal_id": 24455
+        }
+      ],
+      "status": "auto",
+      "title": "Lord Marksman and Vanadis"
+    },
+    "made-abyss": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 13,
+          "mal_id": 34599
+        }
+      ],
+      "status": "auto",
+      "title": "Made in Abyss"
+    },
+    "magi-adventure-sinbad-tv": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 13,
+          "mal_id": 31741
+        }
+      ],
+      "status": "auto",
+      "title": "Magi: Adventure of Sinbad"
+    },
+    "magi-labyrinth-magic": {
+      "candidates": [
+        {
+          "episodes": 12,
+          "mal_id": 52736,
+          "status": "Finished Airing",
+          "title": "Tensei Oujo to Tensai Reijou no Mahou Kakumei"
+        },
+        {
+          "episodes": 1,
+          "mal_id": 36501,
+          "status": "Finished Airing",
+          "title": "MahoYome: Aisatsu"
+        },
+        {
+          "episodes": 24,
+          "mal_id": 2277,
+          "status": "Finished Airing",
+          "title": "Mahou Yuugi 2D"
+        },
+        {
+          "episodes": 26,
+          "mal_id": 157,
+          "status": "Finished Airing",
+          "title": "Mahou Sensei Negima!"
+        },
+        {
+          "episodes": 12,
+          "mal_id": 60552,
+          "status": "Finished Airing",
+          "title": "Kabushikigaisha Magi-Lumière 2nd Season"
+        }
+      ],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Magi"
+    },
+    "magia-record-puella-magi-madoka-magica-side-story": {
+      "reason": "unrecognized AFL episode page",
+      "status": "failed"
+    },
+    "magic-knight-rayearth": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 20,
+          "mal_id": 435
+        },
+        {
+          "afl_start": 21,
+          "episodes": 29,
+          "mal_id": 1563
+        }
+      ],
+      "status": "auto",
+      "title": "Magic Knight Rayearth"
+    },
+    "magister-negi-magi": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 26,
+          "mal_id": 157
+        }
+      ],
+      "status": "auto",
+      "title": "Negima!"
+    },
+    "maid-sama": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 26,
+          "mal_id": 7054
+        }
+      ],
+      "status": "auto",
+      "title": "Maid-Sama!"
+    },
+    "maken-ki-battling-venus": {
+      "candidates": [
+        {
+          "episodes": 12,
+          "mal_id": 9936,
+          "status": "Finished Airing",
+          "title": "Maken-Ki!"
+        }
+      ],
+      "reason": "count mismatch 12 vs 22",
+      "status": "review",
+      "title": "Maken-ki! Battling Venus"
+    },
+    "masamune-kuns-revenge": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 33487
+        }
+      ],
+      "status": "auto",
+      "title": "Masamune-kun's Revenge"
+    },
+    "mashle-magic-and-muscles": {
+      "candidates": [
+        {
+          "episodes": 12,
+          "mal_id": 52211,
+          "status": "Finished Airing",
+          "title": "Mashle"
+        },
+        {
+          "episodes": 12,
+          "mal_id": 55813,
+          "status": "Finished Airing",
+          "title": "Mashle: Shinkakusha Kouho Senbatsu Shiken-hen"
+        },
+        {
+          "episodes": null,
+          "mal_id": 58934,
+          "status": "Not yet aired",
+          "title": "Mashle: Sanma Taisou Shinkakusha Saishuu Shiken-hen"
+        }
+      ],
+      "reason": "start date mismatch for MAL 55813",
+      "status": "review",
+      "title": "MASHLE: MAGIC AND MUSCLES"
+    },
+    "melancholy-haruhi-suzumiya": {
+      "candidates": [
+        {
+          "episodes": 14,
+          "mal_id": 849,
+          "status": "Finished Airing",
+          "title": "Suzumiya Haruhi no Yuuutsu"
+        },
+        {
+          "episodes": 14,
+          "mal_id": 4382,
+          "status": "Finished Airing",
+          "title": "Suzumiya Haruhi no Yuuutsu (2009)"
+        }
+      ],
+      "reason": "start date mismatch for MAL 4382",
+      "status": "review",
+      "title": "The Melancholy of Haruhi Suzumiya"
+    },
+    "mf-ghost": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 50695
+        }
+      ],
+      "status": "auto",
+      "title": "MF Ghost"
+    },
+    "michiko-hatchin": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 22,
+          "mal_id": 4087
+        }
+      ],
+      "status": "auto",
+      "title": "Michiko & Hatchin"
+    },
+    "miraculous-ladybug": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Rebuild of Evangelion"
+    },
+    "miss-kobayashis-dragon-maid": {
+      "candidates": [
+        {
+          "episodes": 13,
+          "mal_id": 33206,
+          "status": "Finished Airing",
+          "title": "Kobayashi-san Chi no Maid Dragon"
+        }
+      ],
+      "reason": "count mismatch 13 vs 20",
+      "status": "review",
+      "title": "Miss Kobayashi's Dragon Maid"
+    },
+    "mob-psycho-100": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 32182
+        },
+        {
+          "afl_start": 13,
+          "episodes": 13,
+          "mal_id": 37510
+        },
+        {
+          "afl_start": 26,
+          "episodes": 12,
+          "mal_id": 50172
+        }
+      ],
+      "status": "auto",
+      "title": "Mob Psycho 100"
+    },
+    "mobile-suit-gundam": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 43,
+          "mal_id": 80
+        }
+      ],
+      "status": "auto",
+      "title": "Mobile Suit Gundam"
+    },
+    "mobile-suit-gundam-zz": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Naruto OVAs"
+    },
+    "mobile-suit-zeta-gundam": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "One Piece Specials"
+    },
+    "monogatari-series": {
+      "candidates": [
+        {
+          "episodes": 12,
+          "mal_id": 32268,
+          "status": "Finished Airing",
+          "title": "Koyomimonogatari"
+        }
+      ],
+      "reason": "start date mismatch for MAL 32268",
+      "status": "review",
+      "title": "Monogatari"
+    },
+    "monogatari-series-second-season": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Monogatari Series Second Season"
+    },
+    "monster": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 74,
+          "mal_id": 19
+        }
+      ],
+      "status": "auto",
+      "title": "Monster"
+    },
+    "my-dress-darling": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 48736
+        },
+        {
+          "afl_start": 13,
+          "episodes": 12,
+          "mal_id": 53065
+        }
+      ],
+      "status": "auto",
+      "title": "My Dress-Up Darling"
+    },
+    "my-hero-academia": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 13,
+          "mal_id": 31964
+        },
+        {
+          "afl_start": 14,
+          "episodes": 25,
+          "mal_id": 33486
+        },
+        {
+          "afl_start": 39,
+          "episodes": 25,
+          "mal_id": 36456
+        },
+        {
+          "afl_start": 64,
+          "episodes": 25,
+          "mal_id": 38408
+        },
+        {
+          "afl_start": 89,
+          "episodes": 25,
+          "mal_id": 41587
+        },
+        {
+          "afl_start": 114,
+          "episodes": 25,
+          "mal_id": 49918
+        },
+        {
+          "afl_start": 139,
+          "episodes": 21,
+          "mal_id": 54789
+        },
+        {
+          "afl_start": 160,
+          "episodes": 11,
+          "mal_id": 60098
+        }
+      ],
+      "status": "auto",
+      "title": "My Hero Academia"
+    },
+    "my-hero-academia-movies": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "My Hero Academia Films"
+    },
+    "my-hero-academia-vigilantes": {
+      "candidates": [
+        {
+          "episodes": 13,
+          "mal_id": 60593,
+          "status": "Finished Airing",
+          "title": "Vigilante: Boku no Hero Academia Illegals"
+        }
+      ],
+      "reason": "count mismatch 13 vs 2",
+      "status": "review",
+      "title": "My Hero Academia: Vigilantes"
+    },
+    "my-next-life-villainess-all-routes-lead-doom": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 38555
+        },
+        {
+          "afl_start": 13,
+          "episodes": 12,
+          "mal_id": 42282
+        }
+      ],
+      "status": "auto",
+      "title": "My Next Life as a Villainess: All Routes Lead to Doom!"
+    },
+    "nadia-secret-blue-water": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 39,
+          "mal_id": 1251
+        }
+      ],
+      "status": "auto",
+      "title": "Nadia: The Secret of Blue Water"
+    },
+    "nanatsu-no-taizai": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 24,
+          "mal_id": 23755
+        },
+        {
+          "afl_start": 25,
+          "episodes": 4,
+          "mal_id": 31722
+        },
+        {
+          "afl_start": 29,
+          "episodes": 24,
+          "mal_id": 34577
+        },
+        {
+          "afl_start": 53,
+          "episodes": 24,
+          "mal_id": 39701
+        },
+        {
+          "afl_start": 77,
+          "episodes": 24,
+          "mal_id": 41491
+        }
+      ],
+      "status": "auto",
+      "title": "The Seven Deadly Sins"
+    },
+    "naruto": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 220,
+          "mal_id": 20
+        }
+      ],
+      "status": "auto",
+      "title": "Naruto"
+    },
+    "naruto-movie-legend-stone-gelel": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Sailor Moon Specials"
+    },
+    "naruto-movie-ninja-clash-land-snow": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Sailor Moon Films"
+    },
+    "naruto-shippuden": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 500,
+          "mal_id": 1735
+        }
+      ],
+      "status": "auto",
+      "title": "Naruto Shippuden"
+    },
+    "negima-ovaoad": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Negima! OVAs"
+    },
+    "nekomonogatari-kuro": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Ghost In the Shell Films"
+    },
+    "neon-genesis-evangelion": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 26,
+          "mal_id": 30
+        }
+      ],
+      "status": "auto",
+      "title": "Neon Genesis Evangelion"
+    },
+    "neon-genesis-evangelion-films": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Neon Genesis Evangelion Films"
+    },
+    "nisekoi-false-love": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 20,
+          "mal_id": 18897
+        },
+        {
+          "afl_start": 21,
+          "episodes": 12,
+          "mal_id": 27787
+        }
+      ],
+      "status": "auto",
+      "title": "Nisekoi: False Love"
+    },
+    "nisemonogatari": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 11,
+          "mal_id": 11597
+        }
+      ],
+      "status": "auto",
+      "title": "Nisemonogatari"
+    },
+    "no-game-no-life": {
+      "reason": "unrecognized AFL episode page",
+      "status": "failed"
+    },
+    "noragami": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 20507
+        },
+        {
+          "afl_start": 13,
+          "episodes": 13,
+          "mal_id": 30503
+        }
+      ],
+      "status": "auto",
+      "title": "Noragami"
+    },
+    "noragami-aragoto": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 26,
+          "mal_id": 1546
+        }
+      ],
+      "status": "auto",
+      "title": "Negima!?"
+    },
+    "one-pace": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "One Pace"
+    },
+    "one-piece": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "airing": true,
+          "mal_id": 21
+        }
+      ],
+      "status": "auto",
+      "title": "One Piece"
+    },
+    "one-piece-0": {
+      "reason": "unrecognized AFL episode page",
+      "status": "failed"
+    },
+    "one-piece-log-fish-man-island-saga": {
+      "candidates": [
+        {
+          "episodes": 21,
+          "mal_id": 60108,
+          "status": "Finished Airing",
+          "title": "One Piece: Gyojin Tou-hen"
+        }
+      ],
+      "reason": "count mismatch 21 vs 6",
+      "status": "review",
+      "title": "One Piece Log: Fish-Man Island Saga"
+    },
+    "one-piece-movies": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "One Piece Films"
+    },
+    "one-punch-man": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 30276
+        },
+        {
+          "afl_start": 13,
+          "episodes": 12,
+          "mal_id": 34134
+        },
+        {
+          "afl_start": 25,
+          "episodes": 12,
+          "mal_id": 52807
+        }
+      ],
+      "status": "auto",
+      "title": "One-Punch Man"
+    },
+    "orange": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 13,
+          "mal_id": 32729
+        }
+      ],
+      "status": "auto",
+      "title": "Orange"
+    },
+    "orient": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "School Rumble: Extra Class"
+    },
+    "ouran-high-school-host-club": {
+      "candidates": [
+        {
+          "episodes": 26,
+          "mal_id": 853,
+          "status": "Finished Airing",
+          "title": "Ouran Koukou Host Club"
+        }
+      ],
+      "reason": "count mismatch 26 vs 24",
+      "status": "review",
+      "title": "Ouran High School Host Club"
+    },
+    "outlaw-star": {
+      "candidates": [
+        {
+          "episodes": 24,
+          "mal_id": 400,
+          "status": "Finished Airing",
+          "title": "Seihou Bukyou Outlaw Star"
+        }
+      ],
+      "reason": "count mismatch 24 vs 26",
+      "status": "review",
+      "title": "Outlaw Star"
+    },
+    "overlord": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 13,
+          "mal_id": 29803
+        },
+        {
+          "afl_start": 14,
+          "episodes": 13,
+          "mal_id": 35073
+        },
+        {
+          "afl_start": 27,
+          "episodes": 13,
+          "mal_id": 37675
+        },
+        {
+          "afl_start": 40,
+          "episodes": 13,
+          "mal_id": 48895
+        }
+      ],
+      "status": "auto",
+      "title": "Overlord"
+    },
+    "owarimonogatari": {
+      "candidates": [
+        {
+          "episodes": 12,
+          "mal_id": 31181,
+          "status": "Finished Airing",
+          "title": "Owarimonogatari"
+        }
+      ],
+      "reason": "count mismatch 12 vs 9",
+      "status": "review",
+      "title": "Owarimonogatari"
+    },
+    "parasyte-maxim": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 24,
+          "mal_id": 22535
+        }
+      ],
+      "status": "auto",
+      "title": "Parasyte: The Maxim"
+    },
+    "platinum-end": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 24,
+          "mal_id": 44961
+        }
+      ],
+      "status": "auto",
+      "title": "Platinum End"
+    },
+    "pluto": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 8,
+          "mal_id": 35737
+        }
+      ],
+      "status": "auto",
+      "title": "PLUTO"
+    },
+    "pok%C3%A9mon-advanced-generation": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 55,
+          "mal_id": 1564
+        }
+      ],
+      "note": "AFL order drifts after 55.",
+      "status": "checked",
+      "title": "Pokémon Advanced Generation"
+    },
+    "pok%C3%A9mon-black-and-white": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Fullmetal Alchemist OVAs"
+    },
+    "pok%C3%A9mon-diamond-and-pearl": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Pokémon Diamond and Pearl"
+    },
+    "pok%C3%A9mon-journeys": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Bleach Films"
+    },
+    "pok%C3%A9mon-original-series": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 47,
+          "mal_id": 527
+        }
+      ],
+      "note": "AFL skips an episode after 48.",
+      "status": "checked",
+      "title": "Pokémon: Original series"
+    },
+    "pok%C3%A9mon-origins-0": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Pokémon Origins"
+    },
+    "pok%C3%A9mon-series-xyz": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "My Hero Academia OVAs"
+    },
+    "pok%C3%A9mon-sun-and-moon": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Fullmetal Alchemist Films"
+    },
+    "pok%C3%A9mon-x-and-y": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Fullmetal Alchemist: Brotherhood OVAs"
+    },
+    "pokemon": {
+      "entries": [
+        {
+          "afl_start": 461,
+          "episodes": 9,
+          "mal_id": 1565
+        },
+        {
+          "afl_start": 650,
+          "episodes": 84,
+          "mal_id": 9107
+        },
+        {
+          "afl_start": 734,
+          "episodes": 24,
+          "mal_id": 14093
+        },
+        {
+          "afl_start": 758,
+          "episodes": 14,
+          "mal_id": 17115
+        },
+        {
+          "afl_start": 772,
+          "episodes": 20,
+          "mal_id": 17873
+        },
+        {
+          "afl_start": 792,
+          "episodes": 49,
+          "mal_id": 19291
+        },
+        {
+          "afl_start": 885,
+          "episodes": 47,
+          "mal_id": 31592
+        },
+        {
+          "afl_start": 933,
+          "episodes": 63,
+          "mal_id": 34034
+        },
+        {
+          "afl_start": 1078,
+          "episodes": 72,
+          "mal_id": 40351
+        }
+      ],
+      "note": "Partial ranges where AFL order drifts from MAL; original series and AG come from their own guides.",
+      "status": "checked",
+      "title": "Pokémon"
+    },
+    "prince-tennis-0": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 104,
+          "mal_id": 22
+        }
+      ],
+      "note": "AFL has no episode 105.",
+      "status": "checked",
+      "title": "The Prince of Tennis"
+    },
+    "prison-school": {
+      "candidates": [
+        {
+          "episodes": 12,
+          "mal_id": 30240,
+          "status": "Finished Airing",
+          "title": "Prison School"
+        }
+      ],
+      "reason": "count mismatch 12 vs 13",
+      "status": "review",
+      "title": "Prison School"
+    },
+    "project-arms": {
+      "candidates": [
+        {
+          "episodes": 26,
+          "mal_id": 1492,
+          "status": "Finished Airing",
+          "title": "Project ARMS"
+        },
+        {
+          "episodes": 26,
+          "mal_id": 1493,
+          "status": "Finished Airing",
+          "title": "Project ARMS: The 2nd Chapter"
+        }
+      ],
+      "reason": "count mismatch 52 vs 53",
+      "status": "review",
+      "title": "Project ARMS"
+    },
+    "promised-neverland": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 37779
+        },
+        {
+          "afl_start": 13,
+          "episodes": 11,
+          "mal_id": 39617
+        }
+      ],
+      "status": "auto",
+      "title": "The Promised Neverland"
+    },
+    "psycho-pass": {
+      "candidates": [
+        {
+          "episodes": 22,
+          "mal_id": 13601,
+          "status": "Finished Airing",
+          "title": "Psycho-Pass"
+        },
+        {
+          "episodes": 11,
+          "mal_id": 23281,
+          "status": "Finished Airing",
+          "title": "Psycho-Pass 2"
+        }
+      ],
+      "reason": "count mismatch 33 vs 44",
+      "status": "review",
+      "title": "PSYCHO-PASS"
+    },
+    "puella-magi-madoka-magica": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 9756
+        }
+      ],
+      "status": "auto",
+      "title": "Puella Magi Madoka Magica"
+    },
+    "puella-magi-madoka-magica-films": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Puella Magi Madoka Magica Films"
+    },
+    "ranking-kings": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Dragon Ball Specials"
+    },
+    "ranma-%C2%BD": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 161,
+          "mal_id": 210
+        }
+      ],
+      "status": "auto",
+      "title": "Ranma ½"
+    },
+    "rave-master": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 51,
+          "mal_id": 246
+        }
+      ],
+      "status": "auto",
+      "title": "Rave Master"
+    },
+    "re-zero-starting-life-another-world": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 25,
+          "mal_id": 31240
+        },
+        {
+          "afl_start": 26,
+          "episodes": 13,
+          "mal_id": 39587
+        },
+        {
+          "afl_start": 39,
+          "episodes": 12,
+          "mal_id": 42203
+        }
+      ],
+      "status": "auto",
+      "title": "Re:ZERO -Starting Life in Another World-"
+    },
+    "record-ragnarok": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 44942
+        }
+      ],
+      "status": "auto",
+      "title": "Record of Ragnarok"
+    },
+    "redo-healer": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 40750
+        }
+      ],
+      "status": "auto",
+      "title": "Redo of Healer"
+    },
+    "relife": {
+      "candidates": [
+        {
+          "episodes": 13,
+          "mal_id": 30015,
+          "status": "Finished Airing",
+          "title": "ReLIFE"
+        }
+      ],
+      "reason": "count mismatch 13 vs 17",
+      "status": "review",
+      "title": "ReLIFE"
+    },
+    "rent-girlfriend": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 40839
+        },
+        {
+          "afl_start": 13,
+          "episodes": 12,
+          "mal_id": 42963
+        },
+        {
+          "afl_start": 25,
+          "episodes": 12,
+          "mal_id": 53050
+        }
+      ],
+      "status": "auto",
+      "title": "Rent-A-Girlfriend"
+    },
+    "revolutionary-girl-utena": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 39,
+          "mal_id": 440
+        }
+      ],
+      "status": "auto",
+      "title": "Revolutionary Girl Utena"
+    },
+    "rising-shield-hero": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 25,
+          "mal_id": 35790
+        }
+      ],
+      "status": "auto",
+      "title": "The Rising of the Shield Hero"
+    },
+    "ron-kamonohashis-forbidden-deductions": {
+      "candidates": [
+        {
+          "episodes": 13,
+          "mal_id": 53879,
+          "status": "Finished Airing",
+          "title": "Kamonohashi Ron no Kindan Suiri"
+        },
+        {
+          "episodes": 13,
+          "mal_id": 57635,
+          "status": "Finished Airing",
+          "title": "Kamonohashi Ron no Kindan Suiri 2nd Season"
+        }
+      ],
+      "reason": "count mismatch 26 vs 18",
+      "status": "review",
+      "title": "Ron Kamonohashi's Forbidden Deductions"
+    },
+    "rosario-vampire": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 13,
+          "mal_id": 2993
+        },
+        {
+          "afl_start": 14,
+          "episodes": 13,
+          "mal_id": 4214
+        }
+      ],
+      "status": "auto",
+      "title": "Rosario + Vampire"
+    },
+    "rurouni-kenshin": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 94,
+          "mal_id": 45
+        }
+      ],
+      "note": "AFL 95-100 are the OVAs.",
+      "status": "checked",
+      "title": "Rurouni Kenshin"
+    },
+    "rurouni-kenshin-2023": {
+      "candidates": [
+        {
+          "episodes": 94,
+          "mal_id": 45,
+          "status": "Finished Airing",
+          "title": "Rurouni Kenshin: Meiji Kenkaku Romantan"
+        }
+      ],
+      "reason": "start date mismatch for MAL 45",
+      "status": "review",
+      "title": "Rurouni Kenshin (2023)"
+    },
+    "rwby": {
+      "candidates": [
+        {
+          "episodes": 12,
+          "mal_id": 51381,
+          "status": "Finished Airing",
+          "title": "RWBY: Hyousetsu Teikoku"
+        }
+      ],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "RWBY"
+    },
+    "sage-tanya-evil": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 32615
+        }
+      ],
+      "status": "auto",
+      "title": "Saga of Tanya the Evil"
+    },
+    "sailor-moon": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 46,
+          "mal_id": 530
+        },
+        {
+          "afl_start": 47,
+          "episodes": 43,
+          "mal_id": 740
+        },
+        {
+          "afl_start": 90,
+          "episodes": 38,
+          "mal_id": 532
+        },
+        {
+          "afl_start": 128,
+          "episodes": 39,
+          "mal_id": 1239
+        },
+        {
+          "afl_start": 167,
+          "episodes": 34,
+          "mal_id": 996
+        }
+      ],
+      "status": "auto",
+      "title": "Sailor Moon"
+    },
+    "sailor-moon-crystal": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 26,
+          "mal_id": 14751
+        },
+        {
+          "afl_start": 27,
+          "episodes": 13,
+          "mal_id": 31733
+        }
+      ],
+      "status": "auto",
+      "title": "Sailor Moon Crystal"
+    },
+    "saint-seiya": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 114,
+          "mal_id": 1254
+        }
+      ],
+      "status": "auto",
+      "title": "Saint Seiya"
+    },
+    "samurai-champloo": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 26,
+          "mal_id": 205
+        }
+      ],
+      "status": "auto",
+      "title": "Samurai Champloo"
+    },
+    "school-days": {
+      "candidates": [
+        {
+          "episodes": 26,
+          "mal_id": 24,
+          "status": "Finished Airing",
+          "title": "School Rumble"
+        }
+      ],
+      "reason": "AFL episode numbers have gaps or duplicates",
+      "status": "review",
+      "title": "School Rumble"
+    },
+    "seirei-tsukai-no-blade-dance": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Gintama Films"
+    },
+    "seraph-end": {
+      "candidates": [
+        {
+          "episodes": 12,
+          "mal_id": 26243,
+          "status": "Finished Airing",
+          "title": "Owari no Seraph"
+        },
+        {
+          "episodes": 12,
+          "mal_id": 28927,
+          "status": "Finished Airing",
+          "title": "Owari no Seraph: Nagoya Kessen-hen"
+        }
+      ],
+      "reason": "count mismatch 24 vs 25",
+      "status": "review",
+      "title": "Seraph of the End: Vampire Reign"
+    },
+    "serial-experiments-lain": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 13,
+          "mal_id": 339
+        }
+      ],
+      "status": "auto",
+      "title": "Serial Experiments Lain"
+    },
+    "seven-deadly-sins-four-knights-apocalypse": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 24,
+          "mal_id": 51794
+        }
+      ],
+      "status": "auto",
+      "title": "The Seven Deadly Sins: Four Knights of the Apocalypse"
+    },
+    "sh%C5%8Dnan-pure-love-gang": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 38480
+        }
+      ],
+      "status": "auto",
+      "title": "A Certain Scientific Accelerator"
+    },
+    "shadows-house": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 13,
+          "mal_id": 43439
+        },
+        {
+          "afl_start": 14,
+          "episodes": 12,
+          "mal_id": 49782
+        }
+      ],
+      "status": "auto",
+      "title": "SHADOWS HOUSE"
+    },
+    "shaman-king": {
+      "reason": "unrecognized AFL episode page",
+      "status": "failed"
+    },
+    "shaman-king-2021": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 52,
+          "mal_id": 42205
+        }
+      ],
+      "status": "auto",
+      "title": "Shaman King (2021)"
+    },
+    "shaman-kingflowers": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 13,
+          "mal_id": 51673
+        }
+      ],
+      "status": "auto",
+      "title": "Shaman King: Flowers"
+    },
+    "shokugeki-no-soma": {
+      "candidates": [
+        {
+          "episodes": 13,
+          "mal_id": 40902,
+          "status": "Finished Airing",
+          "title": "Shokugeki no Souma: Gou no Sara"
+        },
+        {
+          "episodes": 12,
+          "mal_id": 35788,
+          "status": "Finished Airing",
+          "title": "Shokugeki no Souma: San no Sara"
+        },
+        {
+          "episodes": 13,
+          "mal_id": 32282,
+          "status": "Finished Airing",
+          "title": "Shokugeki no Souma: Ni no Sara"
+        },
+        {
+          "episodes": 12,
+          "mal_id": 39940,
+          "status": "Finished Airing",
+          "title": "Shokugeki no Souma: Shin no Sara"
+        },
+        {
+          "episodes": 24,
+          "mal_id": 28171,
+          "status": "Finished Airing",
+          "title": "Shokugeki no Souma"
+        }
+      ],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Food Wars!"
+    },
+    "shugo-chara": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 51,
+          "mal_id": 2923
+        },
+        {
+          "afl_start": 52,
+          "episodes": 21,
+          "mal_id": 5262
+        },
+        {
+          "afl_start": 103,
+          "episodes": 25,
+          "mal_id": 7082
+        }
+      ],
+      "note": "AFL has a gap at 73 and a duplicate 96.",
+      "status": "checked",
+      "title": "Shugo Chara"
+    },
+    "shy": {
+      "reason": "unrecognized AFL episode page",
+      "status": "failed"
+    },
+    "silver-spoon": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 11,
+          "mal_id": 16918
+        },
+        {
+          "afl_start": 12,
+          "episodes": 11,
+          "mal_id": 19363
+        }
+      ],
+      "status": "auto",
+      "title": "Silver Spoon"
+    },
+    "sket-dance": {
+      "candidates": [
+        {
+          "episodes": 77,
+          "mal_id": 9863,
+          "status": "Finished Airing",
+          "title": "SKET Dance"
+        }
+      ],
+      "reason": "count mismatch 77 vs 54",
+      "status": "review",
+      "title": "SKET Dance"
+    },
+    "skip-beat": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 25,
+          "mal_id": 4722
+        }
+      ],
+      "status": "auto",
+      "title": "Skip Beat!"
+    },
+    "slam-dunk-0": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 101,
+          "mal_id": 170
+        }
+      ],
+      "status": "auto",
+      "title": "Slam Dunk"
+    },
+    "soul-eater": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 51,
+          "mal_id": 3588
+        }
+      ],
+      "status": "auto",
+      "title": "Soul Eater"
+    },
+    "soul-eater-not": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 21507
+        }
+      ],
+      "status": "auto",
+      "title": "Soul Eater Not!"
+    },
+    "soul-hunter": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 26,
+          "mal_id": 1108
+        }
+      ],
+      "status": "auto",
+      "title": "Soul Hunter"
+    },
+    "space-cobra": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 31,
+          "mal_id": 2451
+        }
+      ],
+      "status": "auto",
+      "title": "Space Cobra"
+    },
+    "space-patrol-luloco": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 13,
+          "mal_id": 32681
+        }
+      ],
+      "status": "auto",
+      "title": "SPACE PATROL LULUCO"
+    },
+    "spy-x-family": {
+      "candidates": [
+        {
+          "episodes": 12,
+          "mal_id": 50265,
+          "status": "Finished Airing",
+          "title": "Spy x Family"
+        },
+        {
+          "episodes": 13,
+          "mal_id": 50602,
+          "status": "Finished Airing",
+          "title": "Spy x Family Part 2"
+        },
+        {
+          "episodes": 12,
+          "mal_id": 53887,
+          "status": "Finished Airing",
+          "title": "Spy x Family Season 2"
+        },
+        {
+          "episodes": 13,
+          "mal_id": 59027,
+          "status": "Finished Airing",
+          "title": "Spy x Family Season 3"
+        }
+      ],
+      "reason": "count mismatch 50 vs 48",
+      "status": "review",
+      "title": "SPY x FAMILY"
+    },
+    "steins-gate-0": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 23,
+          "mal_id": 30484
+        }
+      ],
+      "status": "auto",
+      "title": "Steins;Gate 0"
+    },
+    "steinsgate": {
+      "candidates": [
+        {
+          "episodes": 24,
+          "mal_id": 9253,
+          "status": "Finished Airing",
+          "title": "Steins;Gate"
+        }
+      ],
+      "reason": "count mismatch 24 vs 25",
+      "status": "review",
+      "title": "Steins;Gate"
+    },
+    "summertime-render": {
+      "candidates": [
+        {
+          "episodes": 25,
+          "mal_id": 47194,
+          "status": "Finished Airing",
+          "title": "Summertime Render"
+        }
+      ],
+      "reason": "count mismatch 25 vs 12",
+      "status": "review",
+      "title": "Summer Time Rendering"
+    },
+    "super-dragon-ball-heroes": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "PSYCHO-PASS: Sinners of the System"
+    },
+    "sword-art-online": {
+      "candidates": [
+        {
+          "episodes": 25,
+          "mal_id": 11757,
+          "status": "Finished Airing",
+          "title": "Sword Art Online"
+        },
+        {
+          "episodes": 24,
+          "mal_id": 21881,
+          "status": "Finished Airing",
+          "title": "Sword Art Online II"
+        }
+      ],
+      "reason": "start date mismatch for MAL 11757",
+      "status": "review",
+      "title": "Sword Art Online"
+    },
+    "sword-art-online-alicization": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 24,
+          "mal_id": 36474
+        },
+        {
+          "afl_start": 25,
+          "episodes": 12,
+          "mal_id": 39597
+        },
+        {
+          "afl_start": 37,
+          "episodes": 11,
+          "mal_id": 40540
+        }
+      ],
+      "status": "auto",
+      "title": "Sword Art Online: Alicization"
+    },
+    "sword-art-online-alternative-ggo": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 36475
+        }
+      ],
+      "status": "auto",
+      "title": "Sword Art Online Alternative: Gun Gale Online"
+    },
+    "terror-resonance": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 11,
+          "mal_id": 23283
+        }
+      ],
+      "status": "auto",
+      "title": "Terror in Resonance"
+    },
+    "time-i-got-reincarnated-slime": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 24,
+          "mal_id": 37430
+        }
+      ],
+      "status": "auto",
+      "title": "That Time I Got Reincarnated as a Slime"
+    },
+    "tokyo-ghoul": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 22319
+        },
+        {
+          "afl_start": 13,
+          "episodes": 12,
+          "mal_id": 27899
+        }
+      ],
+      "status": "auto",
+      "title": "Tokyo Ghoul"
+    },
+    "tokyo-ghoul-%E2%88%9A-5": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Sailor Moon Crystal Films"
+    },
+    "tokyo-ghoul-re-0": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 36511
+        },
+        {
+          "afl_start": 13,
+          "episodes": 12,
+          "mal_id": 37799
+        }
+      ],
+      "status": "auto",
+      "title": "Tokyo Ghoul:re"
+    },
+    "tokyo-mew-mew": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 52,
+          "mal_id": 687
+        }
+      ],
+      "status": "auto",
+      "title": "Tokyo Mew Mew"
+    },
+    "tokyo-revengers": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 24,
+          "mal_id": 42249
+        },
+        {
+          "afl_start": 25,
+          "episodes": 13,
+          "mal_id": 50608
+        },
+        {
+          "afl_start": 38,
+          "episodes": 13,
+          "mal_id": 54918
+        }
+      ],
+      "status": "auto",
+      "title": "Tokyo Revengers"
+    },
+    "toradora": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 25,
+          "mal_id": 4224
+        }
+      ],
+      "status": "auto",
+      "title": "Toradora!"
+    },
+    "toriko": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 147,
+          "mal_id": 10033
+        }
+      ],
+      "status": "auto",
+      "title": "Toriko"
+    },
+    "trigun": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 26,
+          "mal_id": 6
+        }
+      ],
+      "status": "auto",
+      "title": "Trigun"
+    },
+    "tsugumomo": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 34019
+        }
+      ],
+      "status": "auto",
+      "title": "Tsugumomo"
+    },
+    "tsukimonogatari": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Tsukimonogatari"
+    },
+    "undead-unluck": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 24,
+          "mal_id": 52741
+        }
+      ],
+      "status": "auto",
+      "title": "Undead Unluck"
+    },
+    "uq-holder-magister-negi-magi-2": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 12,
+          "mal_id": 33478
+        }
+      ],
+      "status": "auto",
+      "title": "UQ Holder!"
+    },
+    "urusei-yatsura": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 167,
+          "mal_id": 1293
+        }
+      ],
+      "note": "AFL covers 167 of 195.",
+      "status": "checked",
+      "title": "Urusei Yatsura (1981)"
+    },
+    "vampire-knight": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 13,
+          "mal_id": 3457
+        },
+        {
+          "afl_start": 14,
+          "episodes": 13,
+          "mal_id": 4752
+        }
+      ],
+      "status": "auto",
+      "title": "Vampire Knight"
+    },
+    "vinland-saga": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 24,
+          "mal_id": 37521
+        },
+        {
+          "afl_start": 25,
+          "episodes": 24,
+          "mal_id": 49387
+        }
+      ],
+      "status": "auto",
+      "title": "VINLAND SAGA"
+    },
+    "we-never-learn-bokuben": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "We Never Learn!: BOKUBEN"
+    },
+    "when-they-cry": {
+      "candidates": [
+        {
+          "episodes": 26,
+          "mal_id": 934,
+          "status": "Finished Airing",
+          "title": "Higurashi no Naku Koro ni"
+        },
+        {
+          "episodes": 24,
+          "mal_id": 1889,
+          "status": "Finished Airing",
+          "title": "Higurashi no Naku Koro ni Kai"
+        }
+      ],
+      "reason": "start date mismatch for MAL 1889",
+      "status": "review",
+      "title": "Higurashi: When They Cry"
+    },
+    "x": {
+      "candidates": [
+        {
+          "episodes": 148,
+          "mal_id": 11061,
+          "status": "Finished Airing",
+          "title": "Hunter x Hunter (2011)"
+        },
+        {
+          "episodes": null,
+          "mal_id": 56566,
+          "status": "Currently Airing",
+          "title": "Beyblade X"
+        },
+        {
+          "episodes": 18,
+          "mal_id": 63987,
+          "status": "Currently Airing",
+          "title": "Li Xiongmao"
+        },
+        {
+          "episodes": 12,
+          "mal_id": 50265,
+          "status": "Finished Airing",
+          "title": "Spy x Family"
+        },
+        {
+          "episodes": 26,
+          "mal_id": 56234,
+          "status": "Finished Airing",
+          "title": "Hua Xianzi: Mofa Xiang Dui Lun"
+        }
+      ],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "X"
+    },
+    "yakusoku-no-neverland": {
+      "reason": "unrecognized AFL episode page",
+      "status": "failed"
+    },
+    "yashahime-princess-half-demon": {
+      "candidates": [
+        {
+          "episodes": 24,
+          "mal_id": 41911,
+          "status": "Finished Airing",
+          "title": "Hanyou no Yashahime: Sengoku Otogizoushi"
+        }
+      ],
+      "reason": "count mismatch 24 vs 6",
+      "status": "review",
+      "title": "Yashahime: Princess Half-Demon"
+    },
+    "your-eternity": {
+      "candidates": [
+        {
+          "episodes": 20,
+          "mal_id": 41025,
+          "status": "Finished Airing",
+          "title": "Fumetsu no Anata e"
+        },
+        {
+          "episodes": 20,
+          "mal_id": 49709,
+          "status": "Finished Airing",
+          "title": "Fumetsu no Anata e Season 2"
+        }
+      ],
+      "reason": "count mismatch 40 vs 21",
+      "status": "review",
+      "title": "To Your Eternity"
+    },
+    "your-eternity-0": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "One Piece OVAs"
+    },
+    "your-lie-april": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 22,
+          "mal_id": 23273
+        }
+      ],
+      "status": "auto",
+      "title": "Your lie in April"
+    },
+    "yowamushi-pedal": {
+      "candidates": [
+        {
+          "episodes": 38,
+          "mal_id": 18179,
+          "status": "Finished Airing",
+          "title": "Yowamushi Pedal"
+        }
+      ],
+      "reason": "count mismatch 38 vs 14",
+      "status": "review",
+      "title": "Yowamushi Pedal"
+    },
+    "yu-gi-oh": {
+      "candidates": [
+        {
+          "episodes": 224,
+          "mal_id": 481,
+          "status": "Finished Airing",
+          "title": "Yu☆Gi☆Oh! Duel Monsters"
+        }
+      ],
+      "reason": "start date mismatch for MAL 481",
+      "status": "review",
+      "title": "Yu-Gi-Oh!"
+    },
+    "yu-gi-oh-5ds": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 145,
+          "mal_id": 3972
+        }
+      ],
+      "note": "AFL has no episode 146.",
+      "status": "checked",
+      "title": "Yu-Gi-Oh! 5D's"
+    },
+    "yu-gi-oh-arc-v": {
+      "candidates": [
+        {
+          "episodes": 148,
+          "mal_id": 21639,
+          "status": "Finished Airing",
+          "title": "Yu☆Gi☆Oh! Arc-V"
+        }
+      ],
+      "reason": "count mismatch 148 vs 20",
+      "status": "review",
+      "title": "Yu-Gi-Oh! ARC-V"
+    },
+    "yu-gi-oh-capsule-monsters": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Yu-Gi-Oh! Capsule Monsters"
+    },
+    "yu-gi-oh-duel-monsters": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 224,
+          "mal_id": 481
+        }
+      ],
+      "note": "AFL 225 is extra.",
+      "status": "checked",
+      "title": "Yu-Gi-Oh! Duel Monsters"
+    },
+    "yu-gi-oh-films": {
+      "candidates": [],
+      "reason": "no confident MAL title match",
+      "status": "review",
+      "title": "Yu-Gi-Oh! Films"
+    },
+    "yu-gi-oh-gx": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 180,
+          "mal_id": 482
+        }
+      ],
+      "status": "auto",
+      "title": "Yu-Gi-Oh! GX"
+    },
+    "yu-gi-oh-sevens": {
+      "candidates": [
+        {
+          "episodes": 92,
+          "mal_id": 40145,
+          "status": "Finished Airing",
+          "title": "Yu☆Gi☆Oh! Sevens"
+        }
+      ],
+      "reason": "count mismatch 92 vs 4",
+      "status": "review",
+      "title": "Yu-Gi-Oh! SEVENS"
+    },
+    "yu-gi-oh-vrains": {
+      "candidates": [
+        {
+          "episodes": 120,
+          "mal_id": 34866,
+          "status": "Finished Airing",
+          "title": "Yu☆Gi☆Oh! VRAINS"
+        }
+      ],
+      "reason": "count mismatch 120 vs 56",
+      "status": "review",
+      "title": "Yu-Gi-Oh! VRAINS"
+    },
+    "yu-gi-oh-zexal": {
+      "candidates": [
+        {
+          "episodes": 73,
+          "mal_id": 10015,
+          "status": "Finished Airing",
+          "title": "Yu☆Gi☆Oh! Zexal"
+        },
+        {
+          "episodes": 73,
+          "mal_id": 15489,
+          "status": "Finished Airing",
+          "title": "Yu☆Gi☆Oh! Zexal Second"
+        }
+      ],
+      "reason": "AFL episode numbers have gaps or duplicates",
+      "status": "review",
+      "title": "Yu-Gi-Oh! Zexal"
+    },
+    "yu-no-girl-who-chants-love-bound-world": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 26,
+          "mal_id": 34620
+        }
+      ],
+      "status": "auto",
+      "title": "YU-NO: A Girl Who Chants Love at the Bound of This World"
+    },
+    "yuyu-hakusho": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 72,
+          "mal_id": 392
+        }
+      ],
+      "note": "AFL order drifts after 72.",
+      "status": "checked",
+      "title": "Yu Yu Hakusho"
+    },
+    "zatch-bell": {
+      "entries": [
+        {
+          "afl_start": 1,
+          "episodes": 150,
+          "mal_id": 250
+        }
+      ],
+      "status": "auto",
+      "title": "Zatch Bell!"
+    },
+    "zom-100-bucket-list-dead": {
+      "candidates": [
+        {
+          "episodes": 12,
+          "mal_id": 54112,
+          "status": "Finished Airing",
+          "title": "Zom 100: Zombie ni Naru made ni Shitai 100 no Koto"
+        }
+      ],
+      "reason": "count mismatch 12 vs 9",
+      "status": "review",
+      "title": "Zom 100: Bucket List of the Dead"
+    }
+  },
+  "version": 1
+}

@@ -247,31 +247,33 @@ def build_filler_arc_header(
     anizp_data: dict | None,
     watched_progress: int = 0,
     mal_id: str | None = None,
+    *,
+    afl_types: dict[int, str] | None = None,
 ) -> str | None:
-    filler_eps_set = set()
+    if afl_types is not None:
+        filler_eps_set = {number for number, kind in afl_types.items() if kind == "filler"}
+    else:
+        filler_eps_set = set()
+        if mal_id:
+            try:
+                from app.services.db import jikan_cache_collection
 
-    # 1. Check Jikan MongoDB cache first (primary authority for episode filler tags)
-    if mal_id:
-        try:
-            from app.services.db import jikan_cache_collection
+                docs = jikan_cache_collection.find({"mal_id": str(mal_id), "filler": True}, {"episode": 1})
+                for doc in docs:
+                    ep = doc.get("episode")
+                    if isinstance(ep, int):
+                        filler_eps_set.add(ep)
+            except Exception as e:
+                logger.debug("Could not query jikan_cache for filler arc header: %s", type(e).__name__)
 
-            docs = jikan_cache_collection.find({"mal_id": str(mal_id), "filler": True}, {"episode": 1})
-            for doc in docs:
-                ep = doc.get("episode")
-                if isinstance(ep, int):
-                    filler_eps_set.add(ep)
-        except Exception as e:
-            logger.debug("Could not query jikan_cache for filler arc header: %s", type(e).__name__)
-
-    # 2. Check AniZip episodes if any provided
-    if anizp_data:
-        episodes = anizp_data.get("episodes") or {}
-        for ep_key, ep_info in episodes.items():
-            if isinstance(ep_info, dict) and (ep_info.get("isFiller") is True or ep_info.get("filler") is True):
-                try:
-                    filler_eps_set.add(int(ep_key))
-                except ValueError:
-                    pass
+        if anizp_data:
+            episodes = anizp_data.get("episodes") or {}
+            for ep_key, ep_info in episodes.items():
+                if isinstance(ep_info, dict) and (ep_info.get("isFiller") is True or ep_info.get("filler") is True):
+                    try:
+                        filler_eps_set.add(int(ep_key))
+                    except ValueError:
+                        pass
 
     if not filler_eps_set:
         return None

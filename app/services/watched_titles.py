@@ -1,7 +1,7 @@
 """Project tracker progress onto the episode order served by AniSync metadata."""
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from app.services.db import db
@@ -41,6 +41,7 @@ class PushResult:
     titles: int = 0
     partial: bool = False
     retry: bool = False
+    skipped_hidden_episodes: set[str] = field(default_factory=set)
 
 
 def pending_titles(titles: list[WatchedTitle], saved: dict) -> list[tuple[WatchedTitle, int]]:

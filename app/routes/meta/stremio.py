@@ -6,6 +6,7 @@ from datetime import UTC, date, datetime
 from app.lib.art_patterns import entry_art_season, fill_art_pattern
 from app.lib.languages import get_anizp_language_key, normalize_metadata_language
 from app.lib.meta_providers import pick_backdrop
+from app.services.episode_skip import SkipOptions, is_hidden
 
 from .fetchers import clean_imdb_id
 
@@ -420,6 +421,8 @@ def map_kitsu_to_stremio(
     *,
     show_recap_tags: bool = False,
     pending_episode_flags: set[int] | None = None,
+    afl_types: dict[int, str] | None = None,
+    skip_options: SkipOptions | None = None,
     art_patterns: dict | None = None,
     art_ids: dict | None = None,
 ) -> dict:
@@ -680,6 +683,9 @@ def map_kitsu_to_stremio(
                 allow_season_one_fallback = {season for season, _ in tvdb_by_se} == {1}
 
         last_valid_ep_date = None
+        hide_options = skip_options if skip_options and total_ep > 1 else SkipOptions()
+        need_recap = show_recap_tags or hide_options.recap
+        hidden_numbers = set()
         for i in range(1, total_ep + 1):
             ep_num = i
             kitsu_ep = kitsu_ep_map.get(i)
@@ -841,11 +847,14 @@ def map_kitsu_to_stremio(
                 title_language,
             )
 
-            if mal_id and (show_filler_tags or show_recap_tags):
+            afl_type = afl_types.get(ep_num) if afl_types else None
+            flags = None
+            need_filler = afl_type is None and (show_filler_tags or hide_options.filler)
+            if mal_id and (need_recap or need_filler):
                 from app.services.db import get_jikan_episode_flags
 
                 flags = get_jikan_episode_flags(mal_id, ep_num)
-                if flags is None or (show_recap_tags and flags["recap"] is None):
+                if flags is None or (need_recap and flags["recap"] is None):
                     if pending_episode_flags is not None:
                         pending_episode_flags.add(ep_num)
                     if loop and loop.is_running():
@@ -860,9 +869,15 @@ def map_kitsu_to_stremio(
                             except RuntimeError:
                                 fetch.close()
                                 currently_fetching_pairs.discard(pair)
-                elif show_recap_tags and flags["recap"]:
-                    ep_title = f"[Recap] {ep_title}"
-                elif show_filler_tags and flags["filler"]:
+            if hide_options.any and is_hidden(hide_options, afl_type, flags) is True:
+                hidden_numbers.add(ep_num)
+            label_flags = None if show_recap_tags and flags and flags["recap"] is None else flags
+            if show_recap_tags and label_flags and label_flags["recap"]:
+                ep_title = f"[Recap] {ep_title}"
+            elif show_filler_tags:
+                if afl_type == "mixed":
+                    ep_title = f"[Mixed] {ep_title}"
+                elif afl_type == "filler" or (afl_type is None and label_flags and label_flags["filler"]):
                     ep_title = f"[Filler] {ep_title}"
             if show_watched_tags and ep_num <= watched_progress:
                 ep_title = f"[Watched] {ep_title}"
@@ -878,6 +893,9 @@ def map_kitsu_to_stremio(
                     "thumbnail": thumbnail,
                 }
             )
+
+        if hidden_numbers and len(hidden_numbers) < len(videos):
+            videos = [video for video in videos if video["episode"] not in hidden_numbers]
 
     genres = ["Anime"]
     if cinemeta_data and cinemeta_data.get("genres"):

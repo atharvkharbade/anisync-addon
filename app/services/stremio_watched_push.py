@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 
 from app.api import stremio
 from app.lib.watched_bitfield import InvalidWatchedField, add_watched
+from app.services.episode_skip import SkipOptions
 from app.services.watched_titles import PushResult, WatchedTitle
 
 CHUNK_SIZE = 25
@@ -102,7 +103,17 @@ async def push(
     before_write: Callable[[], None],
     checkpoint: Callable[[dict[str, int | str]], None],
     result: PushResult,
+    options: SkipOptions | None = None,
 ) -> None:
+    if options and options.any:
+        eligible = []
+        for title, start in pending:
+            if title.kind == "series":
+                result.skipped_hidden_episodes.add(title.kitsu_id)
+                result.partial = True
+            else:
+                eligible.append((title, start))
+        pending = eligible
     if not pending:
         return
     key = grant["auth_key"]

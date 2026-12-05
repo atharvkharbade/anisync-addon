@@ -78,6 +78,7 @@ _PREFERENCE_FIELDS = (
     "anilist_sync_progress", "simkl_enabled", "simkl_sync_progress", "combine_watchlists",
     "tracking_events_enabled", "tracking_events_revision", "tracking_events_threshold", "sync_unlisted",
     "enable_new_episodes_badge", "sort_by_new_episodes", "enable_catalogs", "enable_search", "rpdb_in_search",
+    "skip_filler_episodes", "skip_mixed_episodes", "skip_recap_episodes",
     "show_filler_tags", "show_recap_tags", "hide_nsfw", "show_watched_tags", "show_tracking_in_synopsis", "show_airing_in_synopsis",
     "hide_unreleased_series_catalogs", "hide_unreleased_series_search",
     "hide_unreleased_movies_catalogs", "hide_unreleased_movies_search", "content_region",
@@ -453,6 +454,12 @@ async def handle_configure_form(loaded_user: dict, form):
         user["excluded_keywords"] = list(words.values())
     if "show_recap_tags" in form:
         user["show_recap_tags"] = form.get("show_recap_tags") == "true"
+    if "skip_filler_episodes" in form:
+        user["skip_filler_episodes"] = form.get("skip_filler_episodes") == "true"
+    if "skip_mixed_episodes" in form:
+        user["skip_mixed_episodes"] = form.get("skip_mixed_episodes") == "true"
+    if "skip_recap_episodes" in form:
+        user["skip_recap_episodes"] = form.get("skip_recap_episodes") == "true"
     if "hide_nsfw" in form:
         user["hide_nsfw"] = form.get("hide_nsfw") == "true"
     if "show_watched_tags" in form:

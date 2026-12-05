@@ -9,6 +9,8 @@ from app.lib.log import get_logger
 from app.lib.meta_providers import get_effective_meta_providers
 from app.routes.install_access import NOTICE_CATALOG, NOTICE_ID, reinstall_meta, resolve_install
 from app.routes.utils import is_valid_user_id, rate_limit, respond_with
+from app.services.episode_skip import skip_options
+from app.services.filler_list import get_afl_episode_types
 from config import kitsu_login_enabled
 
 from .fetchers import (
@@ -205,6 +207,7 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
 
         show_filler = user.get("show_filler_tags", False) if user else False
         show_recap = user.get("show_recap_tags", False) if user else False
+        episode_skips = skip_options(user)
         show_watched = user.get("show_watched_tags", False) if user else False
         show_tracking = user.get("show_tracking_in_synopsis", False) if user else False
         show_airing = user.get("show_airing_in_synopsis", False) if user else False
@@ -391,6 +394,9 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
         # Offload CPU-bound mapping to worker threads
         run_loop = asyncio.get_running_loop()
         pending_episode_flags = set()
+        afl_types = None
+        if mal_id and (show_filler or episode_skips.filler or episode_skips.mixed):
+            afl_types = await asyncio.to_thread(get_afl_episode_types, mal_id)
         meta = await asyncio.to_thread(
             map_kitsu_to_stremio,
             kitsu_data,
@@ -400,6 +406,8 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             show_filler_tags=show_filler,
             show_recap_tags=show_recap,
             pending_episode_flags=pending_episode_flags,
+            afl_types=afl_types,
+            skip_options=episode_skips,
             art_patterns=art_patterns,
             art_ids=art_ids,
             loop=run_loop,
@@ -475,8 +483,10 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
                 if next_airing_hdr:
                     dynamic_headers.append(next_airing_hdr)
 
-        if show_filler:
-            filler_arc_hdr = build_filler_arc_header(anizp_data, watched_progress=watched_progress, mal_id=mal_id)
+        if show_filler and not episode_skips.filler:
+            filler_arc_hdr = build_filler_arc_header(
+                anizp_data, watched_progress=watched_progress, mal_id=mal_id, afl_types=afl_types,
+            )
             if filler_arc_hdr:
                 dynamic_headers.append(filler_arc_hdr)
 
@@ -485,7 +495,7 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             curr_desc = meta.get("description", "")
             meta["description"] = f"{header_text}\n\n{curr_desc}" if curr_desc else header_text
 
-        has_personalized = bool(notice or dynamic_headers or (show_watched and watched_progress > 0))
+        has_personalized = bool(episode_skips.any or notice or dynamic_headers or (show_watched and watched_progress > 0))
         if has_personalized:
             cache_max_age, cache_stale = 60, 120
         elif degraded or pending_episode_flags:

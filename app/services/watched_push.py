@@ -11,6 +11,7 @@ from app.services import nuvio_watched_push, stremio_watched_push
 from app.services.db.playback_grants import PROVIDERS, LinkConflict, account_lock, exact_user, expire, grants, selector
 from app.services.db.watched_push_state import checkpoint, consent_scope, read_state
 from app.services.db.write_leases import claim_write_lease, release_write_lease, renew_write_lease
+from app.services.episode_skip import skip_options
 from app.services.recommendations.history import _date, _id, fetch_tracker_shows
 from app.services.watched_titles import MAX_EPISODES, PushResult, pending_titles, project_watched_titles, warm_metadata
 from config import Config
@@ -178,11 +179,22 @@ async def _sync(provider: str, grant: dict, mode: str, result: PushResult, befor
     result.partial |= bool(deferred)
     pending = pending_titles(titles, saved)
     result.titles = len(pending)
+    engine_options = {}
+    guard = before_write
+    if provider == "stremio":
+        options = skip_options(user)
+        engine_options["options"] = options
+        if not options.any and any(title.kind == "series" for title, _ in pending):
+            def guard():
+                before_write()
+                if skip_options(exact_user(uid)).any:
+                    raise LinkConflict()
+
     def save(confirmed):
-        before_write()
+        guard()
         checkpoint(provider, grant, import_token, confirmed)
 
-    await _ENGINES[provider](grant, pending, before_write=before_write, checkpoint=save, result=result)
+    await _ENGINES[provider](grant, pending, before_write=guard, checkpoint=save, result=result, **engine_options)
 
 
 def _finish(provider: str, grant: dict, mode: str, result: PushResult, status: str) -> None:
@@ -200,9 +212,13 @@ def _finish(provider: str, grant: dict, mode: str, result: PushResult, status: s
                 "written": result.written, "skipped_foreign": result.skipped_foreign, "titles": result.titles,
             },
         }
+        if result.skipped_hidden_episodes:
+            fields["watched_sync_counts"]["skipped_hidden_episodes"] = len(result.skipped_hidden_episodes)
         unset = {}
         if mode == "events" and not result.retry:
             for kitsu_id, entry in grant.get("watched_events", {}).items():
+                if kitsu_id in result.skipped_hidden_episodes:
+                    continue
                 if current.get("watched_events", {}).get(kitsu_id, {}).get("token") == entry["token"]:
                     unset[f"watched_events.{kitsu_id}"] = ""
         if current.get("watched_request") == grant.get("watched_request"):
@@ -218,8 +234,13 @@ def _finish(provider: str, grant: dict, mode: str, result: PushResult, status: s
                     unset["watched_full"] = ""
                 if mode in ("full", "poll"):
                     fields["watched_poll_at"] = now + POLL_INTERVAL
-                if any(f"watched_events.{key}" not in unset for key in current.get("watched_events", {})):
+                remaining_events = {
+                    key for key in current.get("watched_events", {}) if f"watched_events.{key}" not in unset
+                }
+                if remaining_events - result.skipped_hidden_episodes:
                     fields["watched_due_at"] = now
+                elif remaining_events:
+                    fields["watched_due_at"] = now + POLL_INTERVAL
                 else:
                     unset["watched_due_at"] = ""
         update = {"$set": fields}
@@ -289,9 +310,10 @@ async def _run_claimed(uid: str, provider: str, key: str, owner: str) -> None:
     if status == "failed" and not result.retry:
         expire(provider, grant)
     logger.info(
-        "Watched sync provider=%s uid_ref=%s status=%s titles=%d written=%d skipped_foreign=%d duration_ms=%d",
+        "Watched sync provider=%s uid_ref=%s status=%s titles=%d written=%d skipped_foreign=%d skipped_hidden_episodes=%d duration_ms=%d",
         provider, uid.removeprefix("stremio_").removeprefix("nuvio_")[:4], status,
-        result.titles, result.written, result.skipped_foreign, (monotonic() - started) * 1000,
+        result.titles, result.written, result.skipped_foreign, len(result.skipped_hidden_episodes),
+        (monotonic() - started) * 1000,
     )
 
 
