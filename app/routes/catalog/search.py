@@ -6,6 +6,7 @@ from app.lib.id_resolver import kitsu_id_from_kitsu_mappings
 from app.lib.id_resolver.resolvers import gather_within
 from app.lib.log import get_logger
 from app.routes.catalog.formatting import format_catalog_metas_async, get_anilist_title, get_kitsu_title
+from app.routes.catalog.sorting.content_filters import anilist_start_date, anilist_tags, apply_content_filters
 from app.routes.catalog.sorting.dubs import apply_catalog_dub_filter
 from app.routes.catalog.sorting.preferences import get_catalog_sorting, is_catalog_shuffle_enabled, resolve_title_lang
 from app.routes.catalog.sorting.sorter import sort_watchlist_items
@@ -21,6 +22,7 @@ async def _process_search_metas(raw_metas, user, catalog_id, filters):
         return []
     metas = list(raw_metas)
     metas = await apply_catalog_dub_filter(metas, user, catalog_id)
+    metas = await apply_content_filters(metas, user, catalog_id, context="search")
     is_custom_sort, sort_by, sort_order = get_catalog_sorting(user, catalog_id, "watching", url_filters=filters)
     if is_custom_sort and sort_by != "default":
         metas = sort_watchlist_items(metas, sort_by, sort_order, tracker_type="stremio", title_lang=resolve_title_lang(user))
@@ -161,6 +163,8 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
                         "year": year_val,
                         "date_val": date_val,
                         "release_date": start_date,
+                        "status": attrs.get("status"),
+                        "start_date": start_date,
                         "releaseInfo": str(year_val) if year_val else None,
                         "episodes": ep_count,
                     }
@@ -180,13 +184,13 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
                   idMal
                   format
                   status
+                  genres
+                  tags { name rank }
                   description
                   isAdult
                   averageScore
                   seasonYear
-                  startDate {
-                    year
-                  }
+                  startDate { year month day }
                   episodes
                   title {
                     romaji
@@ -393,12 +397,16 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
                             "mal_id": mal_id,
                             "kitsu_id": kitsu_id,
                             "description": clean_desc,
+                            "status": m.get("status"),
+                            "start_date": anilist_start_date(m.get("startDate")),
+                            "genres": m.get("genres") or [],
+                            "tags": anilist_tags(m.get("tags")),
                             "ageRating": "R18" if m.get("isAdult") else None,
                             "nsfw": bool(m.get("isAdult")),
                             "score": round((m.get("averageScore") or 0) / 10.0, 1),
                             "year": (m.get("seasonYear") or (m.get("startDate") or {}).get("year") or 0),
-                            "date_val": ((m.get("startDate") or {}).get("year", 0) * 10000 + (m.get("startDate") or {}).get("month", 0) * 100 + (m.get("startDate") or {}).get("day", 0)) if (m.get("startDate") or {}).get("year") else ((m.get("seasonYear") or 0) * 10000),
-                            "release_date": f"{(m.get('startDate') or {}).get('year', 0):04d}-{(m.get('startDate') or {}).get('month', 0):02d}-{(m.get('startDate') or {}).get('day', 0):02d}" if (m.get("startDate") or {}).get("year") else (str(m.get("seasonYear")) if m.get("seasonYear") else ""),
+                            "date_val": ((m.get("startDate") or {}).get("year", 0) * 10000 + ((m.get("startDate") or {}).get("month") or 0) * 100 + ((m.get("startDate") or {}).get("day") or 0)) if (m.get("startDate") or {}).get("year") else ((m.get("seasonYear") or 0) * 10000),
+                            "release_date": f"{(m.get('startDate') or {}).get('year', 0):04d}-{((m.get('startDate') or {}).get('month') or 0):02d}-{((m.get('startDate') or {}).get('day') or 0):02d}" if (m.get("startDate") or {}).get("year") else (str(m.get("seasonYear")) if m.get("seasonYear") else ""),
                             "releaseInfo": str(m.get("seasonYear") or (m.get("startDate") or {}).get("year")) if (m.get("seasonYear") or (m.get("startDate") or {}).get("year")) else None,
                             "episodes": m.get("episodes") or 0,
                         }

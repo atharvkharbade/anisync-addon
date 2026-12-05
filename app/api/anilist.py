@@ -446,6 +446,7 @@ query ($userName: String) {
           format
           description
           genres
+          tags { name rank }
           isAdult
           status
           averageScore
@@ -507,6 +508,7 @@ query (
       format
       description
       genres
+      tags { name rank }
       isAdult
       status
       averageScore

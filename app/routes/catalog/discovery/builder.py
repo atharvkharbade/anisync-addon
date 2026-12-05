@@ -6,6 +6,7 @@ from app.api import anilist as anilist_api
 from app.lib.id_resolver import bulk_resolve_to_kitsu, kitsu_id_from_kitsu_mappings
 from app.lib.id_resolver.resolvers import gather_within
 from app.lib.log import get_logger
+from app.routes.catalog.sorting.content_filters import anilist_start_date, anilist_tags
 from app.services.db import db
 
 from .constants import build_anilist_discovery_query
@@ -110,6 +111,8 @@ def map_mal_ranking_to_metas(
                 "score": round(float(node.get("mean") or 0), 1),
                 "episodes": int(node.get("num_episodes") or 0),
                 "year": year,
+                "status": node.get("status"),
+                "start_date": start_date,
                 "airing_at": None,
                 "airing_day": None,
                 "is_today": False,
@@ -315,6 +318,9 @@ async def update_discovery_catalogs_cache() -> dict:
                     "anilist_id": al_id,
                     "description": clean_desc,
                     "genres": m.get("genres") or [],
+                    "status": m.get("status"),
+                    "start_date": anilist_start_date(m.get("startDate")),
+                    "tags": anilist_tags(m.get("tags")),
                     "score": round((m.get("averageScore") or 0) / 10, 1),
                     "episodes": m.get("episodes") or 0,
                     "year": (m.get("startDate") or {}).get("year") or m.get("seasonYear") or 0,
@@ -378,6 +384,8 @@ async def update_discovery_catalogs_cache() -> dict:
                     "anilist_id": None,
                     "description": clean_desc,
                     "genres": [g.get("name") for g in (j_item.get("genres") or []) if g.get("name")],
+                    "status": j_item.get("status"),
+                    "start_date": str((j_item.get("aired") or {}).get("from") or "").split("T", 1)[0],
                     "score": round(float(j_item.get("score") or 0), 1),
                     "episodes": j_item.get("episodes") or 0,
                     "year": int(j_item.get("year") or 0),
@@ -428,6 +436,8 @@ async def update_discovery_catalogs_cache() -> dict:
                     "anilist_id": None,
                     "description": clean_desc,
                     "genres": [],
+                    "status": attrs.get("status"),
+                    "start_date": attrs.get("startDate"),
                     "score": round(float(attrs.get("averageRating") or 0) / 10, 1),
                     "episodes": attrs.get("episodeCount") or 0,
                     "year": int((attrs.get("startDate") or "0000")[:4]) if attrs.get("startDate") else 0,
@@ -545,6 +555,8 @@ async def update_discovery_catalogs_cache() -> dict:
                     "anilist_id": None,
                     "description": (j_item.get("synopsis") or "")[:200],
                     "genres": [g.get("name") for g in (j_item.get("genres") or []) if g.get("name")],
+                    "status": j_item.get("status"),
+                    "start_date": str((j_item.get("aired") or {}).get("from") or "").split("T", 1)[0],
                     "score": round(float(j_item.get("score") or 0), 1),
                     "episodes": j_item.get("episodes") or 0,
                     "year": int(j_item.get("year") or 0),

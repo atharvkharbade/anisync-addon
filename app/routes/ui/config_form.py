@@ -8,6 +8,7 @@ from pymongo.errors import PyMongoError
 from quart import flash, has_request_context, redirect, request, session, url_for
 
 from app.lib.addon_url import manifest_url as build_manifest_url
+from app.lib.anilist_vocab import ANILIST_GENRE_SET, ANILIST_TAG_SET
 from app.lib.art_patterns import ART_PATTERN_FIELDS, validate_art_pattern
 from app.lib.catalog_defaults import DISCOVERY_CATALOG_IDS
 from app.lib.log import get_logger
@@ -26,6 +27,7 @@ from app.services.recommendations.slots import (
     slot_count,
 )
 from app.services.recommendations.themes import THEME_IDS, prune_theme_map, theme_count
+from app.services.tmdb import normalize_content_region
 
 from .validation import check_gemini_api_key_valid
 
@@ -77,6 +79,9 @@ _PREFERENCE_FIELDS = (
     "tracking_events_enabled", "tracking_events_revision", "tracking_events_threshold", "sync_unlisted",
     "enable_new_episodes_badge", "sort_by_new_episodes", "enable_catalogs", "enable_search", "rpdb_in_search",
     "show_filler_tags", "show_recap_tags", "hide_nsfw", "show_watched_tags", "show_tracking_in_synopsis", "show_airing_in_synopsis",
+    "hide_unreleased_series_catalogs", "hide_unreleased_series_search",
+    "hide_unreleased_movies_catalogs", "hide_unreleased_movies_search", "content_region",
+    "excluded_genres", "excluded_tags", "excluded_keywords",
     "title_language", "metadata_language", "metadata_provider", "meta_synopsis_provider", "meta_episodes_provider",
     "meta_poster_provider", "meta_backdrop_provider", "meta_artwork_provider", "meta_airing_provider",
     "rec_item_slots", "rec_theme_rows", "enable_recommendations", "recommendations_filter_watched",
@@ -423,6 +428,29 @@ async def handle_configure_form(loaded_user: dict, form):
         user["rpdb_in_search"] = form.get("rpdb_in_search") == "true"
     if "show_filler_tags" in form:
         user["show_filler_tags"] = form.get("show_filler_tags") == "true"
+    if "hide_unreleased_series_catalogs" in form:
+        user["hide_unreleased_series_catalogs"] = form.get("hide_unreleased_series_catalogs") == "true"
+    if "hide_unreleased_series_search" in form:
+        user["hide_unreleased_series_search"] = form.get("hide_unreleased_series_search") == "true"
+    if "hide_unreleased_movies_catalogs" in form:
+        user["hide_unreleased_movies_catalogs"] = form.get("hide_unreleased_movies_catalogs") == "true"
+    if "hide_unreleased_movies_search" in form:
+        user["hide_unreleased_movies_search"] = form.get("hide_unreleased_movies_search") == "true"
+    if "content_region" in form:
+        user["content_region"] = normalize_content_region(form.get("content_region"))
+    if form.get("excluded_genres__present") == "1" or "excluded_genres" in form:
+        user["excluded_genres"] = list(dict.fromkeys(value for value in form.getlist("excluded_genres") if value in ANILIST_GENRE_SET))
+    if form.get("excluded_tags__present") == "1" or "excluded_tags" in form:
+        user["excluded_tags"] = list(dict.fromkeys(value for value in form.getlist("excluded_tags") if value in ANILIST_TAG_SET))
+    if form.get("excluded_keywords__present") == "1" or "excluded_keywords" in form:
+        words = {}
+        for value in form.get("excluded_keywords", "").split(","):
+            word = value.strip()
+            if 2 <= len(word) <= 40:
+                words.setdefault(word.casefold(), word)
+                if len(words) == 30:
+                    break
+        user["excluded_keywords"] = list(words.values())
     if "show_recap_tags" in form:
         user["show_recap_tags"] = form.get("show_recap_tags") == "true"
     if "hide_nsfw" in form:

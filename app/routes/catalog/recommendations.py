@@ -5,6 +5,7 @@ from quart import request
 from app.routes.catalog.formatting import format_catalog_metas_async
 from app.routes.catalog.sorting import (
     apply_catalog_dub_filter,
+    apply_content_filters,
     get_catalog_sorting,
     is_catalog_shuffle_enabled,
     resolve_title_lang,
@@ -42,9 +43,13 @@ async def handle_recommendations_catalog(user, user_id, catalog_type, catalog_id
     is_preview = bool(request.args.get("preview") or request.args.get("limit"))
     enabled = user.get("enable_recommendations", False) and not user.get("is_guest")
 
+    pending = {}
+
     async def respond(metas):
         if private:
             return await respond_private_recommendations(metas)
+        if pending:
+            return await respond_with({"metas": metas}, max_age=300, stale_while_revalidate=600)
         if not metas:
             return await respond_with({"metas": []})
         return await respond_with({"metas": metas}, max_age=3600, stale_while_revalidate=7200)
@@ -108,7 +113,9 @@ async def handle_recommendations_catalog(user, user_id, catalog_type, catalog_id
     count = len(metas)
     if not alias_union:
         metas = await apply_catalog_dub_filter(metas, user, catalog_id)
-    if enabled and catalog_id == "anisync_rec" and len(metas) != count:
+    dub_filtered = len(metas) != count
+    metas = await apply_content_filters(metas, user, catalog_id, context="catalog", pending=pending)
+    if enabled and catalog_id == "anisync_rec" and dub_filtered:
         metas = diverse_top_picks(metas, [])
 
     # Apply Custom Sorting for Recommendation Catalogs if enabled

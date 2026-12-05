@@ -260,6 +260,15 @@
         if (showRecap && showRecapVal) showRecapVal.value = showRecap.checked ? 'true' : 'false';
         if (showFiller && showFillerVal) showFillerVal.value = showFiller.checked ? 'true' : 'false';
 
+        for (const field of [
+            'hide_unreleased_series_catalogs', 'hide_unreleased_series_search',
+            'hide_unreleased_movies_catalogs', 'hide_unreleased_movies_search',
+        ]) {
+            const input = document.getElementById(field);
+            const value = document.getElementById(field + '_val');
+            if (input && value) value.value = input.checked ? 'true' : 'false';
+        }
+
         const hideNsfw = document.getElementById('hide_nsfw');
         const hideNsfwVal = document.getElementById('hide_nsfw_val');
         if (hideNsfw && hideNsfwVal) hideNsfwVal.value = hideNsfw.checked ? 'true' : 'false';
@@ -347,6 +356,10 @@
 // Preserve the legacy wire order while sections are laid out independently.
 const preferenceFieldOrder = new Map([
     'tracking_events_threshold',
+    'hide_unreleased_series_catalogs', 'hide_unreleased_series_search',
+    'hide_unreleased_movies_catalogs', 'hide_unreleased_movies_search', 'content_region',
+    'excluded_genres__present', 'excluded_genres', 'excluded_tags__present', 'excluded_tags',
+    'excluded_keywords__present', 'excluded_keywords',
     'badge_style', 'poster_provider', 'rpdb_api_key', 'top_poster_key', 'custom_poster_pattern',
     'custom_background_pattern', 'custom_landscape_pattern', 'custom_logo_pattern', 'custom_thumbnail_pattern',
     'rec_item_slots', 'rec_theme_rows', 'rec_excluded_movie_genres__present', 'rec_excluded_movie_genres',

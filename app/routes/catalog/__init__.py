@@ -27,6 +27,7 @@ from app.routes.catalog.recommendations import handle_recommendations_catalog, r
 from app.routes.catalog.search import handle_search_catalog
 from app.routes.catalog.sorting import (
     apply_catalog_dub_filter,
+    apply_content_filters,
     extract_item_metadata_fields,
     get_catalog_sorting,
     is_catalog_dubbed_enabled,
@@ -230,6 +231,7 @@ __all__ = [
     "is_catalog_shuffle_enabled",
     "is_catalog_dubbed_enabled",
     "apply_catalog_dub_filter",
+    "apply_content_filters",
     "DISCOVERY_CAT_IDS",
     "update_discovery_catalogs_cache",
     "discovery_catalogs_loop",

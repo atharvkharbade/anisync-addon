@@ -8,6 +8,7 @@ from app.lib.log import get_logger
 from app.routes.catalog.formatting import format_catalog_metas_async
 from app.routes.catalog.sorting import (
     apply_catalog_dub_filter,
+    apply_content_filters,
     get_catalog_sorting,
     is_catalog_shuffle_enabled,
     resolve_title_lang,
@@ -149,6 +150,8 @@ async def handle_discovery_catalog(user, user_id, catalog_type, catalog_id, filt
 
     # Filter to only dubbed anime if user has enabled dubbed for this catalog or globally
     metas = await apply_catalog_dub_filter(metas, user, catalog_id)
+    pending = {}
+    metas = await apply_content_filters(metas, user, catalog_id, context="catalog", genre=genre, pending=pending)
 
     # Apply Custom Sorting for Discovery Catalogs if enabled
     is_custom_sort, sort_by, sort_order = get_catalog_sorting(user, catalog_id, "watching", url_filters=filters)
@@ -199,6 +202,6 @@ async def handle_discovery_catalog(user, user_id, catalog_type, catalog_id, filt
     formatted_metas = await format_catalog_metas_async(metas, user, catalog_type, catalog_id)
     return await respond_with(
         {"metas": formatted_metas},
-        max_age=3600,
-        stale_while_revalidate=7200,
+        max_age=300 if pending else 3600,
+        stale_while_revalidate=600 if pending else 7200,
     )

@@ -20,7 +20,9 @@ def build_anilist_discovery_query(cur_season: str, next_season: str, year: int, 
       averageScore
       popularity
       episodes
-      startDate {{ year }}
+      status
+      tags {{ name rank }}
+      startDate {{ year month day }}
       seasonYear
       title {{
         english

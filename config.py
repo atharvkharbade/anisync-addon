@@ -79,6 +79,8 @@ class Config:
     PROXY_RPDB = os.getenv("PROXY_RPDB", "")
     PROXY_FANART = os.getenv("PROXY_FANART", "")
     FANART_API_KEY = os.getenv("FANART_API_KEY", "")
+    TMDB_API_KEY = os.getenv("TMDB_API_KEY", "").strip()
+    TMDB_READ_TOKEN = os.getenv("TMDB_READ_TOKEN", "").strip()
     PROXY_TVDB = os.getenv("PROXY_TVDB", "")
     TVDB_API_KEY = os.getenv("TVDB_API_KEY", "")
     # DeepSeek chat model used for AI recommendations (overridable without a code change)

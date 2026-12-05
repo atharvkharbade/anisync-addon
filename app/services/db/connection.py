@@ -112,6 +112,7 @@ def init_indexes():
         db.get_collection("fribb_mappings").create_index("tmdb_id")
         db.get_collection("fribb_mappings").create_index("tmdb_tv_id")
         db.get_collection("fribb_mappings").create_index("tmdb_movie_id")
+        db.get_collection("tmdb_release_cache").create_index("tmdb_movie_id", unique=True)
         db.get_collection("jikan_cache").create_index([("mal_id", 1), ("episode", 1)])
         db.get_collection("jikan_cache").create_index("cached_at", expireAfterSeconds=168 * 3600)
 

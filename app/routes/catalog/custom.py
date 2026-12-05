@@ -33,12 +33,14 @@ from app.routes.catalog.formatting import (
 )
 from app.routes.catalog.sorting import (
     apply_catalog_dub_filter,
+    apply_content_filters,
     get_catalog_sorting,
     is_catalog_shuffle_enabled,
     resolve_title_lang,
     shuffle_catalog_items,
     sort_watchlist_items,
 )
+from app.routes.catalog.sorting.content_filters import anilist_start_date, anilist_tags
 from app.routes.utils import respond_with
 from app.services.db import db
 
@@ -446,6 +448,9 @@ async def _anilist_media_to_metas(media_items: list[dict]) -> list[dict]:
                 "anilist_id": al_id,
                 "isAdult": bool(m.get("isAdult")),
                 "genres": m.get("genres") or [],
+                "status": m.get("status"),
+                "start_date": anilist_start_date(m.get("startDate")),
+                "tags": anilist_tags(m.get("tags")),
                 "description": clean_desc,
                 "score": round((m.get("averageScore") or 0) / 10, 1),
                 "episodes": int(m.get("episodes") or 0),
@@ -613,12 +618,14 @@ async def handle_custom_catalog(user, user_id, catalog_type, catalog_id, filters
     if not entry:
         return await respond_with({"metas": []})
 
+    pending = {}
+
     async def respond(metas):
         if entry["kind"] == "mdblist":
             response = await respond_with({"metas": metas})
             response.headers["Cache-Control"] = "private, no-store"
             return response
-        return await respond_with({"metas": metas}, max_age=300 if metas else None, stale_while_revalidate=600)
+        return await respond_with({"metas": metas}, max_age=300 if metas or pending else None, stale_while_revalidate=600)
 
     try:
         offset = max(0, int(filters.get("skip", 0)))
@@ -648,6 +655,7 @@ async def handle_custom_catalog(user, user_id, catalog_type, catalog_id, filters
         metas = filter_adult_catalog_metas(metas)
 
     metas = await apply_catalog_dub_filter(metas, user, catalog_id)
+    metas = await apply_content_filters(metas, user, catalog_id, context="catalog", pending=pending)
 
     custom_sort, sort_by, sort_order = get_catalog_sorting(user, catalog_id, "discovery", url_filters=filters)
     if is_catalog_shuffle_enabled(user, catalog_id):
@@ -695,6 +703,7 @@ async def preview_custom_catalog(user: dict, payload: dict) -> tuple[dict, int]:
     catalog_id = payload.get("catalog_id")
     if any(entry["id"] == catalog_id for entry in user.get("custom_catalogs") or []):
         visible = await apply_catalog_dub_filter(visible, user, catalog_id)
+    visible = await apply_content_filters(visible, user, catalog_id, context="catalog")
 
     posters = []
     candidates = (

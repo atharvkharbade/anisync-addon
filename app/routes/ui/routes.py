@@ -358,9 +358,13 @@ async def configure(user_id: str = ""):
         ANILIST_SORTS,
         ANILIST_STATUSES,
     )
+    from app.services.tmdb import CONTENT_REGIONS, normalize_content_region
+
     resp = await make_response(
         await _render(
             "configure.html",
+            content_regions=CONTENT_REGIONS,
+            content_region=normalize_content_region(user.get("content_region")),
             user=configure_user,
             new_episode_badge_enabled=new_episode_badge_enabled(user),
             starter_eligible=starter_eligible,
