@@ -7,6 +7,7 @@ import httpx
 from app.lib.log import get_logger
 from app.services.db import db
 from app.services.http import get_client
+from config import Config
 
 logger = get_logger("catalog")
 
@@ -31,6 +32,7 @@ DB_TTL_DAYS = 1
 
 # Memory cache: language -> (cached_at_timestamp, set_of_mal_ids)
 _MEMORY_DUB_CACHE: dict[str, tuple[float, set[int]]] = {}
+_SCHEDULE_DUB_CACHE: tuple[float, set[int]] | None = None
 
 # Ensure MongoDB indexes
 try:
@@ -77,6 +79,28 @@ async def get_dubbed_mal_ids(language: str = "english", force_refresh: bool = Fa
     When force_refresh is True, bypasses cache to fetch fresh upstream data.
     """
     lang = normalize_dub_language(language)
+    ids = await _get_mydublist_ids(lang, force_refresh)
+    if lang == "english" and Config.ANIMESCHEDULE_TOKEN:
+        ids = ids | await asyncio.to_thread(_schedule_dub_ids)
+    return ids
+
+
+def _schedule_dub_ids() -> set[int]:
+    global _SCHEDULE_DUB_CACHE
+    now = time.monotonic()
+    cached = _SCHEDULE_DUB_CACHE
+    if cached is not None and now - cached[0] < MEMORY_TTL_SECONDS:
+        return cached[1]
+    try:
+        ids = set(db.animeschedule_dub_ids.distinct("mal_id"))
+    except Exception as exc:
+        logger.warning("Could not read AnimeSchedule dub IDs: %s", type(exc).__name__)
+        return cached[1] if cached is not None else set()
+    _SCHEDULE_DUB_CACHE = (now, ids)
+    return ids
+
+
+async def _get_mydublist_ids(lang: str, force_refresh: bool) -> set[int]:
     now_ts = time.time()
 
     # 1. In-memory check (skipped on force_refresh)
@@ -138,7 +162,7 @@ async def get_dubbed_mal_ids(language: str = "english", force_refresh: bool = Fa
             logger.info("Fetched and cached %d %s dubbed anime from MyDubList", len(mal_ids), lang)
             return id_set
         else:
-            logger.warning("MyDubList returned status %s for language %s", resp.status_code, lang)
+            logger.warning("MyDubList returned status %s for language %s", getattr(resp, "status_code", None), lang)
     except Exception as exc:
         logger.warning("Failed to fetch MyDubList for %s: %s", lang, type(exc).__name__)
 

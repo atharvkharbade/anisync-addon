@@ -11,6 +11,7 @@ from app.lib.addon_url import manifest_url as build_manifest_url
 from app.lib.anilist_vocab import ANILIST_GENRE_SET, ANILIST_TAG_SET
 from app.lib.art_patterns import ART_PATTERN_FIELDS, validate_art_pattern
 from app.lib.catalog_defaults import DISCOVERY_CATALOG_IDS
+from app.lib.episode_release import normalize_release_time_source
 from app.lib.log import get_logger
 from app.routes.catalog.sorting import get_allowed_sorts_for_catalog
 from app.services.db import invalidate_user_watchlist_cache, users_collection
@@ -81,7 +82,7 @@ _PREFERENCE_FIELDS = (
     "skip_filler_episodes", "skip_mixed_episodes", "skip_recap_episodes",
     "show_filler_tags", "show_recap_tags", "hide_nsfw", "show_watched_tags", "show_tracking_in_synopsis", "show_airing_in_synopsis",
     "hide_unreleased_series_catalogs", "hide_unreleased_series_search",
-    "hide_unreleased_movies_catalogs", "hide_unreleased_movies_search", "content_region",
+    "hide_unreleased_movies_catalogs", "hide_unreleased_movies_search", "content_region", "release_time_source",
     "excluded_genres", "excluded_tags", "excluded_keywords",
     "title_language", "metadata_language", "metadata_provider", "meta_synopsis_provider", "meta_episodes_provider",
     "meta_poster_provider", "meta_backdrop_provider", "meta_artwork_provider", "meta_airing_provider",
@@ -437,6 +438,8 @@ async def handle_configure_form(loaded_user: dict, form):
         user["hide_unreleased_movies_catalogs"] = form.get("hide_unreleased_movies_catalogs") == "true"
     if "hide_unreleased_movies_search" in form:
         user["hide_unreleased_movies_search"] = form.get("hide_unreleased_movies_search") == "true"
+    if "release_time_source" in form:
+        user["release_time_source"] = normalize_release_time_source(form.get("release_time_source"))
     if "content_region" in form:
         user["content_region"] = normalize_content_region(form.get("content_region"))
     if form.get("excluded_genres__present") == "1" or "excluded_genres" in form:

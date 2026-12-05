@@ -56,10 +56,11 @@ def create_app() -> App:
     push_sweep = None
     watched_sweep = None
     afl_sweep = None
+    schedule_sweep = None
 
     @app_.before_serving
     async def startup():
-        nonlocal event_sweep, push_sweep, watched_sweep, afl_sweep
+        nonlocal event_sweep, push_sweep, watched_sweep, afl_sweep, schedule_sweep
         # The CLI configures worker logging before importing run:app. Reapply at
         # startup for launchers which configure uvicorn after importing the app.
         setup_logging()
@@ -121,9 +122,14 @@ def create_app() -> App:
 
         afl_sweep = asyncio.create_task(refresh_afl_loop())
 
+        if Config.ANIMESCHEDULE_TOKEN:
+            from app.services.animeschedule import refresh_animeschedule_loop
+
+            schedule_sweep = asyncio.create_task(refresh_animeschedule_loop())
+
     @app_.after_serving
     async def shutdown():
-        sweeps = [task for task in (event_sweep, push_sweep, watched_sweep, afl_sweep) if task]
+        sweeps = [task for task in (event_sweep, push_sweep, watched_sweep, afl_sweep, schedule_sweep) if task]
         for task in sweeps:
             task.cancel()
         if sweeps:

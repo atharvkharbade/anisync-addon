@@ -80,6 +80,7 @@ class Config:
     PROXY_FANART = os.getenv("PROXY_FANART", "")
     FANART_API_KEY = os.getenv("FANART_API_KEY", "")
     TMDB_API_KEY = os.getenv("TMDB_API_KEY", "").strip()
+    ANIMESCHEDULE_TOKEN = os.getenv("ANIMESCHEDULE_TOKEN", "").strip()
     TMDB_READ_TOKEN = os.getenv("TMDB_READ_TOKEN", "").strip()
     PROXY_TVDB = os.getenv("PROXY_TVDB", "")
     TVDB_API_KEY = os.getenv("TVDB_API_KEY", "")

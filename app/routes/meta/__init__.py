@@ -9,9 +9,10 @@ from app.lib.log import get_logger
 from app.lib.meta_providers import get_effective_meta_providers
 from app.routes.install_access import NOTICE_CATALOG, NOTICE_ID, reinstall_meta, resolve_install
 from app.routes.utils import is_valid_user_id, rate_limit, respond_with
+from app.services.animeschedule import get_episode_schedule
 from app.services.episode_skip import skip_options
 from app.services.filler_list import get_afl_episode_types
-from config import kitsu_login_enabled
+from config import Config, kitsu_login_enabled
 
 from .fetchers import (
     apply_metadata_provider_override,
@@ -391,6 +392,14 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
         else:
             tvdb_episodes = tvdb_eps_res if isinstance(tvdb_eps_res, list) else []
 
+        schedule_eligible = bool(
+            Config.ANIMESCHEDULE_TOKEN and mal_id and (
+                k_status in {"current", "upcoming", "releasing", "unreleased", "not_yet_released"}
+                or (al_data_override or {}).get("status") in {"RELEASING", "NOT_YET_RELEASED"}
+            )
+        )
+        episode_schedule = await asyncio.to_thread(get_episode_schedule, mal_id) if schedule_eligible else []
+
         # Offload CPU-bound mapping to worker threads
         run_loop = asyncio.get_running_loop()
         pending_episode_flags = set()
@@ -407,6 +416,8 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             show_recap_tags=show_recap,
             pending_episode_flags=pending_episode_flags,
             afl_types=afl_types,
+            episode_schedule=episode_schedule,
+            release_time_source=user.get("release_time_source"),
             skip_options=episode_skips,
             art_patterns=art_patterns,
             art_ids=art_ids,
@@ -500,6 +511,8 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             cache_max_age, cache_stale = 60, 120
         elif degraded or pending_episode_flags:
             cache_max_age, cache_stale = 300, 600
+        elif schedule_eligible:
+            cache_max_age, cache_stale = 3600, 600
         else:
             cache_max_age, cache_stale = 86400, 604800
         from .stremio import unescape_meta_text

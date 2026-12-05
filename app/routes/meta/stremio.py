@@ -4,6 +4,7 @@ import re
 from datetime import UTC, date, datetime
 
 from app.lib.art_patterns import entry_art_season, fill_art_pattern
+from app.lib.episode_release import ReleaseDate, normalize_release_time_source, schedule_overrides
 from app.lib.languages import get_anizp_language_key, normalize_metadata_language
 from app.lib.meta_providers import pick_backdrop
 from app.services.episode_skip import SkipOptions, is_hidden
@@ -59,6 +60,24 @@ def _normalize_iso_released(val) -> str | None:
     if dt.tzinfo is not None:
         dt = dt.astimezone(UTC)
     return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _episode_release_date(fallback: str | None, air_date_utc: str | None) -> ReleaseDate | None:
+    normalized = _normalize_iso_released(fallback)
+    try:
+        baseline = datetime.fromisoformat(normalized) if normalized else None
+    except ValueError:
+        baseline = None
+    if isinstance(air_date_utc, str) and "T" in air_date_utc:
+        try:
+            exact = datetime.fromisoformat(air_date_utc)
+            if exact.tzinfo and exact.year > 1:
+                exact = exact.astimezone(UTC)
+                if baseline is None or abs((exact.date() - baseline.date()).days) <= 1:
+                    return ReleaseDate(exact, original=_normalize_iso_released(air_date_utc))
+        except (ValueError, OverflowError):
+            pass
+    return ReleaseDate(baseline, False, normalized) if baseline else None
 
 
 def _parse_date(value) -> date | None:
@@ -425,6 +444,8 @@ def map_kitsu_to_stremio(
     skip_options: SkipOptions | None = None,
     art_patterns: dict | None = None,
     art_ids: dict | None = None,
+    episode_schedule: list[dict] | None = None,
+    release_time_source: str | None = None,
 ) -> dict:
     data = kitsu_data.get("data", {})
     if not data:
@@ -682,7 +703,49 @@ def map_kitsu_to_stremio(
             else:
                 allow_season_one_fallback = {season for season, _ in tvdb_by_se} == {1}
 
-        last_valid_ep_date = None
+        episode_context = {}
+        baseline_dates = {}
+        for ep_num in range(1, total_ep + 1):
+            anizp_ep = anizp_episodes.get(str(ep_num)) or {}
+            attrs = kitsu_ep_map.get(ep_num, {}).get("attributes", {})
+            # Determine season for this specific episode (falling back to show-level detected_season)
+            ep_season = None
+            if anizp_ep.get("seasonNumber") is not None:
+                try:
+                    s_candidate = int(anizp_ep["seasonNumber"])
+                    if s_candidate > 0:
+                        ep_season = s_candidate
+                except (ValueError, TypeError):
+                    pass
+            if ep_season is None:
+                ep_season = detected_season
+
+            # Match Cinemeta episode thumbnail and release date safely
+            cinemeta_thumb = None
+            cin_released = None
+            if cinemeta_ep_thumbs or cinemeta_ep_released:
+                if ep_season is not None:
+                    cinemeta_thumb = cinemeta_ep_thumbs.get((ep_season, ep_num))
+                    cin_released = cinemeta_ep_released.get((ep_season, ep_num))
+                elif not is_likely_sequel and cin_seasons == {1}:
+                    # Only fall back to Season 1 if Cinemeta has ONLY 1 season and start years align
+                    if anime_start_year is None or (cin_s1_year and abs(anime_start_year - cin_s1_year) <= 1):
+                        cinemeta_thumb = cinemeta_ep_thumbs.get((1, ep_num))
+                        cin_released = cinemeta_ep_released.get((1, ep_num))
+
+            episode_context[ep_num] = (ep_season, cinemeta_thumb)
+            baseline_dates[ep_num] = _episode_release_date(
+                attrs.get("airdate") or anizp_ep.get("airdate") or cin_released,
+                anizp_ep.get("airDateUtc"),
+            )
+
+        now = datetime.now(UTC)
+        releases = schedule_overrides(
+            episode_schedule or (), baseline_dates, normalize_release_time_source(release_time_source), now,
+        ) if episode_schedule else {}
+        unreleased = anime_status in {"upcoming", "unreleased", "not_yet_released"}
+        now_release = ReleaseDate(now)
+        last_release = None
         hide_options = skip_options if skip_options and total_ep > 1 else SkipOptions()
         need_recap = show_recap_tags or hide_options.recap
         hidden_numbers = set()
@@ -724,17 +787,7 @@ def map_kitsu_to_stremio(
                     or f"Episode {ep_num}"
                 )
 
-            # Determine season for this specific episode (falling back to show-level detected_season)
-            ep_season = None
-            if anizp_ep.get("seasonNumber") is not None:
-                try:
-                    s_candidate = int(anizp_ep["seasonNumber"])
-                    if s_candidate > 0:
-                        ep_season = s_candidate
-                except (ValueError, TypeError):
-                    pass
-            if ep_season is None:
-                ep_season = detected_season
+            ep_season, cinemeta_thumb = episode_context[ep_num]
 
             tvdb_ep = _match_tvdb_episode(
                 anizp_ep,
@@ -748,58 +801,25 @@ def map_kitsu_to_stremio(
                 episode_airdate=attrs.get("airdate") or anizp_ep.get("airdate"),
             )
 
-            # Match Cinemeta episode thumbnail and release date safely
-            cinemeta_thumb = None
-            cin_released = None
-            if cinemeta_ep_thumbs or cinemeta_ep_released:
-                if ep_season is not None:
-                    cinemeta_thumb = cinemeta_ep_thumbs.get((ep_season, ep_num))
-                    cin_released = cinemeta_ep_released.get((ep_season, ep_num))
-                elif not is_likely_sequel and cin_seasons == {1}:
-                    # Only fall back to Season 1 if Cinemeta has ONLY 1 season and start years align
-                    if anime_start_year is None or (cin_s1_year and abs(anime_start_year - cin_s1_year) <= 1):
-                        cinemeta_thumb = cinemeta_ep_thumbs.get((1, ep_num))
-                        cin_released = cinemeta_ep_released.get((1, ep_num))
+            release_date, delayed = releases.get(ep_num, (baseline_dates[ep_num], False))
+            if release_date and (
+                (anime_start_year and release_date.at.year < anime_start_year)
+                or (last_release and release_date.precedes(last_release))
+                or (unreleased and release_date.precedes(now_release))
+            ):
+                release_date = None
 
-            candidate_released = attrs.get("airdate") or anizp_ep.get("airdate") or cin_released
-
-            # Validate episode release date against anime start date and chronological ordering
-            released = None
-            normalized_released = _normalize_iso_released(candidate_released)
-            if normalized_released:
-                ep_date = datetime.strptime(normalized_released[:10], "%Y-%m-%d").date()
-                is_date_valid = True
-
-                # 1. Episode air date cannot precede the anime premiere year
-                if anime_start_year and ep_date.year < anime_start_year:
-                    is_date_valid = False
-
-                # 2. Monotonicity: episode N cannot air prior to episode N-1
-                if last_valid_ep_date and ep_date < last_valid_ep_date:
-                    is_date_valid = False
-
-                # 3. Unreleased anime status check: cannot have episodes in the past
-                if anime_status in ["unreleased", "not_yet_released"]:
-                    now_date = datetime.now(UTC).date()
-                    if ep_date < now_date:
-                        is_date_valid = False
-
-                if is_date_valid:
-                    released = normalized_released
-                    last_valid_ep_date = ep_date
+            released = release_date.isoformat() if release_date else None
+            if release_date and not delayed:
+                last_release = release_date
 
             # If the anime or episode is unreleased (air date in future), Cinemeta's Metahub
             # thumbnail link is pre-computed and guaranteed to 404 on Metahub/TMDB.
             # Suppress cinemeta_thumb so it falls back to backdrop (background) or real preview stills.
             if cinemeta_thumb:
-                if anime_status in ["unreleased", "not_yet_released"]:
+                if unreleased or (release_date and release_date.at.date() > now.date()):
                     cinemeta_thumb = None
-                elif released:
-                    ep_date = datetime.strptime(released[:10], "%Y-%m-%d").date()
-                    now_date = datetime.now(UTC).date()
-                    if ep_date > now_date:
-                        cinemeta_thumb = None
-                elif not released and is_likely_sequel:
+                elif release_date is None and (delayed or is_likely_sequel):
                     cinemeta_thumb = None
 
             if episodes_provider == "kitsu":
@@ -882,13 +902,16 @@ def map_kitsu_to_stremio(
             if show_watched_tags and ep_num <= watched_progress:
                 ep_title = f"[Watched] {ep_title}"
 
+            delayed_without_date = delayed and released is None
+            if delayed_without_date:
+                ep_title = f"[Delayed] {ep_title}"
             videos.append(
                 {
                     "id": f"{video_base}:{ep_num}",
                     "title": ep_title,
                     "episode": ep_num,
                     "season": 1,
-                    "released": released,
+                    **({} if delayed_without_date else {"released": released}),
                     "overview": overview,
                     "thumbnail": thumbnail,
                 }
