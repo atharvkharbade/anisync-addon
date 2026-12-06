@@ -45,6 +45,8 @@ def build_user_manifest(user_id: str, user: dict | None, *, schedule_recommendat
 
     enable_search = user.get("enable_search", True)
     enable_discovery_catalogs = user.get("enable_discovery_catalogs", True if user.get("is_guest") else False)
+    has_custom_catalogs = bool(not user.get("is_guest") and (user.get("custom_catalogs") or []))
+    show_links = user.get("show_page_links", True) is not False
 
     user_manifest_data = MANIFEST.copy()
     resources = ["subtitles"]
@@ -53,7 +55,14 @@ def build_user_manifest(user_id: str, user: dict | None, *, schedule_recommendat
             {"name": name, "types": MANIFEST["types"].copy(), "idPrefixes": ["kitsu:", "mal:", "anilist:", "simkl:"]}
             for name in ("player", "library")
         )
-    if not enable_catalogs and not enable_search and not enable_recommendations and not enable_discovery_catalogs:
+    if (
+        not enable_catalogs
+        and not enable_search
+        and not enable_recommendations
+        and not enable_discovery_catalogs
+        and not has_custom_catalogs
+        and not show_links
+    ):
         user_manifest_data["catalogs"] = []
         user_manifest_data["resources"] = resources
         return user_manifest_data

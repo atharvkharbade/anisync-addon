@@ -30,6 +30,14 @@
                 ('mal', 'MyAnimeList')
             ]) }}
         </details>
+        {{ select_row('cast_source', 'Cast', 'Who\'s shown in the cast list. AniList and MyAnimeList show the Japanese voice actors with photos.', cast_source|default('anilist'), [
+            ('anilist', 'AniList'),
+            ('mal', 'MyAnimeList'),
+            ('kitsu', 'Kitsu'),
+            ('cinemeta', 'Cinemeta (English cast, for shows with an IMDb entry)'),
+            ('off', 'Off')
+        ]) }}
+        {{ preference_switch('show_page_links', 'Clickable genres, studios and people', 'Tap a genre, studio or voice actor on a show\'s page to see their other shows. Also adds a More like this link. Nuvio may not open these yet.', user.get('show_page_links', True)) }}
     </div>
 
     {% set cur_meta_lang = (cur_metadata_language|default(user.get('metadata_language', 'eng')) or 'eng')|lower %}

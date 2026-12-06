@@ -258,7 +258,7 @@
         const showRecap = document.getElementById('show_recap_tags');
         const showRecapVal = document.getElementById('show_recap_tags_val');
         if (showRecap && showRecapVal) showRecapVal.value = showRecap.checked ? 'true' : 'false';
-        for (const field of ['skip_filler_episodes', 'skip_mixed_episodes', 'skip_recap_episodes']) {
+        for (const field of ['skip_filler_episodes', 'skip_mixed_episodes', 'skip_recap_episodes', 'show_page_links']) {
             const input = document.getElementById(field);
             const value = document.getElementById(field + '_val');
             if (input && value) value.value = input.checked ? 'true' : 'false';
@@ -371,7 +371,7 @@ const preferenceFieldOrder = new Map([
     'rec_excluded_series_genres__present', 'rec_excluded_series_genres',
     'ai_provider', 'gemini_api_key', 'deepseek_api_key',
     'sorted_catalogs', 'cat_', 'metadata_provider', 'meta_synopsis_provider', 'meta_episodes_provider',
-    'meta_poster_provider', 'meta_backdrop_provider', 'fanart_personal_key', 'meta_airing_provider',
+    'meta_poster_provider', 'meta_backdrop_provider', 'fanart_personal_key', 'meta_airing_provider', 'cast_source',
     'title_language', 'metadata_language',
 ].map((name, index) => [name, index]));
 

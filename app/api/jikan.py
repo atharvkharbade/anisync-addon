@@ -91,6 +91,18 @@ async def get_anime_by_id(mal_id: int | str) -> Optional[Dict[str, Any]]:
     return res.get("data") if res else None
 
 
+async def get_anime_characters(mal_id: int | str) -> list[dict[str, Any]] | None:
+    """Fetch character and voice actor credits for an anime by MAL ID."""
+    res = await _jikan_request(f"/anime/{mal_id}/characters")
+    return res.get("data") if res else None
+
+
+async def get_person_full(person_id: int | str) -> dict[str, Any] | None:
+    """Fetch full person profile and anime credits by MAL person ID."""
+    res = await _jikan_request(f"/people/{person_id}/full")
+    return res.get("data") if res else None
+
+
 async def get_anime_episodes(mal_id: int | str, page: int = 1) -> Optional[List[Dict[str, Any]]]:
     """Fetch episode listing for anime by MAL ID."""
     res = await _jikan_request(f"/anime/{mal_id}/episodes", params={"page": page})

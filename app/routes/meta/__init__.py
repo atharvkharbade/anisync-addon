@@ -1,9 +1,12 @@
 import asyncio
 import time
 import urllib.parse
+from datetime import UTC, datetime, timedelta
 
-from quart import Blueprint
+from quart import Blueprint, has_request_context, request
 
+from app.lib.addon_url import meta_request_manifest_url
+from app.lib.episode_release import as_utc
 from app.lib.id_resolver import resolve, resolve_anilist_to_kitsu, resolve_mal_to_kitsu, resolve_simkl_to_kitsu
 from app.lib.log import get_logger
 from app.lib.meta_providers import get_effective_meta_providers
@@ -12,9 +15,17 @@ from app.routes.utils import is_valid_user_id, rate_limit, respond_with
 from app.services.animeschedule import get_episode_schedule
 from app.services.episode_skip import skip_options
 from app.services.filler_list import get_afl_episode_types
+from app.services.show_details import (
+    get_kitsu_cast,
+    get_mal_cast,
+    get_show_details,
+    normalize_cast_source,
+    valid_youtube_id,
+)
 from config import Config, kitsu_login_enabled
 
 from .fetchers import (
+    _stale_fetches,
     apply_metadata_provider_override,
     apply_provider_overrides,
     clean_imdb_id,
@@ -157,6 +168,8 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
         return mapped_mal, mapped_anilist, anizp_data, partial
 
     allow_nsfw = kitsu_login_enabled() and not (user.get("hide_nsfw", True) if user else True)
+    stale_flags = {"kitsu": False, "anizp": False}
+    stale_token = _stale_fetches.set(stale_flags)
     try:
         # The required Kitsu fetch may need an authenticated retry. Run enrichment alongside it
         # and keep enrichment on its shorter budget so it cannot consume Kitsu's time.
@@ -318,6 +331,37 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             timeout=_budget(3.0),
         )
 
+        cast_source = normalize_cast_source(user.get("cast_source") if user else None)
+        show_page_links = (user.get("show_page_links", True) is not False) if user else True
+        transport_url = (
+            meta_request_manifest_url(user, user_id, request.host if has_request_context() else None)
+            if show_page_links and user
+            else None
+        )
+        kitsu_trailer_id = valid_youtube_id(k_attrs.get("youtubeVideoId"))
+        need_al_details = bool(anilist_id or mal_id) and (
+            cast_source == "anilist" or show_page_links or not kitsu_trailer_id
+        )
+        need_mal_cast = bool(mal_id) and cast_source == "mal"
+        need_kitsu_cast = bool(kitsu_id) and cast_source == "kitsu"
+        is_finished_show = k_status == "finished"
+
+        details_coro = (
+            asyncio.wait_for(get_show_details(anilist_id, mal_id), timeout=_budget(2.5))
+            if need_al_details
+            else _noop(None)
+        )
+        mal_cast_coro = (
+            asyncio.wait_for(get_mal_cast(mal_id, is_finished=is_finished_show), timeout=_budget(2.5))
+            if need_mal_cast
+            else _noop(None)
+        )
+        kitsu_cast_coro = (
+            asyncio.wait_for(get_kitsu_cast(kitsu_id, is_finished=is_finished_show), timeout=_budget(2.5))
+            if need_kitsu_cast
+            else _noop(None)
+        )
+
         (
             cinemeta_res,
             fanart_res,
@@ -326,6 +370,9 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             tvdb_trans_res,
             tvdb_posters_res,
             tvdb_eps_res,
+            details_res,
+            mal_cast_res,
+            kitsu_cast_res,
         ) = await asyncio.gather(
             cinemeta_coro,
             fanart_coro,
@@ -334,13 +381,31 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             tvdb_trans_coro,
             tvdb_posters_coro,
             tvdb_eps_coro,
+            details_coro,
+            mal_cast_coro,
+            kitsu_cast_coro,
             return_exceptions=True,
         )
         if any(
             isinstance(r, TimeoutError)
-            for r in (cinemeta_res, fanart_res, tvdb_art_res, overrides_res, tvdb_trans_res, tvdb_posters_res, tvdb_eps_res)
+            for r in (
+                cinemeta_res, fanart_res, tvdb_art_res, overrides_res,
+                tvdb_trans_res, tvdb_posters_res, tvdb_eps_res,
+                details_res, mal_cast_res, kitsu_cast_res,
+            )
         ):
             degraded = True
+
+        show_details = details_res if isinstance(details_res, dict) else None
+        if isinstance(show_details, dict) and show_details.get("degraded"):
+            degraded = True
+        if isinstance(kitsu_cast_res, dict) and kitsu_cast_res.get("degraded"):
+            degraded = True
+        cast_items = None
+        if need_mal_cast and isinstance(mal_cast_res, list):
+            cast_items = mal_cast_res
+        elif need_kitsu_cast and isinstance(kitsu_cast_res, dict):
+            cast_items = kitsu_cast_res.get("characters")
 
         if isinstance(cinemeta_res, Exception):
             logger.warning("Failed to fetch Cinemeta metadata in handle_meta: %s", type(cinemeta_res).__name__)
@@ -403,6 +468,7 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
         # Offload CPU-bound mapping to worker threads
         run_loop = asyncio.get_running_loop()
         pending_episode_flags = set()
+        release_times: list[datetime] = []
         afl_types = None
         if mal_id and (show_filler or episode_skips.filler or episode_skips.mixed):
             afl_types = await asyncio.to_thread(get_afl_episode_types, mal_id)
@@ -418,6 +484,13 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             afl_types=afl_types,
             episode_schedule=episode_schedule,
             release_time_source=user.get("release_time_source"),
+            release_times=release_times,
+            show_details=show_details,
+            cast_source=cast_source,
+            cast_items=cast_items,
+            mal_data=mal_data_override,
+            show_page_links=show_page_links,
+            transport_url=transport_url,
             skip_options=episode_skips,
             art_patterns=art_patterns,
             art_ids=art_ids,
@@ -506,15 +579,50 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             curr_desc = meta.get("description", "")
             meta["description"] = f"{header_text}\n\n{curr_desc}" if curr_desc else header_text
 
+        is_movie_page = media_type == "movie" or meta.get("type") == "movie"
+        is_airing_series = (not is_movie_page) and (
+            k_status in {"current", "releasing"} or (al_data_override or {}).get("status") == "RELEASING"
+        )
+        now_dt = datetime.now(UTC)
+        next_airing = None
+        last_aired = None
+        if not is_movie_page:
+            future_times = [as_utc(t) for t in release_times if as_utc(t) > now_dt]
+            al_airing_at = ((al_data_override or {}).get("nextAiringEpisode") or {}).get("airingAt")
+            if isinstance(al_airing_at, (int, float)) and al_airing_at > 0:
+                al_dt = datetime.fromtimestamp(al_airing_at, UTC)
+                if al_dt > now_dt:
+                    future_times.append(al_dt)
+            recent_cutoff = now_dt - timedelta(hours=2)
+            recent_times = [as_utc(t) for t in release_times if recent_cutoff <= as_utc(t) <= now_dt]
+            next_airing = min(future_times) if future_times else None
+            last_aired = max(recent_times) if recent_times else None
+
         has_personalized = bool(episode_skips.any or notice or dynamic_headers or (show_watched and watched_progress > 0))
         if has_personalized:
             cache_max_age, cache_stale = 60, 120
-        elif degraded or pending_episode_flags:
-            cache_max_age, cache_stale = 300, 600
-        elif schedule_eligible:
-            cache_max_age, cache_stale = 3600, 600
         else:
-            cache_max_age, cache_stale = 86400, 604800
+            if degraded or pending_episode_flags or stale_flags["anizp"]:
+                cache_max_age, cache_stale = 300, 600
+            elif schedule_eligible:
+                cache_max_age, cache_stale = 3600, 600
+            else:
+                cache_max_age, cache_stale = 86400, 604800
+
+            if not is_movie_page:
+                orig_max_age = cache_max_age
+                if is_airing_series:
+                    cache_max_age = min(cache_max_age, 1800)
+                if next_airing is not None:
+                    seconds_until = int(round((next_airing - now_dt).total_seconds()))
+                    cache_max_age = min(cache_max_age, max(60, seconds_until + 120))
+                if last_aired is not None:
+                    cache_max_age = min(cache_max_age, 300)
+                airtime_lowered = cache_max_age < orig_max_age
+                if stale_flags["kitsu"] and (is_airing_series or airtime_lowered):
+                    cache_max_age = min(cache_max_age, 300)
+                if cache_max_age < orig_max_age:
+                    cache_stale = min(cache_stale, 600)
         from .stremio import unescape_meta_text
 
         unescape_meta_text(meta)
@@ -522,6 +630,8 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
     except Exception:
         logger.exception("Could not build metadata")
         return await respond_with({"meta": {}})
+    finally:
+        _stale_fetches.reset(stale_token)
 
 
 __all__ = [

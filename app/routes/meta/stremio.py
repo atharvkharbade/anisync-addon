@@ -1,13 +1,16 @@
 import asyncio
 import html
 import re
+import urllib.parse
 from datetime import UTC, date, datetime
 
+from app.lib.anilist_vocab import ANILIST_GENRE_SET
 from app.lib.art_patterns import entry_art_season, fill_art_pattern
 from app.lib.episode_release import ReleaseDate, normalize_release_time_source, schedule_overrides
 from app.lib.languages import get_anizp_language_key, normalize_metadata_language
 from app.lib.meta_providers import pick_backdrop
 from app.services.episode_skip import SkipOptions, is_hidden
+from app.services.show_details import normalize_cast_source, valid_youtube_id
 
 from .fetchers import clean_imdb_id
 
@@ -446,6 +449,13 @@ def map_kitsu_to_stremio(
     art_ids: dict | None = None,
     episode_schedule: list[dict] | None = None,
     release_time_source: str | None = None,
+    release_times: list[datetime] | None = None,
+    show_details: dict | None = None,
+    cast_source: str | None = None,
+    cast_items: list[dict] | None = None,
+    mal_data: dict | None = None,
+    show_page_links: bool = False,
+    transport_url: str | None = None,
 ) -> dict:
     data = kitsu_data.get("data", {})
     if not data:
@@ -812,6 +822,8 @@ def map_kitsu_to_stremio(
             released = release_date.isoformat() if release_date else None
             if release_date and not delayed:
                 last_release = release_date
+            if release_times is not None and release_date and release_date.exact and not delayed:
+                release_times.append(release_date.at)
 
             # If the anime or episode is unreleased (air date in future), Cinemeta's Metahub
             # thumbnail link is pre-computed and guaranteed to 404 on Metahub/TMDB.
@@ -921,16 +933,106 @@ def map_kitsu_to_stremio(
             videos = [video for video in videos if video["episode"] not in hidden_numbers]
 
     genres = ["Anime"]
-    if cinemeta_data and cinemeta_data.get("genres"):
-        for g in cinemeta_data["genres"]:
-            if g not in genres:
-                genres.append(g)
+    raw_genres = (show_details.get("genres") if isinstance(show_details, dict) else None) or (
+        cinemeta_data.get("genres") if cinemeta_data else None
+    ) or []
+    for g in raw_genres:
+        if g and g not in genres:
+            genres.append(g)
 
+    enc_manifest = urllib.parse.quote(transport_url, safe="") if (show_page_links and transport_url) else None
+
+    def _search_link(name: str, category: str) -> dict:
+        return {
+            "name": name,
+            "category": category,
+            "url": f"stremio:///search?search={urllib.parse.quote(name, safe='')}",
+        }
+
+    def _person_link(name: str, category: str, person_id: str | None = None) -> dict:
+        if enc_manifest and person_id:
+            return {
+                "name": name,
+                "category": category,
+                "url": f"stremio:///discover/{enc_manifest}/anime/anisync_person?person={urllib.parse.quote(str(person_id), safe=':')}",
+            }
+        return _search_link(name, category)
+
+    cinemeta_cast_links = [
+        link for link in ((cinemeta_data or {}).get("links") or [])
+        if isinstance(link, dict) and link.get("category") == "Cast"
+    ]
+    cinemeta_app_cast = [{"name": link["name"]} for link in cinemeta_cast_links[:12] if link.get("name")]
+
+    norm_cast = normalize_cast_source(cast_source)
     links = []
-    if cinemeta_data and "links" in cinemeta_data:
-        for link in cinemeta_data["links"]:
-            if link.get("category") == "Cast":
-                links.append(link)
+    app_extras = {}
+
+    if enc_manifest:
+        for genre in genres:
+            if genre in ANILIST_GENRE_SET:
+                links.append({
+                    "name": genre,
+                    "category": "Genres",
+                    "url": f"stremio:///discover/{enc_manifest}/anime/anisync_genre?genre={urllib.parse.quote(genre, safe='')}",
+                })
+        for studio in (show_details or {}).get("studios") or []:
+            if isinstance(studio, dict) and studio.get("id") and studio.get("name"):
+                studio_val = f"al:{studio['id']}"
+                links.append({
+                    "name": studio["name"],
+                    "category": "Studios",
+                    "url": f"stremio:///discover/{enc_manifest}/anime/anisync_studio?studio={urllib.parse.quote(studio_val, safe=':')}",
+                })
+
+    if norm_cast == "cinemeta":
+        links.extend(cinemeta_cast_links)
+        if cinemeta_app_cast:
+            app_extras["cast"] = cinemeta_app_cast
+    elif norm_cast != "off":
+        raw_cast = (show_details.get("characters") if isinstance(show_details, dict) else None) if norm_cast == "anilist" else cast_items
+        valid_cast = [
+            c for c in (raw_cast or [])
+            if isinstance(c, dict) and isinstance(c.get("va_name"), str) and c["va_name"].strip()
+        ][:12]
+        if valid_cast:
+            app_extras["cast"] = [
+                {
+                    "name": c["va_name"].strip(),
+                    "character": c.get("character") or "",
+                    "photo": c.get("va_image"),
+                }
+                for c in valid_cast
+            ]
+            links.extend(_person_link(c["va_name"].strip(), "Cast", c.get("va_id")) for c in valid_cast)
+        else:
+            links.extend(cinemeta_cast_links)
+            if cinemeta_app_cast:
+                app_extras["cast"] = cinemeta_app_cast
+
+    staff = (show_details.get("staff") if isinstance(show_details, dict) else None) or []
+    directors = [s for s in staff if isinstance(s, dict) and s.get("role") == "Director" and s.get("name")]
+    writers = [s for s in staff if isinstance(s, dict) and s.get("role") == "Original Creator" and s.get("name")]
+    if directors:
+        app_extras["directors"] = [{"name": d["name"]} for d in directors]
+        links.extend(_person_link(d["name"], "Directors", f"al:{d['id']}" if d.get("id") else None) for d in directors)
+    if writers:
+        app_extras["writers"] = [{"name": w["name"]} for w in writers]
+        links.extend(_person_link(w["name"], "Writers", f"al:{w['id']}" if w.get("id") else None) for w in writers)
+
+    resolved_kitsu_id = str(data.get("id") or "").strip()
+    if enc_manifest and resolved_kitsu_id:
+        links.append({
+            "name": "More like this",
+            "category": "Similar",
+            "url": f"stremio:///discover/{enc_manifest}/{media_type}/anisync_similar?similar={urllib.parse.quote(f'kitsu:{resolved_kitsu_id}', safe=':')}",
+        })
+
+    trailer_id = (
+        valid_youtube_id(attributes.get("youtubeVideoId"))
+        or valid_youtube_id((show_details or {}).get("trailer") if isinstance(show_details, dict) else None)
+        or valid_youtube_id(((mal_data or {}).get("trailer") or {}).get("youtube_id"))
+    )
 
     meta_obj = {
         "id": meta_id,
@@ -944,6 +1046,11 @@ def map_kitsu_to_stremio(
         "genres": genres,
         "links": links,
     }
+    if trailer_id:
+        meta_obj["trailers"] = [{"source": trailer_id, "type": "Trailer"}]
+        meta_obj["trailerStreams"] = [{"title": "Trailer", "ytId": trailer_id}]
+    if app_extras:
+        meta_obj["app_extras"] = app_extras
     if release_info:
         meta_obj["releaseInfo"] = release_info
     if patterns:

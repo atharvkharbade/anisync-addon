@@ -1,3 +1,5 @@
+from copy import deepcopy
+
 from app.lib.catalog_defaults import DISCOVERY_CATALOG_IDS
 from app.services.db.kitsu_grants import KITSU_CATALOGS, get_kitsu_grant
 from app.services.recommendations.slots import (
@@ -250,6 +252,52 @@ CATALOGS = [
 
 REC_CATALOG_IDS = (*STATIC_REC_IDS, LEGACY_LIKED_ID, *SLOT_IDS, *THEME_IDS)
 
+SHOW_PAGE_CATALOGS = [
+    {
+        "type": "anime",
+        "id": "anisync_genre",
+        "name": "Genre",
+        "extra": [{"name": "genre", "isRequired": True}, {"name": "skip"}],
+        "extraSupported": ["genre", "skip"],
+        "extraRequired": ["genre"],
+    },
+    {
+        "type": "anime",
+        "id": "anisync_studio",
+        "name": "Studio",
+        "extra": [{"name": "studio", "isRequired": True}, {"name": "skip"}],
+        "extraSupported": ["studio", "skip"],
+        "extraRequired": ["studio"],
+    },
+    {
+        "type": "anime",
+        "id": "anisync_person",
+        "name": "People",
+        "extra": [{"name": "person", "isRequired": True}, {"name": "skip"}],
+        "extraSupported": ["person", "skip"],
+        "extraRequired": ["person"],
+    },
+    {
+        "type": "series",
+        "id": "anisync_similar",
+        "name": "More Like This",
+        "extra": [{"name": "similar", "isRequired": True}],
+        "extraSupported": ["similar"],
+        "extraRequired": ["similar"],
+        "idPrefixes": ["kitsu:", "mal:", "anilist:"],
+    },
+    {
+        "type": "movie",
+        "id": "anisync_similar",
+        "name": "More Like This",
+        "extra": [{"name": "similar", "isRequired": True}],
+        "extraSupported": ["similar"],
+        "extraRequired": ["similar"],
+        "idPrefixes": ["kitsu:", "mal:", "anilist:"],
+    },
+]
+SHOW_PAGE_CATALOG_IDS = frozenset(cat["id"] for cat in SHOW_PAGE_CATALOGS)
+
 def get_configured_catalog(cat: dict, catalog_configs: dict, catalog_shapes: dict, catalog_titles: dict, catalog_placements: dict) -> dict:
     c = cat.copy()
     cat_id = c.get("id")
@@ -359,9 +407,10 @@ def filter_user_catalogs(user: dict) -> list[dict]:
     enable_search = user.get("enable_search", True)
     enable_discovery_catalogs = user.get("enable_discovery_catalogs", True if user.get("is_guest") else False)
 
+    show_links = user.get("show_page_links", True) is not False
     has_custom_catalogs = bool(not user.get("is_guest") and (user.get("custom_catalogs") or []))
     if not enable_catalogs and not enable_search and not enable_recommendations and not enable_discovery_catalogs and not has_custom_catalogs:
-        return []
+        return [deepcopy(cat) for cat in SHOW_PAGE_CATALOGS] if show_links else []
 
     mal_enabled = user.get("mal_access_token") and user.get("mal_enabled", True)
     anilist_enabled = user.get("anilist_token") and user.get("anilist_enabled", True)
@@ -546,5 +595,8 @@ def filter_user_catalogs(user: dict) -> list[dict]:
             configured_cat = _configure(cat)
             if configured_cat is not None and configured_cat not in active_catalogs:
                 active_catalogs.append(configured_cat)
+
+    if show_links:
+        active_catalogs.extend(deepcopy(cat) for cat in SHOW_PAGE_CATALOGS)
 
     return active_catalogs

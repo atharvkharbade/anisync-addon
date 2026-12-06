@@ -11,6 +11,17 @@ def manifest_url(user: dict) -> str:
     return f"{Config.PROTOCOL}://{Config.REDIRECT_URL}/{key}/manifest.json"
 
 
+def meta_request_manifest_url(user: dict, user_id_segment: str, request_host: str | None) -> str:
+    """Return the install's manifest URL for the current request host if it is an allowed host."""
+    if isinstance(request_host, str) and request_host and user_id_segment:
+        hosts = (Config.REDIRECT_URL, *Config.ADDON_LEGACY_HOSTS)
+        allowed = {origin(f"{Config.PROTOCOL}://{host}") for host in hosts}
+        candidate = f"{Config.PROTOCOL}://{request_host}/{user_id_segment}/manifest.json"
+        if origin(candidate) in allowed and addon_url_key(candidate):
+            return candidate
+    return manifest_url(user)
+
+
 def addon_url_key(value, *, stremio_scheme: bool = False) -> str | None:
     if not isinstance(value, str) or not value or not value.isascii() or any(ord(c) < 33 for c in value):
         return None

@@ -174,6 +174,12 @@ def init_indexes():
         db.get_collection("anilist_meta_cache").create_index("anilist_id", unique=True)
         db.get_collection("anilist_meta_cache").create_index("expires_at", expireAfterSeconds=0)
 
+        db.get_collection("show_details_cache").create_index("key", unique=True)
+        db.get_collection("show_details_cache").create_index("expires_at", expireAfterSeconds=0)
+
+        db.get_collection("show_page_catalog_cache").create_index("key", unique=True)
+        db.get_collection("show_page_catalog_cache").create_index("expires_at", expireAfterSeconds=0)
+
         disc_col = db.get_collection("discovery_catalogs_cache")
         disc_indexes = disc_col.index_information()
         if "catalog_id_1" in disc_indexes:

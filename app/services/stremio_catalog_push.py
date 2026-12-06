@@ -9,6 +9,7 @@ from app.api import stremio
 from app.lib.addon_url import addon_url_key, manifest_url, owns_manifest_url
 from app.lib.log import get_logger
 from app.routes.manifest.builder import MANIFEST, build_user_manifest, filter_user_catalogs
+from app.routes.manifest.catalogs import SHOW_PAGE_CATALOG_IDS
 from app.services.db.connection import users_collection
 from app.services.db.install_links import (
     GENERATION,
@@ -42,6 +43,33 @@ def _matches(addon: dict, user: dict) -> bool:
     )
 
 
+def _resource_name(entry) -> str | None:
+    if isinstance(entry, str):
+        return entry
+    if isinstance(entry, dict):
+        return entry.get("name")
+    return None
+
+
+def _ensure_show_page_resources(manifest: dict, catalogs: list[dict]) -> list | None:
+    if not any(isinstance(c, dict) and c.get("id") in SHOW_PAGE_CATALOG_IDS for c in catalogs):
+        return None
+    installed = manifest.get("resources")
+    if installed is None:
+        return ["subtitles", "catalog", "meta"]
+    if not isinstance(installed, list):
+        return ["subtitles", "catalog", "meta"]
+    names = {_resource_name(item) for item in installed}
+    missing = [name for name in ("catalog", "meta") if name not in names]
+    if not missing:
+        return None
+    updated = list(installed)
+    insert_at = 1 if updated and _resource_name(updated[0]) == "subtitles" else 0
+    for offset, name in enumerate(missing):
+        updated.insert(insert_at + offset, name)
+    return updated
+
+
 async def _push(grant: dict, user: dict, catalogs: list[dict]) -> tuple[str, str | None]:
     key = grant["auth_key"]
     addons, last_modified = await stremio.addon_collection_get(key)
@@ -52,7 +80,8 @@ async def _push(grant: dict, user: dict, catalogs: list[dict]) -> tuple[str, str
     addon = addons[index]
     digest = _digest(catalogs)
     installed = addon["manifest"].get("catalogs")
-    if isinstance(installed, list) and _digest(installed) == digest:
+    updated_resources = _ensure_show_page_resources(addon["manifest"], catalogs)
+    if isinstance(installed, list) and _digest(installed) == digest and updated_resources is None:
         return "unchanged", None
 
     latest, latest_modified = await stremio.addon_collection_get(key)
@@ -63,7 +92,10 @@ async def _push(grant: dict, user: dict, catalogs: list[dict]) -> tuple[str, str
     }, {"_id": 1}):
         return "superseded", None
 
-    latest[index] = {**addon, "manifest": {**addon["manifest"], "catalogs": catalogs}}
+    new_manifest = {**addon["manifest"], "catalogs": catalogs}
+    if updated_resources is not None:
+        new_manifest["resources"] = updated_resources
+    latest[index] = {**addon, "manifest": new_manifest}
     await stremio.addon_collection_set(key, latest)
     return "pushed", digest
 

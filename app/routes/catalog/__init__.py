@@ -186,6 +186,14 @@ async def handle_catalog(user_id: str, catalog_type: str, catalog_id: str, extra
 
         return await handle_custom_catalog(user, canonical_uid, catalog_type, catalog_id, filters, extras)
 
+    # 9. Hidden Show-Page Catalogs
+    from app.routes.manifest.catalogs import SHOW_PAGE_CATALOG_IDS
+
+    if catalog_id in SHOW_PAGE_CATALOG_IDS:
+        from app.services.show_page_catalogs import handle_show_page_catalog
+
+        return await handle_show_page_catalog(user, canonical_uid, catalog_type, catalog_id, filters, extras)
+
     return await respond_with({"metas": []})
 
 
