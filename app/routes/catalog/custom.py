@@ -43,11 +43,18 @@ from app.routes.catalog.sorting import (
 from app.routes.catalog.sorting.content_filters import anilist_start_date, anilist_tags
 from app.routes.utils import respond_with
 from app.services.db import db
+from app.services.tmdb import normalize_content_region
+from app.services.tmdb_streaming import (
+    discover_tmdb_streaming_titles,
+    enrich_tmdb_metas_with_anilist,
+    get_tmdb_watch_providers,
+    has_tmdb_credentials,
+)
 
 logger = get_logger("catalog")
 
 CUSTOM_CATALOG_PREFIX = "anisync_custom_"
-CUSTOM_CATALOG_KINDS = ("anilist_user", "mal_user", "anilist_search", "mdblist")
+CUSTOM_CATALOG_KINDS = ("anilist_user", "mal_user", "anilist_search", "mdblist", "tmdb_streaming")
 MAX_CUSTOM_CATALOGS = 20
 MAX_CUSTOM_CATALOG_NAME = 60
 CACHE_TTL_MINUTES = 30
@@ -153,6 +160,13 @@ def canonicalize_custom_params(kind: str, params: dict) -> dict:
         year_to = _opt_int("yearTo", 1950, 2100)
         if year_from and year_to and year_from > year_to:
             raise ValueError("Start year cannot be after end year.")
+        started_last_days = _opt_int("startedLastDays", 1, 365)
+        starting_next_days = _opt_int("startingNextDays", 1, 365)
+        if started_last_days is not None and starting_next_days is not None:
+            raise ValueError("Choose either started in the last days or starting in the next days, not both.")
+        has_relative_range = started_last_days is not None or starting_next_days is not None
+        if has_relative_range and (season or season_year is not None or year_from is not None or year_to is not None):
+            raise ValueError("Use either a date range or a season/year, not both.")
         min_score = _opt_int("minScore", 1, 100)
 
         sort_val = _text(params.get("sort"), "POPULARITY_DESC").upper()
@@ -176,9 +190,25 @@ def canonicalize_custom_params(kind: str, params: dict) -> dict:
             out["yearFrom"] = year_from
         if year_to is not None:
             out["yearTo"] = year_to
+        if started_last_days is not None:
+            out["startedLastDays"] = started_last_days
+        if starting_next_days is not None:
+            out["startingNextDays"] = starting_next_days
         if min_score is not None:
             out["minScore"] = min_score
         return out
+
+    if kind == "tmdb_streaming":
+        raw_pid = params.get("provider_id")
+        if type(raw_pid) is not int and (not isinstance(raw_pid, str) or not re.fullmatch(r"[0-9]{1,8}", raw_pid)):
+            raise ValueError("Choose a streaming service available in your region.")
+        provider_id = int(raw_pid)
+        if provider_id <= 0:
+            raise ValueError("Choose a streaming service available in your region.")
+        media = _text(params.get("media"), "series").lower()
+        if media not in ("series", "movie"):
+            raise ValueError("Media type must be series or movie.")
+        return {"media": media, "provider_id": provider_id}
 
     # mdblist
     raw_target = _text(params.get("list_url")) or _text(params.get("target"))
@@ -191,9 +221,19 @@ def canonicalize_custom_params(kind: str, params: dict) -> dict:
     return parsed
 
 
-def custom_catalog_cache_key(kind: str, params: dict) -> str:
+def _has_relative_date_range(params: dict | None) -> bool:
+    return bool(
+        isinstance(params, dict) and ("startedLastDays" in params or "startingNextDays" in params)
+    )
+
+
+def custom_catalog_cache_key(kind: str, params: dict, *, utc_date: datetime.date | None = None) -> str:
     canonical = canonicalize_custom_params(kind, params)
-    payload = json.dumps({"kind": kind, "params": canonical}, sort_keys=True, separators=(",", ":"))
+    key_obj: dict = {"kind": kind, "params": canonical}
+    if kind == "anilist_search" and _has_relative_date_range(canonical):
+        as_of = utc_date or datetime.datetime.now(datetime.UTC).date()
+        key_obj["utc_date"] = as_of.isoformat()
+    payload = json.dumps(key_obj, sort_keys=True, separators=(",", ":"))
     return hashlib.sha1(payload.encode("utf-8")).hexdigest()
 
 
@@ -271,9 +311,10 @@ def validate_custom_catalogs_list(raw_entries: list, existing_entries: list | No
     return validated
 
 
-async def validate_custom_catalog_changes(uid, existing, updated, old_key, key) -> None:
+async def validate_custom_catalog_changes(uid, existing, updated, old_key, key, *, content_region: str | None = None) -> None:
     previous = {entry["id"]: entry for entry in existing}
     checked = set()
+    region = normalize_content_region(content_region) if content_region else None
     for entry in updated:
         kind, params = entry["kind"], entry["params"]
         prior = previous.get(entry["id"], {})
@@ -286,8 +327,9 @@ async def validate_custom_catalog_changes(uid, existing, updated, old_key, key) 
             await fetch_custom_catalog_items(
                 kind, params, owner_uid=uid, mdblist_api_key=key if kind == "mdblist" else "",
                 use_cache=kind != "mdblist" or key == old_key, allow_stale=False,
+                content_region=region, validate_provider=True,
             )
-        except (anilist_api.AnilistAPIError, mal_api.MalPublicListError, mdblist_api.MdbListError) as exc:
+        except (anilist_api.AnilistAPIError, mal_api.MalPublicListError, mdblist_api.MdbListError, ValueError) as exc:
             raise ValueError(str(exc)) from None
         except Exception:
             raise ValueError(_PREVIEW_LOAD_ERROR) from None
@@ -461,6 +503,41 @@ async def _anilist_media_to_metas(media_items: list[dict]) -> list[dict]:
     return metas
 
 
+async def _fetch_tmdb_streaming_items(
+    canonical: dict,
+    *,
+    content_region: str | None = None,
+    validate_provider: bool = False,
+    enrichment_state: dict | None = None,
+) -> tuple[list[dict], int, int]:
+    """Fetch TMDB streaming anime catalog, drop non-Kitsu mappings, and enrich via AniList batches."""
+    if not has_tmdb_credentials():
+        if validate_provider:
+            raise ValueError("Choose a streaming service available in your region.")
+        return [], 0, 0
+
+    region = normalize_content_region(content_region)
+    media = canonical["media"]
+    provider_id = canonical["provider_id"]
+    providers = await get_tmdb_watch_providers(media, region)
+    available_ids = {p.get("provider_id") for p in providers if isinstance(p, dict)}
+    if provider_id not in available_ids:
+        if validate_provider:
+            raise ValueError("Choose a streaming service available in your region.")
+        return [], 0, 0
+
+    raw_items = await discover_tmdb_streaming_titles(provider_id, media, region)
+    mapped, _, total = map_mdblist_items_via_fribb(raw_items)
+    kitsu_only = [m for m in mapped if isinstance(m, dict) and m.get("kitsu_id")]
+    enriched, used_stale, fatal_incomplete = await enrich_tmdb_metas_with_anilist(kitsu_only)
+    if enrichment_state is not None and (used_stale or fatal_incomplete):
+        enrichment_state["no_store"] = True
+        enrichment_state["incomplete"] = fatal_incomplete
+    if fatal_incomplete:
+        return [], 0, total
+    return enriched, len(enriched), total
+
+
 async def fetch_custom_catalog_items(
     kind: str,
     params: dict,
@@ -470,10 +547,24 @@ async def fetch_custom_catalog_items(
     owner_uid: str | None = None,
     allow_stale: bool = True,
     use_cache: bool = True,
+    content_region: str | None = None,
+    validate_provider: bool = False,
+    enrichment_state: dict | None = None,
+    as_of_date: datetime.date | None = None,
 ) -> tuple[list[dict], int, int]:
     """Read or refresh raw catalog metas, with credentialed results scoped to their owner."""
     canonical = canonicalize_custom_params(kind, params)
-    cache_key = custom_catalog_cache_key(kind, canonical)
+    if kind == "tmdb_streaming":
+        return await _fetch_tmdb_streaming_items(
+            canonical,
+            content_region=content_region,
+            validate_provider=validate_provider,
+            enrichment_state=enrichment_state,
+        )
+    now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+    uses_relative = kind == "anilist_search" and _has_relative_date_range(canonical)
+    query_date = (as_of_date or now.date()) if uses_relative else None
+    cache_key = custom_catalog_cache_key(kind, canonical, utc_date=query_date)
     scope = {}
     if kind == "mdblist":
         if not mdblist_api_key:
@@ -484,7 +575,6 @@ async def fetch_custom_catalog_items(
             scope = {"owner_uid": owner_uid, "key_digest": digest}
             cache_key = f"{owner_uid}:{digest}:{cache_key}"
     query = {"cache_key": cache_key, **scope}
-    now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
     cache_col = db.get_collection("custom_catalog_cache")
 
     cached = None
@@ -520,7 +610,7 @@ async def fetch_custom_catalog_items(
             metas = map_mal_ranking_to_metas(rows, kitsu_map, keep_unmapped=True)
             matched, total = len(metas), len(metas)
         elif kind == "anilist_search":
-            media_items = await anilist_api.search_anime_filtered(canonical, max_items=100)
+            media_items = await anilist_api.search_anime_filtered(canonical, max_items=100, as_of_date=query_date)
             metas = await _anilist_media_to_metas(media_items)
             matched, total = len(metas), len(metas)
         elif kind == "mdblist":
@@ -619,13 +709,29 @@ async def handle_custom_catalog(user, user_id, catalog_type, catalog_id, filters
         return await respond_with({"metas": []})
 
     pending = {}
+    enrichment_state = {}
+    request_now = datetime.datetime.now(datetime.UTC)
+    request_date = request_now.date()
+    uses_relative = entry.get("kind") == "anilist_search" and _has_relative_date_range(entry.get("params"))
 
     async def respond(metas):
-        if entry["kind"] == "mdblist":
+        if entry["kind"] == "mdblist" or enrichment_state.get("no_store"):
             response = await respond_with({"metas": metas})
             response.headers["Cache-Control"] = "private, no-store"
             return response
-        return await respond_with({"metas": metas}, max_age=300 if metas or pending else None, stale_while_revalidate=600)
+        if not (metas or pending):
+            return await respond_with({"metas": metas})
+        max_age, stale = 300, 600
+        if uses_relative:
+            next_midnight = datetime.datetime.combine(
+                request_date + datetime.timedelta(days=1),
+                datetime.time.min,
+                tzinfo=datetime.UTC,
+            )
+            seconds_left = max(0, int((next_midnight - request_now).total_seconds()))
+            max_age = min(300, seconds_left)
+            stale = min(600, max(0, seconds_left - max_age))
+        return await respond_with({"metas": metas}, max_age=max_age, stale_while_revalidate=stale)
 
     try:
         offset = max(0, int(filters.get("skip", 0)))
@@ -637,12 +743,16 @@ async def handle_custom_catalog(user, user_id, catalog_type, catalog_id, filters
     except (TypeError, ValueError):
         page_limit = 40
 
+    region = normalize_content_region(user.get("content_region"))
     try:
         metas, _, _ = await fetch_custom_catalog_items(
             entry["kind"],
             entry.get("params") or {},
             mdblist_api_key=user.get("mdblist_api_key") or "",
             owner_uid=str(user_id),
+            content_region=region,
+            enrichment_state=enrichment_state,
+            as_of_date=request_date if uses_relative else None,
         )
     except Exception as exc:
         logger.warning("Imported catalog load failed (%s): %s", entry.get("kind"), type(exc).__name__)
@@ -682,6 +792,8 @@ async def preview_custom_catalog(user: dict, payload: dict) -> tuple[dict, int]:
     except ValueError as exc:
         return {"ok": False, "error": str(exc)}, 400
 
+    draft_region = normalize_content_region(payload.get("content_region") or user.get("content_region"))
+    enrichment_state = {}
     try:
         stored_key = user.get("mdblist_api_key") or ""
         api_key = ""
@@ -690,20 +802,27 @@ async def preview_custom_catalog(user: dict, payload: dict) -> tuple[dict, int]:
         metas, matched, total = await fetch_custom_catalog_items(
             kind, canonical, mdblist_api_key=api_key, owner_uid=str(user["uid"]),
             use_cache=kind != "mdblist" or api_key == stored_key,
+            content_region=draft_region,
+            validate_provider=True,
+            enrichment_state=enrichment_state,
         )
     except (anilist_api.AnilistAPIError, mal_api.MalPublicListError, mdblist_api.MdbListError, ValueError) as exc:
         return {"ok": False, "error": str(exc)}, 400
     except Exception:
         return {"ok": False, "error": _PREVIEW_LOAD_ERROR}, 502
 
-    if user.get("hide_nsfw", True):
+    if enrichment_state.get("incomplete"):
+        return {"ok": False, "error": _PREVIEW_LOAD_ERROR}, 502
+
+    preview_user = {**user, "content_region": draft_region}
+    if preview_user.get("hide_nsfw", True):
         visible = filter_adult_catalog_metas(metas)
     else:
         visible = list(metas)
     catalog_id = payload.get("catalog_id")
-    if any(entry["id"] == catalog_id for entry in user.get("custom_catalogs") or []):
-        visible = await apply_catalog_dub_filter(visible, user, catalog_id)
-    visible = await apply_content_filters(visible, user, catalog_id, context="catalog")
+    if any(entry["id"] == catalog_id for entry in preview_user.get("custom_catalogs") or []):
+        visible = await apply_catalog_dub_filter(visible, preview_user, catalog_id)
+    visible = await apply_content_filters(visible, preview_user, catalog_id, context="catalog")
 
     posters = []
     candidates = (

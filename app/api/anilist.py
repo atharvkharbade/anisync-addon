@@ -1,6 +1,6 @@
 import asyncio
 from contextvars import ContextVar
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Protocol
 
 import httpx
@@ -564,7 +564,12 @@ async def get_public_user_list(username: str, list_spec: str) -> list[dict]:
     return entries
 
 
-async def search_anime_filtered(params: dict, max_items: int = 100) -> list[dict]:
+async def search_anime_filtered(
+    params: dict,
+    max_items: int = 100,
+    *,
+    as_of_date: date | None = None,
+) -> list[dict]:
     """Run a filtered AniList anime search across up to 2 pages (max_items)."""
     variables: dict = {
         "perPage": min(50, max_items),
@@ -586,6 +591,18 @@ async def search_anime_filtered(params: dict, max_items: int = 100) -> list[dict
         variables["startDateGreater"] = int(params["yearFrom"]) * 10000
     if params.get("yearTo"):
         variables["startDateLesser"] = int(params["yearTo"]) * 10000 + 1232
+    if params.get("startedLastDays") or params.get("startingNextDays"):
+        today = as_of_date or datetime.now(UTC).date()
+        if params.get("startedLastDays"):
+            days = int(params["startedLastDays"])
+            start_edge = today - timedelta(days=days)
+            end_edge = today + timedelta(days=1)
+        else:
+            days = int(params["startingNextDays"])
+            start_edge = today
+            end_edge = today + timedelta(days=days + 1)
+        variables["startDateGreater"] = start_edge.year * 10000 + start_edge.month * 100 + start_edge.day
+        variables["startDateLesser"] = end_edge.year * 10000 + end_edge.month * 100 + end_edge.day
     if params.get("minScore"):
         variables["averageScoreGreater"] = max(0, int(params["minScore"]) - 1)
 

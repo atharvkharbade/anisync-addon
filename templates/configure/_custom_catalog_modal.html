@@ -27,6 +27,12 @@
                             <strong>MDBList</strong>
                             <span class="as-row-help">Import an MDBList and match its anime titles.</span>
                         </button>
+                        {% if tmdb_streaming_available %}
+                        <button type="button" class="as-btn as-cc-kind-btn" data-cc-kind="tmdb_streaming">
+                            <strong>Streaming service</strong>
+                            <span class="as-row-help">Anime available on a streaming service in your region (Settings → Region). Data from TMDB.</span>
+                        </button>
+                        {% endif %}
                     </div>
                 </div>
 
@@ -151,6 +157,18 @@
                                 <label class="form-label small fw-semibold" for="cc-al-season-year">Season year</label>
                                 <input type="number" class="form-control as-input" id="cc-al-season-year" min="1950" max="2100">
                             </div>
+                            <div class="col-12 col-sm-6">
+                                <label class="form-label small fw-semibold" for="cc-al-date-range">Date range</label>
+                                <select class="form-select as-select as-field-control" id="cc-al-date-range">
+                                    <option value="">Any time</option>
+                                    <option value="startedLastDays">Started in the last…</option>
+                                    <option value="startingNextDays">Starting in the next…</option>
+                                </select>
+                            </div>
+                            <div class="col-6 col-sm-3" id="cc-al-range-days-wrap" hidden>
+                                <label class="form-label small fw-semibold" for="cc-al-range-days">days</label>
+                                <input type="number" class="form-control as-input" id="cc-al-range-days" min="1" max="365" placeholder="30">
+                            </div>
                         </div>
                         <div class="mb-3">
                             <label class="form-label small fw-semibold" for="cc-al-format">Formats</label>
@@ -182,6 +200,23 @@
                                     <span id="cc-mdb-remove-label">Remove key</span>
                                     <span id="cc-mdb-keep-label" hidden>Keep key</span>
                                 </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Kind: tmdb_streaming -->
+                    <div class="cc-kind-fields" data-cc-fields="tmdb_streaming" hidden>
+                        <div class="row g-2 mb-3">
+                            <div class="col-12 col-sm-7">
+                                <label class="form-label small fw-semibold" for="cc-tmdb-provider">Service</label>
+                                <select class="form-select as-select as-field-control" id="cc-tmdb-provider"></select>
+                            </div>
+                            <div class="col-12 col-sm-5">
+                                <label class="form-label small fw-semibold" for="cc-tmdb-media">Type</label>
+                                <select class="form-select as-select as-field-control" id="cc-tmdb-media">
+                                    <option value="series">Series</option>
+                                    <option value="movie">Movies</option>
+                                </select>
                             </div>
                         </div>
                     </div>

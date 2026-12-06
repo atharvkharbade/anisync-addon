@@ -13,6 +13,7 @@ document.addEventListener('DOMContentLoaded', () => {
         mal_user: 'MAL user list',
         anilist_search: 'AniList search',
         mdblist: 'MDBList',
+        tmdb_streaming: 'Streaming service',
     };
 
     const step1 = document.getElementById('cc-step-1');
@@ -31,6 +32,15 @@ document.addEventListener('DOMContentLoaded', () => {
     const mdbKeyModal = document.getElementById('cc-mdb-apikey');
     const mdbKeyHidden = document.getElementById('mdblist_api_key');
     const mdbKeySaved = document.getElementById('cc-mdb-saved');
+    const tmdbProviderSelect = document.getElementById('cc-tmdb-provider');
+    const tmdbMediaSelect = document.getElementById('cc-tmdb-media');
+    const contentRegionSelect = document.getElementById('content_region');
+    const alDateRange = document.getElementById('cc-al-date-range');
+    const alRangeDaysWrap = document.getElementById('cc-al-range-days-wrap');
+    const alRangeDays = document.getElementById('cc-al-range-days');
+    const alSeasonFields = ['cc-al-season', 'cc-al-season-year', 'cc-al-year-from', 'cc-al-year-to']
+        .map(id => document.getElementById(id))
+        .filter(Boolean);
 
     let selectedKind = '';
     let selectedGenres = [];
@@ -38,6 +48,8 @@ document.addEventListener('DOMContentLoaded', () => {
     let pendingCounter = 0;
     let previewing = false;
     let removeKey = false;
+    let nameEdited = false;
+    let tmdbLoadCounter = 0;
 
     function syncKeyDraft() {
         mdbKeyHidden.value = mdbKeyModal.value.trim();
@@ -98,6 +110,85 @@ document.addEventListener('DOMContentLoaded', () => {
         previewPosters.replaceChildren();
     }
 
+    function syncTmdbDefaultName() {
+        if (selectedKind !== 'tmdb_streaming' || nameEdited || !tmdbProviderSelect) return;
+        const selected = tmdbProviderSelect.selectedOptions && tmdbProviderSelect.selectedOptions[0];
+        if (selected && selected.textContent) {
+            nameInput.value = `Anime on ${selected.textContent}`;
+        }
+    }
+
+    async function loadTmdbProviders() {
+        if (!tmdbProviderSelect || !tmdbMediaSelect) return;
+        const reqId = ++tmdbLoadCounter;
+        const media = tmdbMediaSelect.value || 'series';
+        const region = contentRegionSelect?.value || 'US';
+        tmdbProviderSelect.replaceChildren();
+        tmdbProviderSelect.disabled = true;
+        try {
+            const url = `/custom-catalog/tmdb-providers?media=${encodeURIComponent(media)}&region=${encodeURIComponent(region)}`;
+            const resp = await fetch(url, {headers: {'Accept': 'application/json'}});
+            const data = await resp.json();
+            if (reqId !== tmdbLoadCounter) return;
+            if (!resp.ok || !data.ok || !Array.isArray(data.providers)) {
+                showError((data && data.error) || 'Could not load streaming providers.');
+                return;
+            }
+            const opts = data.providers.map(provider => {
+                const opt = document.createElement('option');
+                opt.value = String(provider.provider_id);
+                opt.textContent = String(provider.provider_name || '');
+                return opt;
+            });
+            tmdbProviderSelect.replaceChildren(...opts);
+            showError('');
+            syncTmdbDefaultName();
+        } catch {
+            if (reqId === tmdbLoadCounter) {
+                showError('Network error while loading streaming providers.');
+            }
+        } finally {
+            if (reqId === tmdbLoadCounter) tmdbProviderSelect.disabled = false;
+        }
+    }
+
+    nameInput.addEventListener('input', () => {
+        nameEdited = Boolean(nameInput.value.trim());
+    });
+    if (tmdbProviderSelect) {
+        tmdbProviderSelect.addEventListener('change', () => {
+            resetPreview();
+            syncTmdbDefaultName();
+        });
+    }
+    if (tmdbMediaSelect) {
+        tmdbMediaSelect.addEventListener('change', () => {
+            resetPreview();
+            if (selectedKind === 'tmdb_streaming') loadTmdbProviders();
+        });
+    }
+    if (contentRegionSelect) {
+        contentRegionSelect.addEventListener('change', () => {
+            if (modalEl.classList.contains('show') && selectedKind === 'tmdb_streaming') {
+                resetPreview();
+                loadTmdbProviders();
+            }
+        });
+    }
+
+    function syncAnilistDateRange() {
+        if (!alDateRange || !alRangeDaysWrap) return;
+        const hasRange = Boolean(alDateRange.value);
+        alRangeDaysWrap.hidden = !hasRange;
+        alSeasonFields.forEach(el => { el.disabled = hasRange; });
+    }
+    if (alDateRange) {
+        alDateRange.addEventListener('change', () => {
+            resetPreview();
+            syncAnilistDateRange();
+        });
+    }
+
     function openStep1() {
         selectedKind = '';
         step1.hidden = false;
@@ -117,6 +208,9 @@ document.addEventListener('DOMContentLoaded', () => {
             el.hidden = el.dataset.ccFields !== kind;
         });
         nameInput.value = '';
+        nameEdited = false;
+        if (kind === 'tmdb_streaming') loadTmdbProviders();
+        if (kind === 'anilist_search') syncAnilistDateRange();
     }
 
     if (addBtnTrigger) {
@@ -196,20 +290,32 @@ document.addEventListener('DOMContentLoaded', () => {
                 sort: document.getElementById('cc-al-sort')?.value || 'POPULARITY_DESC',
             };
             const st = document.getElementById('cc-al-status')?.value || '';
-            const sn = document.getElementById('cc-al-season')?.value || '';
-            const yf = document.getElementById('cc-al-year-from')?.value || '';
-            const yt = document.getElementById('cc-al-year-to')?.value || '';
             const ms = document.getElementById('cc-al-min-score')?.value || '';
-            const sy = document.getElementById('cc-al-season-year')?.value || '';
+            const rangeKind = alDateRange?.value || '';
+            const rangeDays = alRangeDays?.value || '';
             const formats = [...document.getElementById('cc-al-format').selectedOptions].map(option => option.value);
             if (st) p.status = st;
-            if (sn) p.season = sn;
-            if (yf) p.yearFrom = Number(yf);
-            if (yt) p.yearTo = Number(yt);
             if (ms) p.minScore = Number(ms);
-            if (sy) p.seasonYear = Number(sy);
+            if (rangeKind) {
+                p[rangeKind] = rangeDays ? Number(rangeDays) : '';
+            } else {
+                const sn = document.getElementById('cc-al-season')?.value || '';
+                const yf = document.getElementById('cc-al-year-from')?.value || '';
+                const yt = document.getElementById('cc-al-year-to')?.value || '';
+                const sy = document.getElementById('cc-al-season-year')?.value || '';
+                if (sn) p.season = sn;
+                if (yf) p.yearFrom = Number(yf);
+                if (yt) p.yearTo = Number(yt);
+                if (sy) p.seasonYear = Number(sy);
+            }
             if (formats.length) p.format = formats;
             return p;
+        }
+        if (selectedKind === 'tmdb_streaming') {
+            return {
+                provider_id: Number(tmdbProviderSelect?.value || 0),
+                media: tmdbMediaSelect?.value || 'series',
+            };
         }
         return {list_url: (document.getElementById('cc-mdb-target')?.value || '').trim()};
     }
@@ -222,6 +328,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const key = mdbKeyModal.value.trim();
         if (selectedKind === 'mdblist' && key) {
             payload.mdblist_api_key = key;
+        }
+        if (selectedKind === 'tmdb_streaming') {
+            payload.content_region = contentRegionSelect?.value || 'US';
         }
         return payload;
     }
@@ -260,6 +369,7 @@ document.addEventListener('DOMContentLoaded', () => {
         } finally {
             previewing = false;
             controls.forEach(control => { control.disabled = false; });
+            if (selectedKind === 'anilist_search') syncAnilistDateRange();
             previewBtn.textContent = 'Preview';
         }
     }

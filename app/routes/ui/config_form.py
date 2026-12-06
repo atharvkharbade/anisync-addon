@@ -554,6 +554,7 @@ async def handle_configure_form(loaded_user: dict, form):
                 user["custom_catalogs"] = validated_custom
             await validate_custom_catalog_changes(
                 str(uid), existing_entries, validated_custom, previous_mdb_key, user.get("mdblist_api_key") or "",
+                content_region=user.get("content_region"),
             )
         except (ValueError, TypeError) as exc:
             msg = str(exc) if isinstance(exc, ValueError) else "Invalid imported catalog data."

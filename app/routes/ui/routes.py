@@ -371,6 +371,7 @@ async def configure(user_id: str = ""):
             release_time_source_available=bool(Config.ANIMESCHEDULE_TOKEN),
             spoiler_protection=normalize_spoiler_protection(user.get("spoiler_protection")),
             cast_source=normalize_cast_source(user.get("cast_source")),
+            tmdb_streaming_available=bool(Config.TMDB_READ_TOKEN or Config.TMDB_API_KEY),
             content_region=normalize_content_region(user.get("content_region")),
             user=configure_user,
             new_episode_badge_enabled=new_episode_badge_enabled(user),

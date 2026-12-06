@@ -194,6 +194,18 @@ def init_indexes():
         custom_cache_col.create_index("owner_uid")
         custom_cache_col.create_index("purge_at", expireAfterSeconds=0)
 
+        tmdb_prov_col = db.get_collection("tmdb_providers_cache")
+        tmdb_prov_col.create_index([("media", 1), ("region", 1)], unique=True)
+        tmdb_prov_col.create_index("expires_at", expireAfterSeconds=0)
+
+        tmdb_disc_col = db.get_collection("tmdb_discover_cache")
+        tmdb_disc_col.create_index([("provider_id", 1), ("media", 1), ("region", 1)], unique=True)
+        tmdb_disc_col.create_index("expires_at", expireAfterSeconds=0)
+
+        tmdb_enrich_col = db.get_collection("tmdb_anilist_enrichment_cache")
+        tmdb_enrich_col.create_index("key", unique=True)
+        tmdb_enrich_col.create_index("purge_at", expireAfterSeconds=0)
+
         db.get_collection("recommendations_cache").create_index("uid", unique=True)
         db.get_collection("recommendations_cache").create_index("expires_at", expireAfterSeconds=0)
         for name in ("anime_features", "anime_recs", "anime_rec_discovery"):
