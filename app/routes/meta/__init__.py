@@ -22,6 +22,11 @@ from app.services.show_details import (
     normalize_cast_source,
     valid_youtube_id,
 )
+from app.services.spoiler_protection import (
+    apply_spoiler_protection,
+    normalize_spoiler_protection,
+    should_protect_spoilers,
+)
 from config import Config, kitsu_login_enabled
 
 from .fetchers import (
@@ -222,7 +227,9 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
         show_filler = user.get("show_filler_tags", False) if user else False
         show_recap = user.get("show_recap_tags", False) if user else False
         episode_skips = skip_options(user)
+        spoiler_mode = normalize_spoiler_protection(user.get("spoiler_protection") if user else None)
         show_watched = user.get("show_watched_tags", False) if user else False
+        need_progress = bool(show_watched or show_filler or spoiler_mode != "off")
         show_tracking = user.get("show_tracking_in_synopsis", False) if user else False
         show_airing = user.get("show_airing_in_synopsis", False) if user else False
         watched_progress = 0
@@ -235,14 +242,14 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             status_info = get_user_anime_meta_status(
                 user_id, mal_id=mal_id, anilist_id=anilist_id, simkl_id=simkl_id, **kitsu_tracking,
             )
-            if not status_info and kitsu_tracking and (show_watched or show_filler):
+            if not status_info and kitsu_tracking and need_progress:
                 kitsu_lookup_attempted = True
                 status_info = await lookup_kitsu_status(user, kitsu_id)
             if status_info:
-                if show_watched or show_filler:
+                if need_progress:
                     watched_progress = status_info.get("progress") or 0
                 canonical_total_episodes = status_info.get("total_episodes")
-            elif show_watched or show_filler:
+            elif need_progress:
                 watched_progress = get_user_watch_progress(
                     user_id, mal_id=mal_id, anilist_id=anilist_id, simkl_id=simkl_id, **kitsu_tracking,
                 )
@@ -598,7 +605,17 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             next_airing = min(future_times) if future_times else None
             last_aired = max(recent_times) if recent_times else None
 
-        has_personalized = bool(episode_skips.any or notice or dynamic_headers or (show_watched and watched_progress > 0))
+        spoiler_applies = should_protect_spoilers(
+            spoiler_mode,
+            is_movie=is_movie_page,
+            is_airing=is_airing_series or next_airing is not None,
+        )
+        if spoiler_applies:
+            apply_spoiler_protection(meta, watched_progress)
+
+        has_personalized = bool(
+            episode_skips.any or notice or dynamic_headers or (show_watched and watched_progress > 0) or spoiler_applies
+        )
         if has_personalized:
             cache_max_age, cache_stale = 60, 120
         else:

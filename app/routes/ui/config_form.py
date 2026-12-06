@@ -29,6 +29,7 @@ from app.services.recommendations.slots import (
 )
 from app.services.recommendations.themes import THEME_IDS, prune_theme_map, theme_count
 from app.services.show_details import normalize_cast_source
+from app.services.spoiler_protection import normalize_spoiler_protection
 from app.services.tmdb import normalize_content_region
 
 from .validation import check_gemini_api_key_valid
@@ -84,6 +85,7 @@ _PREFERENCE_FIELDS = (
     "show_filler_tags", "show_recap_tags", "hide_nsfw", "show_watched_tags", "show_tracking_in_synopsis", "show_airing_in_synopsis",
     "hide_unreleased_series_catalogs", "hide_unreleased_series_search",
     "hide_unreleased_movies_catalogs", "hide_unreleased_movies_search", "content_region", "release_time_source",
+    "spoiler_protection",
     "excluded_genres", "excluded_tags", "excluded_keywords",
     "title_language", "metadata_language", "metadata_provider", "meta_synopsis_provider", "meta_episodes_provider",
     "meta_poster_provider", "meta_backdrop_provider", "meta_artwork_provider", "meta_airing_provider", "cast_source",
@@ -442,6 +444,8 @@ async def handle_configure_form(loaded_user: dict, form):
         user["hide_unreleased_movies_search"] = form.get("hide_unreleased_movies_search") == "true"
     if "release_time_source" in form:
         user["release_time_source"] = normalize_release_time_source(form.get("release_time_source"))
+    if "spoiler_protection" in form:
+        user["spoiler_protection"] = normalize_spoiler_protection(form.get("spoiler_protection"))
     if "content_region" in form:
         user["content_region"] = normalize_content_region(form.get("content_region"))
     if form.get("excluded_genres__present") == "1" or "excluded_genres" in form:

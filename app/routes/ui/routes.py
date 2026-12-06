@@ -360,6 +360,7 @@ async def configure(user_id: str = ""):
     )
     from app.lib.episode_release import normalize_release_time_source
     from app.services.show_details import normalize_cast_source
+    from app.services.spoiler_protection import normalize_spoiler_protection
     from app.services.tmdb import CONTENT_REGIONS, normalize_content_region
 
     resp = await make_response(
@@ -368,6 +369,7 @@ async def configure(user_id: str = ""):
             content_regions=CONTENT_REGIONS,
             release_time_source=normalize_release_time_source(user.get("release_time_source")),
             release_time_source_available=bool(Config.ANIMESCHEDULE_TOKEN),
+            spoiler_protection=normalize_spoiler_protection(user.get("spoiler_protection")),
             cast_source=normalize_cast_source(user.get("cast_source")),
             content_region=normalize_content_region(user.get("content_region")),
             user=configure_user,

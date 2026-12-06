@@ -9,6 +9,13 @@ from quart import Blueprint, Response, abort, redirect, request
 from app.lib.log import get_logger
 from app.routes.utils import is_valid_user_id, rate_limit
 from app.services.http import get_client
+from app.services.spoiler_protection import (
+    MAX_BLUR_IMAGE_BYTES,
+    MAX_BLUR_REDIRECTS,
+    is_trusted_thumbnail_url,
+    render_blurred_thumbnail,
+    verify_blur_signature,
+)
 
 # Guard against decompression bomb DoS attacks (cap max image dimension at 25MP)
 logger = get_logger("meta")
@@ -20,36 +27,7 @@ poster_bp = Blueprint("poster", __name__)
 
 
 def is_trusted_url(url: str) -> bool:
-    try:
-        parsed = urllib.parse.urlparse(url)
-        if parsed.scheme not in ("http", "https"):
-            return False
-        host = parsed.hostname
-        if not host:
-            return False
-        host = host.lower()
-        trusted_domains = (
-            "myanimelist.net",
-            "anilist.co",
-            "simkl.in",
-            "simkl.com",
-            "kitsu.io",
-            "kitsu.app",
-            "fanart.tv",
-            "metahub.space",
-            "ratingposterdb.com",
-            "topposters.com",
-            "top-posters.com",
-            "btttr.cc",
-            "tmdb.org",
-            "thetvdb.com",
-        )
-        for domain in trusted_domains:
-            if host == domain or host.endswith("." + domain):
-                return True
-        return False
-    except Exception:
-        return False
+    return is_trusted_thumbnail_url(url)
 
 
 FONT_CANDIDATES = [
@@ -470,4 +448,60 @@ async def serve_framed_background(user_id: str, media_id: str):
     except Exception as e:
         logger.error("Background fetch or framing failed: %s", type(e).__name__)
         return redirect(original_url)
+
+
+@poster_bp.route("/blur/thumb.jpg")
+@rate_limit(limit=300, period_seconds=60)
+async def serve_blurred_thumbnail():
+    """Fetch, downscale, blur, and return an episode thumbnail after verifying HMAC signature."""
+    original_url = request.args.get("url") or ""
+    sig = request.args.get("sig") or ""
+    if not verify_blur_signature(original_url, sig):
+        return "Forbidden", 403
+    if not original_url or not is_trusted_url(original_url):
+        return "Not Found", 404
+
+    try:
+        client = get_client()
+        current_url = original_url
+        raw_bytes = None
+        for hop in range(MAX_BLUR_REDIRECTS + 1):
+            if not is_trusted_url(current_url):
+                return "Not Found", 404
+            async with client.stream("GET", current_url, follow_redirects=False, timeout=8) as resp:
+                if resp.status_code in (301, 302, 303, 307, 308):
+                    if hop >= MAX_BLUR_REDIRECTS:
+                        return "Not Found", 404
+                    location = resp.headers.get("location") or resp.headers.get("Location")
+                    if not location:
+                        return "Not Found", 404
+                    next_url = urllib.parse.urljoin(current_url, location)
+                    if not is_trusted_url(next_url):
+                        return "Not Found", 404
+                    current_url = next_url
+                    continue
+                if resp.status_code != 200:
+                    return "Not Found", 404
+
+                chunks = []
+                total = 0
+                async for chunk in resp.aiter_bytes():
+                    total += len(chunk)
+                    if total > MAX_BLUR_IMAGE_BYTES:
+                        return "Not Found", 404
+                    chunks.append(chunk)
+                raw_bytes = b"".join(chunks)
+                break
+
+        if not raw_bytes:
+            return "Not Found", 404
+
+        jpeg_bytes = await asyncio.to_thread(render_blurred_thumbnail, raw_bytes)
+        response = Response(jpeg_bytes, mimetype="image/jpeg")
+        response.headers["Cache-Control"] = "public, max-age=2592000"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+    except Exception as e:
+        logger.warning("Thumbnail blur failed: %s", type(e).__name__)
+        return "Not Found", 404
 

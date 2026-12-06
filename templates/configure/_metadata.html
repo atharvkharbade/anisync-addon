@@ -83,6 +83,12 @@
         {{ preference_switch('skip_recap_episodes', 'Hide recap episodes', 'Leave recap episodes out of the episode list. Recap data from MyAnimeList.', user.get('skip_recap_episodes', false)) }}
         <p class="as-row-help">An episode whose type isn't known yet stays in the list until its data loads, usually within a few minutes.</p>
         <p class="as-row-help"><strong>Stremio:</strong> turning these on or off can move watched checkmarks on shows you've already started. Choose your settings before starting a show. Nuvio isn't affected.</p>
+        {{ select_row('spoiler_protection', 'Spoiler protection', "Blurs thumbnails and hides descriptions of episodes you haven't watched yet, based on your tracker progress.", spoiler_protection|default('off'), [
+            ('off', 'Off'),
+            ('airing', 'Airing shows'),
+            ('finished', 'Finished shows'),
+            ('all', 'All shows')
+        ]) }}
         {% if not user.get('is_guest') %}
         {{ preference_switch('show_watched_tags', 'Label watched episodes', 'Add [Watched] before episode titles you’ve finished.', user.get('show_watched_tags', false)) }}
         {{ preference_switch('show_tracking_in_synopsis', 'Show my progress in descriptions', 'Example: [Watching · Progress: 9/12 Ep]', user.get('show_tracking_in_synopsis', false)) }}

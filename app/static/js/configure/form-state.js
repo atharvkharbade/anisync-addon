@@ -363,6 +363,7 @@ const preferenceFieldOrder = new Map([
     'tracking_events_threshold',
     'hide_unreleased_series_catalogs', 'hide_unreleased_series_search',
     'hide_unreleased_movies_catalogs', 'hide_unreleased_movies_search', 'content_region', 'release_time_source',
+    'spoiler_protection',
     'excluded_genres__present', 'excluded_genres', 'excluded_tags__present', 'excluded_tags',
     'excluded_keywords__present', 'excluded_keywords',
     'badge_style', 'poster_provider', 'rpdb_api_key', 'top_poster_key', 'custom_poster_pattern',
