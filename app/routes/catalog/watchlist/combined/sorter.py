@@ -1,5 +1,4 @@
 import datetime
-import random
 import time
 
 from app.lib.catalog_defaults import new_episode_badge_enabled
@@ -8,6 +7,7 @@ from app.routes.catalog.sorting import (
     get_catalog_sorting,
     is_catalog_shuffle_enabled,
     resolve_title_lang,
+    shuffle_catalog_items,
     sort_watchlist_items,
 )
 from app.routes.catalog.sorting.metadata import combined_kitsu_airing_media
@@ -48,9 +48,12 @@ def sort_and_paginate_combined_items(
     current_time = int(time.time())
 
     if is_catalog_shuffle_enabled(user, catalog_id):
-        items_copy = list(combined_items)
-        random.shuffle(items_copy)
-        return items_copy[offset : offset + page_limit]
+        tracker_ids = ("mal_id", "anilist_id", "simkl_id", "kitsu_id")
+        shuffled = shuffle_catalog_items(
+            combined_items, user.get("uid"), catalog_id,
+            lambda item: tuple(item.get(key) for key in tracker_ids),
+        )
+        return shuffled[offset : offset + page_limit]
 
     if custom_sort_enabled and sort_by != "default":
         sorted_items = sort_watchlist_items(

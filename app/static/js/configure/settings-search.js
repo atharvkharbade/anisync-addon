@@ -29,7 +29,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const terms = query.split(/\s+/);
         const matches = index.flatMap(entry => {
             const {button, target, catalog} = entry;
-            if (catalog && target.matches('.d-none, .as-catalog-filtered')) return [];
+            if (catalog && target.classList.contains('d-none')) return [];
             const title = catalog ? target.querySelector('.catalog-item-title').textContent.trim() : entry.title;
             const keywords = catalog ? target.dataset.defaultName : entry.keywords || target?.textContent;
             const text = [button.dataset.label, title, keywords].join(' ').toLowerCase();
@@ -54,7 +54,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
                 switchTab(button.dataset.tab, {focus: true});
                 if (target?.getClientRects().length) {
-                    const control = target.matches('select') ? target : target.querySelector('input:not([type=hidden]), select, button');
+                    const control = target.matches('select') ? target : target.querySelector('summary, input:not([type=hidden]), select, button');
                     control?.focus();
                     target.scrollIntoView({block: 'center'});
                 }

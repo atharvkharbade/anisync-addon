@@ -223,7 +223,7 @@ async def is_anime_dubbed(mal_id: int | str | None, language: str = "english") -
         return False
 
 
-def _extract_mal_id(meta: dict) -> int | None:
+def _extract_mal_id(meta: dict, kitsu_to_mal: dict[int, int], anilist_to_mal: dict[int, int]) -> int | None:
     """Extract MAL ID as an integer from a Stremio meta dictionary."""
     # 1. Direct mal_id / idMal field
     mid = meta.get("mal_id") or meta.get("idMal")
@@ -240,37 +240,63 @@ def _extract_mal_id(meta: dict) -> int | None:
     # 3. Kitsu / AniList ID resolution fallback from MongoDB id_cache
     if stremio_id.startswith("kitsu:"):
         k_id = stremio_id.split(":", 1)[1]
-        if k_id.isdigit():
-            cached = db.get_collection("id_cache").find_one({"kitsu_id": int(k_id)})
-            if cached and cached.get("mal_id"):
-                return int(cached["mal_id"])
+        if k_id.isascii() and k_id.isdigit() and len(k_id) <= 18:
+            return kitsu_to_mal.get(int(k_id))
     elif stremio_id.startswith("anilist:"):
         a_id = stremio_id.split(":", 1)[1]
-        if a_id.isdigit():
-            cached = db.get_collection("id_cache").find_one({"anilist_id": int(a_id)})
-            if cached and cached.get("mal_id"):
-                return int(cached["mal_id"])
+        if a_id.isascii() and a_id.isdigit() and len(a_id) <= 18:
+            return anilist_to_mal.get(int(a_id))
 
     return None
 
 
-async def filter_dubbed(metas: list[dict], language: str = "english") -> list[dict]:
+async def filter_dubbed(metas: list, language: str = "english", key=None) -> list:
     """
     Filter a list of Stremio meta dictionaries to only keep titles
     that have a verified dub in the specified language.
+
+    ``key`` maps each item to a meta-like dict ({"id", "mal_id"}) so raw
+    tracker entries can be filtered before paging; the items themselves are kept.
     """
     if not metas:
         return []
+    refs = [key(item) if key else item for item in metas]
+    refs = [ref if isinstance(ref, dict) else {} for ref in refs]
 
     dubbed_ids = await get_dubbed_mal_ids(language)
     if not dubbed_ids:
         return []
 
+    kitsu_ids = set()
+    anilist_ids = set()
+    for meta in refs:
+        prefix, _, value = str(meta.get("id", "")).partition(":")
+        if prefix in ("kitsu", "anilist") and value.isascii() and value.isdigit() and len(value) <= 18:
+            if not str(meta.get("mal_id") or meta.get("idMal") or "").isdigit():
+                (kitsu_ids if prefix == "kitsu" else anilist_ids).add(int(value))
+
+    def load_mappings():
+        kitsu_map, anilist_map = {}, {}
+        collection = db.get_collection("id_cache")
+        if kitsu_ids:
+            for row in collection.find({"kitsu_id": {"$in": list(kitsu_ids)}}, {"kitsu_id": 1, "mal_id": 1}):
+                if str(row.get("mal_id")).isdigit():
+                    kitsu_map[row["kitsu_id"]] = int(row["mal_id"])
+        if anilist_ids:
+            # cache_ids stores anilist_id as a string; older rows may hold an int.
+            wanted = [str(value) for value in anilist_ids] + list(anilist_ids)
+            for row in collection.find({"anilist_id": {"$in": wanted}}, {"anilist_id": 1, "mal_id": 1}):
+                key = str(row.get("anilist_id"))
+                if key.isdigit() and str(row.get("mal_id")).isdigit():
+                    anilist_map[int(key)] = int(row["mal_id"])
+        return kitsu_map, anilist_map
+
+    kitsu_to_mal, anilist_to_mal = await asyncio.to_thread(load_mappings) if (kitsu_ids or anilist_ids) else ({}, {})
     filtered = []
-    for m in metas:
-        mid = _extract_mal_id(m)
+    for item, ref in zip(metas, refs):
+        mid = _extract_mal_id(ref, kitsu_to_mal, anilist_to_mal)
         if mid is not None and mid in dubbed_ids:
-            filtered.append(m)
+            filtered.append(item)
 
     return filtered
 

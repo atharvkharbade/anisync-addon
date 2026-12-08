@@ -13,10 +13,12 @@ from app.routes.catalog.formatting import (
 )
 from app.routes.catalog.sorting import (
     apply_catalog_dub_filter,
+    prefilter_dubbed_entries,
     extract_item_metadata_fields,
     get_catalog_sorting,
     is_catalog_shuffle_enabled,
     resolve_title_lang,
+    shuffle_catalog_items,
     sort_watchlist_items,
 )
 from app.routes.utils import respond_with
@@ -37,6 +39,7 @@ async def handle_mal_catalog(user, user_id, catalog_type, catalog_id, filters, e
 
     mal_status = catalog_id.split("mal_")[1]
     metas = []
+    dub_prefiltered = False
     title_lang = user.get("title_language", "english")
 
     try:
@@ -215,12 +218,17 @@ async def handle_mal_catalog(user, user_id, catalog_type, catalog_id, filters, e
 
             return is_new_ep, has_unwatched, latest_aired_at, latest_aired_num, recently_finished
 
+        # Dub filter before paging, so a page isn't emptied after slicing
+        data_items, dub_prefiltered = await prefilter_dubbed_entries(
+            data_items, user, catalog_id,
+            lambda item: {"id": f"mal:{(item.get('node') or {}).get('id')}"} if isinstance(item, dict) else {},
+        )
+
         # Sorting & Shuffle
         if is_catalog_shuffle_enabled(user, catalog_id):
-            import random
-
-            data_items = list(data_items)
-            random.shuffle(data_items)
+            data_items = shuffle_catalog_items(
+                data_items, user_id, catalog_id, lambda item: (item.get("node") or {}).get("id"),
+            )
             paged_data_items = data_items[offset : offset + page_limit]
         elif custom_sort_enabled and sort_by != "default":
             sorted_data_items = sort_watchlist_items(
@@ -362,7 +370,8 @@ async def handle_mal_catalog(user, user_id, catalog_type, catalog_id, filters, e
     except Exception as e:
         logger.warning("MAL catalog load failed for status %s: %s", mal_status, type(e).__name__)
 
-    metas = await apply_catalog_dub_filter(metas, user, catalog_id)
+    if not dub_prefiltered:
+        metas = await apply_catalog_dub_filter(metas, user, catalog_id)
 
     formatted_metas = await format_catalog_metas_async(metas, user, catalog_type, catalog_id)
     return await respond_with(

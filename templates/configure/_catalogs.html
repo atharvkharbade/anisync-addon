@@ -35,13 +35,11 @@
         <input type="hidden" id="mdblist_api_key" name="mdblist_api_key" disabled>
         {% endif %}
 
-        <div class="d-flex flex-wrap gap-2 mb-2">
-            <button type="button" class="as-btn as-btn--compact" id="catalog-hide-disabled" aria-controls="drag-drop-catalog-list">
-                <i class="fa-regular fa-eye-slash" aria-hidden="true"></i>
-                <span>Hide disabled</span>
-            </button>
-            {% if not user.get('is_guest') %}<button id="add-custom-catalog-btn" type="button" class="as-btn">Add a catalog</button>{% endif %}
+        {% if not user.get('is_guest') %}
+        <div class="mb-2">
+            <button id="add-custom-catalog-btn" type="button" class="as-btn">Add a catalog</button>
         </div>
+        {% endif %}
         <div id="drag-drop-catalog-list" class="mb-4">
             {% set default_order = catalog_editor_rows %}
 
@@ -191,19 +189,38 @@
             {{ preference_switch('hide_unreleased_movies_search', 'In search', none, user.get('hide_unreleased_movies_search', false)) }}
         </fieldset>
         {{ select_row('content_region', 'Release region', 'Used to check when a movie is out to watch at home.', content_region, content_regions) }}
-        {% for field, label, options in [
-            ('excluded_genres', 'Hide genres', anilist_vocab.genres),
-            ('excluded_tags', 'Hide tags', anilist_vocab.tags)
+        {% for field, label, prompt, options in [
+            ('excluded_genres', 'Hide genres', 'Choose genres', anilist_vocab.genres),
+            ('excluded_tags', 'Hide tags', 'Choose tags', anilist_vocab.tags)
         ] %}
-        <div class="as-row as-field-row">
-            <label class="as-field-label" for="{{ field }}"><strong>{{ label }}</strong></label>
+        {% set selected = options | select('in', user.get(field) or []) | list %}
+        <div class="as-row as-field-row as-exclusion-row" role="group" aria-label="{{ label }}">
+            <strong class="as-field-label" id="{{ field }}-label">{{ label }}</strong>
             <div class="as-field-control">
                 <input type="hidden" name="{{ field }}__present" value="1">
-                <select id="{{ field }}" name="{{ field }}" class="form-control as-input" multiple size="5">
-                    {% for value in options %}
-                    <option value="{{ value }}"{% if value in (user.get(field) or []) %} selected{% endif %}>{{ value }}</option>
-                    {% endfor %}
-                </select>
+                <details class="as-exclusion-picker" data-empty-label="{{ prompt }}">
+                    <summary class="as-btn as-exclusion-trigger" aria-labelledby="{{ field }}-label {{ field }}-selection">
+                        <span class="as-exclusion-selection" id="{{ field }}-selection">{{ selected | join(', ') if selected else prompt }}</span>
+                        <span class="as-exclusion-count"{% if not selected %} hidden{% endif %}>{{ selected | length }} selected</span>
+                        <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+                    </summary>
+                    <div class="as-exclusion-panel">
+                        {% if field == 'excluded_tags' %}
+                        <input type="search" class="form-control as-input as-exclusion-search" aria-label="Search tags" placeholder="Search tags…">
+                        {% endif %}
+                        <div class="as-chip-group as-exclusion-options" role="group" aria-labelledby="{{ field }}-label">
+                            {% for value in options %}
+                            <label class="as-chip">
+                                <input type="checkbox" name="{{ field }}" value="{{ value }}"{% if value in selected %} checked{% endif %}>
+                                <span>{{ value }}</span>
+                            </label>
+                            {% endfor %}
+                        </div>
+                        {% if field == 'excluded_tags' %}
+                        <p class="as-row-help mb-0 as-exclusion-no-results" role="status" hidden>No matching tags.</p>
+                        {% endif %}
+                    </div>
+                </details>
             </div>
         </div>
         {% endfor %}

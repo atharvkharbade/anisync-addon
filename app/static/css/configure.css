@@ -615,10 +615,6 @@ body .as-list-row:hover {
     border-color: var(--as-hairline-strong);
 }
 
-.as-catalog-filtered {
-    display: none !important;
-}
-
 .as-catalog-dragging {
     opacity: .42;
 }
@@ -2293,6 +2289,56 @@ body .as-number-unit .as-input { width: 5.5rem; min-height: 38px; height: 38px; 
     .as-field-row { flex-direction: column; align-items: stretch; gap: .5rem; }
     .as-field-control { width: 100%; }
     .as-field-control .as-stepper, .as-number-unit { justify-content: flex-start; }
+}
+
+/* Catalog exclusions keep the selected values visible with the picker closed. */
+.as-exclusion-row { align-items: flex-start; }
+.as-exclusion-row .as-field-label { padding-block: .65rem; }
+.as-exclusion-row .as-field-control { width: min(23rem, 65%); }
+body .as-exclusion-trigger {
+    display: flex;
+    width: 100%;
+    min-height: 44px;
+    align-items: center;
+    gap: .6rem;
+    list-style: none;
+    text-align: start;
+}
+.as-exclusion-trigger::-webkit-details-marker { display: none; }
+.as-exclusion-selection {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.as-exclusion-count {
+    flex: none;
+    font-size: var(--as-text-xs);
+    color: var(--as-muted-fg);
+}
+.as-exclusion-trigger i { color: var(--as-muted-fg); font-size: var(--as-text-xs); }
+.as-exclusion-picker[open] .as-exclusion-trigger i { transform: rotate(180deg); }
+.as-exclusion-panel {
+    display: grid;
+    gap: .6rem;
+    margin-top: .4rem;
+    padding: .6rem;
+    background: var(--as-bg);
+    border: 1px solid var(--as-hairline);
+    border-radius: 10px;
+}
+.as-exclusion-options {
+    max-height: 15rem;
+    overflow-y: auto;
+    align-content: start;
+    padding: .2rem;
+    scroll-padding-block: .2rem;
+}
+.as-exclusion-options .as-chip span { min-height: 44px; }
+@container (max-width: 34rem) {
+    .as-exclusion-row .as-field-label { padding: 0; }
+    .as-exclusion-row .as-field-control { width: 100%; }
 }
 
 /* A row group that sits inside another card, without its own card chrome. */

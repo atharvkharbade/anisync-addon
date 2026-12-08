@@ -730,6 +730,21 @@ async def bulk_resolve_to_kitsu(
     """
     Returns a dict mapping (mal_id/anilist_id/simkl_id) -> kitsu_id.
     """
+    resolved = bulk_resolve_to_kitsu_local(mal_ids, anilist_ids, simkl_ids)
+    if resolved is None:
+        return {}
+    if skip_external:
+        return resolved
+    return await _bulk_resolve_external(resolved, mal_ids, anilist_ids, simkl_ids)
+
+
+def bulk_resolve_to_kitsu_local(
+    mal_ids: list[str] = None, anilist_ids: list[str] = None, simkl_ids: list[str] = None
+) -> dict | None:
+    """
+    The local part of bulk_resolve_to_kitsu (id_cache, then fribb_mappings). Synchronous
+    PyMongo; call it through asyncio.to_thread from request code. None means no ids.
+    """
     resolved = {}
 
     # 1. Query id_cache
@@ -746,7 +761,7 @@ async def bulk_resolve_to_kitsu(
             query_or.append({"simkl": {"$in": simkl_ints}})
 
     if not query_or:
-        return {}
+        return None
 
     try:
         docs = list(id_cache_collection.find({"$or": query_or}))
@@ -787,17 +802,20 @@ async def bulk_resolve_to_kitsu(
                     k_id = str(doc.get("kitsu_id") or "")
                     if not k_id:
                         continue
+                    # id_cache hits win: a Fribb row matched through another id must not replace them.
                     if doc.get("mal_id"):
-                        resolved[f"mal:{doc['mal_id']}"] = k_id
+                        resolved.setdefault(f"mal:{doc['mal_id']}", k_id)
                     if doc.get("anilist_id"):
-                        resolved[f"anilist:{doc['anilist_id']}"] = k_id
+                        resolved.setdefault(f"anilist:{doc['anilist_id']}", k_id)
                     if doc.get("simkl_id"):
-                        resolved[f"simkl:{doc['simkl_id']}"] = k_id
+                        resolved.setdefault(f"simkl:{doc['simkl_id']}", k_id)
         except Exception as e:
             logger.error("bulk_resolve_to_kitsu: fribb query failed: %s", type(e).__name__)
 
-    if skip_external:
-        return resolved
+    return resolved
+
+
+async def _bulk_resolve_external(resolved: dict, mal_ids, anilist_ids, simkl_ids) -> dict:
 
     # 3. Individual on-the-fly resolution
     remaining_mal = [x for x in (mal_ids or []) if f"mal:{x}" not in resolved]

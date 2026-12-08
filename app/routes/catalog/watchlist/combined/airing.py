@@ -212,7 +212,8 @@ def compute_comb_flags(
 
     # Detect newly released movie (release date in startDate / start_date)
     al_format = al_media.get("format") if isinstance(al_media, dict) else ""
-    is_movie = (al_format == "MOVIE") or (total == 1) or kitsu_anime.get("subtype") == "movie"
+    kitsu_movie = str(kitsu_anime.get("subtype") or "").lower() == "movie"
+    is_movie = (al_format == "MOVIE") or (total == 1) or kitsu_movie
     if not is_movie and item.get("mal_item"):
         mal_node = (item["mal_item"].get("node") or {}) if isinstance(item["mal_item"], dict) else {}
         if (mal_node.get("media_type") or "").lower() == "movie" or mal_node.get("num_episodes") == 1:
@@ -285,7 +286,7 @@ def compute_comb_flags(
                 except Exception:
                     pass
 
-        if not recently_finished and kitsu_anime.get("subtype") == "movie":
+        if not recently_finished and kitsu_movie:
             release = parse_iso_timestamp(kitsu_anime.get("startDate"))
             if release and 0 <= current_time - release <= 604800 + 86400:
                 recently_finished = True

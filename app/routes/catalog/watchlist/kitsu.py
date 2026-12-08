@@ -1,4 +1,3 @@
-import random
 from datetime import UTC, datetime, timedelta
 
 from quart import request
@@ -10,6 +9,7 @@ from app.routes.catalog.sorting import (
     apply_catalog_dub_filter,
     extract_item_metadata_fields,
     get_catalog_sorting,
+    is_catalog_dubbed_enabled,
     is_catalog_shuffle_enabled,
     resolve_title_lang,
     shuffle_catalog_items,
@@ -158,17 +158,14 @@ async def handle_kitsu_catalog(user, user_id, catalog_type, catalog_id, filters,
 
     title_lang = resolve_title_lang(user)
     entries = [entry for entry in library.entries if entry.get("anime") and entry.get("kitsu_id")]
-    if not favourites:
-        entries.sort(key=lambda entry: entry["kitsu_id"])
     custom, sort_by, order = get_catalog_sorting(
         user, catalog_id, _SORT_CATEGORY.get(status, status), url_filters=filters
     )
     if is_catalog_shuffle_enabled(user, catalog_id):
-        if favourites:
-            entries = shuffle_catalog_items(entries, user_id, catalog_id, lambda entry: entry["kitsu_id"])
-        else:
-            random.shuffle(entries)
+        entries = shuffle_catalog_items(entries, user_id, catalog_id, lambda entry: entry["kitsu_id"])
     elif custom or not favourites:
+        if not favourites:
+            entries.sort(key=lambda entry: entry["kitsu_id"])
         entries = sort_watchlist_items(
             entries,
             sort_by if custom else "last_updated",
@@ -178,7 +175,8 @@ async def handle_kitsu_catalog(user, user_id, catalog_type, catalog_id, filters,
         )
 
     metas = []
-    for entry in entries if favourites else entries[offset : offset + limit]:
+    filter_before_paging = favourites or is_catalog_dubbed_enabled(user, catalog_id)
+    for entry in entries if filter_before_paging else entries[offset : offset + limit]:
         kitsu_id = entry["kitsu_id"]
         anime = entry["anime"]
         posters = anime.get("posterImage") or {}
@@ -193,7 +191,7 @@ async def handle_kitsu_catalog(user, user_id, catalog_type, catalog_id, filters,
         metas.append(
             {
                 "id": f"kitsu:{kitsu_id}",
-                "type": "movie" if anime.get("subtype") == "movie" else "series",
+                "type": "movie" if str(anime.get("subtype") or "").lower() == "movie" else "series",
                 "name": get_kitsu_title(anime, title_lang),
                 "poster": poster or "",
                 "kitsu_id": kitsu_id,
@@ -205,7 +203,7 @@ async def handle_kitsu_catalog(user, user_id, catalog_type, catalog_id, filters,
     if favourites and user.get("hide_nsfw", True):
         metas = filter_adult_catalog_metas(metas)
     metas = await apply_catalog_dub_filter(metas, user, catalog_id)
-    if favourites:
+    if filter_before_paging:
         metas = metas[offset : offset + limit]
     metas = await format_catalog_metas_async(metas, user, catalog_type, catalog_id)
     return await respond(metas if kitsu_link_is_current(str(user["uid"]), link_id) else [])

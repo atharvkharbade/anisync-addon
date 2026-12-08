@@ -227,12 +227,32 @@ def _entries(payload: dict, fallback_anime_id: str | None = None) -> list[dict]:
     return entries
 
 
+def _next_page_url(payload: dict, current: str, allowed_origin, visited: set[str]) -> str | None:
+    links = payload.get("links")
+    if links is None:
+        return None
+    if not isinstance(links, dict):
+        raise ValueError("Invalid Kitsu pagination links")
+    link = links.get("next")
+    if link is None:
+        return None
+    if isinstance(link, dict):
+        link = link.get("href")
+    if not isinstance(link, str) or not link.strip():
+        raise ValueError("Invalid Kitsu next page")
+    url = urldefrag(urljoin(current, link.strip())).url
+    if url in visited or not allowed_origin or origin(url) != allowed_origin:
+        raise ValueError("Invalid Kitsu pagination destination")
+    return url
+
+
 async def get_library(token: str, user_id: str, status: str | None = None) -> LibraryResult:
     params = {**LIBRARY_FIELDS, "filter[userId]": user_id, "filter[kind]": "anime", "page[limit]": 500}
     if status:
         params["filter[status]"] = status
     url = f"{Config.KITSU_API_BASE}/library-entries"
     allowed_origin = origin(url)
+    visited = {url}
     entries = {}
     try:
         async with asyncio.timeout(30):
@@ -240,26 +260,14 @@ async def get_library(token: str, user_id: str, status: str | None = None) -> Li
                 payload = await _edge("GET", url, token, params=params)
                 for entry in _entries(payload):
                     entries[entry["id"]] = entry
-                links = payload.get("links")
-                if links is not None and not isinstance(links, dict):
+                try:
+                    next_page = _next_page_url(payload, url, allowed_origin, visited)
+                except ValueError:
                     break
-                next_url = (links or {}).get("next")
-                if next_url is None:
+                if next_page is None:
                     return LibraryResult(list(entries.values()), complete=True)
-                if not next_url:
-                    # A present but empty/malformed link isn't the end of the list.
-                    break
-                if isinstance(next_url, dict):
-                    next_url = next_url.get("href")
-                if not isinstance(next_url, str) or not next_url.strip():
-                    break
-                resolved = urldefrag(urljoin(url, next_url.strip())).url
-                if resolved == urldefrag(url).url:
-                    # A link back to the same URL (e.g. a bare "#fragment") isn't a next page.
-                    break
-                url = resolved
-                if not allowed_origin or origin(url) != allowed_origin:
-                    break
+                visited.add(next_page)
+                url = next_page
                 params = None
     except TimeoutError:
         pass
@@ -276,6 +284,7 @@ async def get_favorites(token: str, user_id: str, max_items: int = 500) -> Libra
     }
     url = f"{Config.KITSU_API_BASE}/users/{user_id}/favorites"
     allowed_origin = origin(url)
+    visited = {url}
     entries: dict[str, dict] = {}
     try:
         async with asyncio.timeout(30):
@@ -286,9 +295,9 @@ async def get_favorites(token: str, user_id: str, max_items: int = 500) -> Libra
                     for resource in payload.get("included") or []
                     if resource.get("type") == "anime" and resource.get("id")
                 }
-                resources = payload.get("data") or []
+                resources = payload.get("data")
                 if not isinstance(resources, list):
-                    raise KitsuAPIError()
+                    break
                 for resource in resources:
                     item_rel = (resource.get("relationships") or {}).get("item") or {}
                     anime_id = str((item_rel.get("data") or {}).get("id") or "")
@@ -304,26 +313,14 @@ async def get_favorites(token: str, user_id: str, max_items: int = 500) -> Libra
                     }
                     if len(entries) >= max_items:
                         return LibraryResult(list(entries.values()), complete=True)
-                links = payload.get("links")
-                if links is not None and not isinstance(links, dict):
+                try:
+                    next_page = _next_page_url(payload, url, allowed_origin, visited)
+                except ValueError:
                     break
-                next_url = (links or {}).get("next")
-                if next_url is None:
+                if next_page is None:
                     return LibraryResult(list(entries.values()), complete=True)
-                if not next_url:
-                    # A present but empty/malformed link isn't the end of the list.
-                    break
-                if isinstance(next_url, dict):
-                    next_url = next_url.get("href")
-                if not isinstance(next_url, str) or not next_url.strip():
-                    break
-                resolved = urldefrag(urljoin(url, next_url.strip())).url
-                if resolved == urldefrag(url).url:
-                    # A link back to the same URL (e.g. a bare "#fragment") isn't a next page.
-                    break
-                url = resolved
-                if not allowed_origin or origin(url) != allowed_origin:
-                    break
+                visited.add(next_page)
+                url = next_page
                 params = None
     except TimeoutError:
         pass

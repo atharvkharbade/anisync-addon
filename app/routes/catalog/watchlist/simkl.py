@@ -14,12 +14,15 @@ from app.routes.catalog.formatting import (
 )
 from app.routes.catalog.sorting import (
     apply_catalog_dub_filter,
+    prefilter_dubbed_entries,
     extract_item_metadata_fields,
     get_catalog_sorting,
     is_catalog_shuffle_enabled,
     resolve_title_lang,
+    shuffle_catalog_items,
     sort_watchlist_items,
 )
+from app.routes.catalog.watchlist.combined.merger import get_simkl_ids
 from app.routes.utils import respond_with
 from config import Config
 
@@ -38,6 +41,7 @@ async def handle_simkl_catalog(user, user_id, catalog_type, catalog_id, filters,
 
     simkl_status = normalize_simkl_status(catalog_id.split("simkl_")[1])
     metas = []
+    dub_prefiltered = False
     title_lang = user.get("title_language", "english")
 
     try:
@@ -52,6 +56,20 @@ async def handle_simkl_catalog(user, user_id, catalog_type, catalog_id, filters,
 
     try:
         data_items = await get_cached_simkl_user_anime_list(user_id, user["simkl_access_token"], simkl_status)
+
+        def simkl_dub_ref(item):
+            ids = get_simkl_ids(item)
+            # The card resolves Simkl -> Kitsu first; raw Kitsu/AniList ids are only a fallback.
+            ref = {"mal_id": ids.get("mal"), "simkl_id": ids.get("simkl")}
+            for prefix in ("kitsu", "anilist"):
+                if str(ids.get(prefix) or "").isdigit():
+                    ref["fallback_id"] = f"{prefix}:{ids[prefix]}"
+                    break
+            return ref
+
+        data_items, dub_prefiltered = await prefilter_dubbed_entries(
+            data_items, user, catalog_id, simkl_dub_ref, prefer=("simkl",),
+        )
 
         current_time = int(time.time())
 
@@ -214,10 +232,9 @@ async def handle_simkl_catalog(user, user_id, catalog_type, catalog_id, filters,
             return is_new_ep, has_unwatched, latest_aired_at, latest_aired_num
 
         if is_catalog_shuffle_enabled(user, catalog_id):
-            import random
-
-            data_items = list(data_items)
-            random.shuffle(data_items)
+            data_items = shuffle_catalog_items(
+                data_items, user_id, catalog_id, lambda item: get_simkl_ids(item).get("simkl"),
+            )
             paged_data_items = data_items[offset : offset + page_limit]
         elif custom_sort_enabled and sort_by != "default":
             sorted_data_items = sort_watchlist_items(
@@ -455,7 +472,8 @@ async def handle_simkl_catalog(user, user_id, catalog_type, catalog_id, filters,
     except Exception as e:
         logger.warning("Simkl catalog load failed for status %s: %s", simkl_status, type(e).__name__)
 
-    metas = await apply_catalog_dub_filter(metas, user, catalog_id)
+    if not dub_prefiltered:
+        metas = await apply_catalog_dub_filter(metas, user, catalog_id)
 
     formatted_metas = await format_catalog_metas_async(metas, user, catalog_type, catalog_id)
     return await respond_with(

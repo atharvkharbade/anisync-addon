@@ -1,5 +1,4 @@
 import datetime
-import random
 import time
 import urllib.parse
 
@@ -12,6 +11,7 @@ from app.lib.log import get_logger
 from app.routes.catalog.formatting import filter_adult_catalog_metas, format_catalog_metas_async, get_anilist_title
 from app.routes.catalog.sorting import (
     apply_catalog_dub_filter,
+    prefilter_dubbed_entries,
     extract_item_metadata_fields,
     get_catalog_sorting,
     is_catalog_shuffle_enabled,
@@ -36,6 +36,7 @@ async def handle_anilist_catalog(user, user_id, catalog_type, catalog_id, filter
     is_favourites = catalog_id == "anilist_favourites"
     is_custom_list = catalog_id.startswith("anilist_custom_")
     extra = is_favourites or is_custom_list
+    dub_prefiltered = False
     if not user.get("anilist_token") or not user.get("anilist_enabled", True) or user.get("anilist_token_expired"):
         return await respond_with({"metas": []})
     if extra and (
@@ -220,15 +221,22 @@ async def handle_anilist_catalog(user, user_id, catalog_type, catalog_id, filter
 
             return is_new_ep, has_unwatched, latest_aired_at, recently_finished
 
+        # Dub filter before paging, so a page isn't emptied after slicing
+        if not extra:
+            entries, dub_prefiltered = await prefilter_dubbed_entries(
+                entries, user, catalog_id,
+                lambda entry: {
+                    "id": f"anilist:{(entry.get('media') or {}).get('id')}",
+                    "mal_id": (entry.get("media") or {}).get("idMal"),
+                    "anilist_id": (entry.get("media") or {}).get("id"),
+                } if isinstance(entry, dict) else {},
+            )
+
         # Sorting & Shuffle
         if is_catalog_shuffle_enabled(user, catalog_id):
-            if extra:
-                entries = shuffle_catalog_items(
-                    entries, user_id, catalog_id, lambda entry: (entry.get("media") or {}).get("id"),
-                )
-            else:
-                entries = list(entries)
-                random.shuffle(entries)
+            entries = shuffle_catalog_items(
+                entries, user_id, catalog_id, lambda entry: (entry.get("media") or {}).get("id"),
+            )
         elif custom_sort_enabled and sort_by != "default":
             entries = sort_watchlist_items(entries, sort_by, sort_order, "anilist", bulk_details=None, title_lang=resolve_title_lang(user))
         elif sort_by_new_ep and anilist_status in ["CURRENT", "PLANNING"]:
@@ -360,7 +368,8 @@ async def handle_anilist_catalog(user, user_id, catalog_type, catalog_id, filter
 
     if extra and user.get("hide_nsfw", True):
         metas = filter_adult_catalog_metas(metas)
-    metas = await apply_catalog_dub_filter(metas, user, catalog_id)
+    if not dub_prefiltered:
+        metas = await apply_catalog_dub_filter(metas, user, catalog_id)
     if extra:
         metas = metas[offset : offset + page_limit]
 

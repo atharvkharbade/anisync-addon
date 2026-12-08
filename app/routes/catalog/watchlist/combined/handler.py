@@ -6,7 +6,7 @@ from app.lib.catalog_defaults import new_episode_badge_enabled
 from app.lib.id_resolver import bulk_resolve_to_kitsu
 from app.lib.log import get_logger
 from app.routes.catalog.formatting import format_catalog_metas_async
-from app.routes.catalog.sorting import apply_catalog_dub_filter, get_catalog_sorting
+from app.routes.catalog.sorting import apply_catalog_dub_filter, get_catalog_sorting, prefilter_dubbed_entries
 from app.routes.utils import respond_with
 from app.services.db.ids import get_authoritative_aliases_by_kitsu
 
@@ -119,7 +119,21 @@ async def _render_combined_list(
 ):
     aliases = get_authoritative_aliases_by_kitsu({str(item.get("kitsu_id") or "") for item in kitsu_entries})
     combined_items = merge_tracker_entries(*tracker_lists, kitsu_entries, aliases)
+
+    # Taken before the dub filter: the guard must also cover native Kitsu rows it removes.
     native_kitsu_ids = {item["kitsu_id"] for item in combined_items if item.get("kitsu_item")}
+
+    def combined_dub_ref(item):
+        ref = {"mal_id": item.get("mal_id"), "anilist_id": item.get("anilist_id"), "simkl_id": item.get("simkl_id")}
+        for field, prefix in (("kitsu_id", "kitsu"), ("anilist_id", "anilist")):
+            if str(item.get(field) or "").isdigit():
+                ref["id"] = f"{prefix}:{item[field]}"
+                break
+        return ref
+
+    combined_items, dub_prefiltered = await prefilter_dubbed_entries(
+        combined_items, user, catalog_id, combined_dub_ref, blocked_kitsu_ids=native_kitsu_ids,
+    )
     title_lang = user.get("title_language", "english")
 
     comb_map = {
@@ -220,5 +234,6 @@ async def _render_combined_list(
         kitsu_mappings,
     )
 
-    metas = await apply_catalog_dub_filter(metas, user, catalog_id)
+    if not dub_prefiltered:
+        metas = await apply_catalog_dub_filter(metas, user, catalog_id)
     return await format_catalog_metas_async(metas, user, catalog_type, catalog_id), bool(native_kitsu_ids)

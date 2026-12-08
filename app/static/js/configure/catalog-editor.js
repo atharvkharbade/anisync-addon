@@ -27,10 +27,8 @@ function applyCatalogLineup(list, lineup) {
 
 function initCatalogEditor(list, updateOrder) {
     if (!list) return;
-    const rowSelector = '.catalog-order-item:not(.d-none):not(.as-catalog-filtered)';
+    const rowSelector = '.catalog-order-item:not(.d-none)';
     const status = document.getElementById('catalog-reorder-status');
-    const filter = document.getElementById('catalog-hide-disabled');
-    let hideDisabled = false;
 
     function announceMove(row) {
         updateOrder();
@@ -39,22 +37,6 @@ function initCatalogEditor(list, updateOrder) {
         document.dispatchEvent(new Event('configure:changed'));
     }
 
-    function applyFilter() {
-        list.querySelectorAll('.catalog-order-item').forEach(row => {
-            row.classList.toggle('as-catalog-filtered', hideDisabled && !row.querySelector('.catalog-checkbox').checked);
-        });
-    }
-
-    filter.addEventListener('click', () => {
-        hideDisabled = !hideDisabled;
-        filter.querySelector('span').textContent = hideDisabled ? 'Show all' : 'Hide disabled';
-        const icon = filter.querySelector('i');
-        icon.classList.toggle('fa-eye', hideDisabled);
-        icon.classList.toggle('fa-eye-slash', !hideDisabled);
-        applyFilter();
-    });
-    document.addEventListener('configure:changed', applyFilter);
-    list.addEventListener('change', applyFilter);
     list.addEventListener('click', event => {
         const button = event.target.closest('button[data-move-catalog], .catalog-config-btn');
         if (!button) return;
@@ -112,3 +94,37 @@ function initCatalogEditor(list, updateOrder) {
         });
     }
 }
+
+document.addEventListener('DOMContentLoaded', () => {
+    for (const picker of document.querySelectorAll('.as-exclusion-picker')) {
+        const summary = picker.querySelector('.as-exclusion-selection');
+        const count = picker.querySelector('.as-exclusion-count');
+        const options = picker.querySelector('.as-exclusion-options');
+        const checkboxes = [...options.querySelectorAll('input[type="checkbox"]')];
+        const search = picker.querySelector('.as-exclusion-search');
+
+        options.addEventListener('change', () => {
+            const selected = checkboxes.filter(input => input.checked).map(input => input.value);
+            summary.textContent = selected.length ? selected.join(', ') : picker.dataset.emptyLabel;
+            count.textContent = selected.length + ' selected';
+            count.hidden = selected.length === 0;
+        });
+
+        if (search) {
+            const noResults = picker.querySelector('.as-exclusion-no-results');
+            search.addEventListener('input', () => {
+                const query = search.value.trim().toLowerCase();
+                let hasMatches = false;
+                for (const input of checkboxes) {
+                    const matches = input.value.toLowerCase().includes(query);
+                    input.parentElement.hidden = !matches;
+                    hasMatches ||= matches;
+                }
+                noResults.hidden = hasMatches;
+            });
+            search.addEventListener('keydown', event => {
+                if (event.key === 'Enter') event.preventDefault();
+            });
+        }
+    }
+});

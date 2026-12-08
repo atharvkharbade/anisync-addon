@@ -113,7 +113,7 @@ def format_combined_page_metas(
                 if not poster:
                     posters = kitsu_anime.get("posterImage") or {}
                     poster = posters.get("large") or posters.get("original") or posters.get("medium") or posters.get("small") or ""
-                is_movie = is_movie or kitsu_anime.get("subtype") == "movie"
+                is_movie = is_movie or str(kitsu_anime.get("subtype") or "").lower() == "movie"
                 if total_eps == "?":
                     total_eps = kitsu_anime.get("episodeCount") or kitsu_airing.get("episodes") or total_eps
                 progress = combined_progress(item)
