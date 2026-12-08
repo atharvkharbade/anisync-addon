@@ -12,6 +12,7 @@ from app.lib.log import get_logger
 from app.routes.catalog.custom import _anilist_media_to_metas, _localize_meta_titles
 from app.routes.catalog.formatting import filter_adult_catalog_metas, format_catalog_metas_async
 from app.routes.catalog.sorting import apply_content_filters, resolve_title_lang
+from app.routes.catalog.sorting.dubs import apply_catalog_dub_filter
 from app.routes.utils import respond_with
 from app.services.recommendations.shared_cache import AniListBudget
 
@@ -520,6 +521,7 @@ async def handle_show_page_catalog(user: dict, user_id: str, catalog_type: str, 
     metas = _localize_meta_titles(metas, title_lang)
     if hide_nsfw:
         metas = filter_adult_catalog_metas(metas)
+    metas = await apply_catalog_dub_filter(metas, user, catalog_id)
     metas = await apply_content_filters(metas, user, catalog_id, context="catalog")
 
     deduped = []

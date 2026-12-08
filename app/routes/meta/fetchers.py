@@ -3,6 +3,8 @@ import contextvars
 import datetime
 import re
 
+from pymongo.errors import DuplicateKeyError
+
 from app.lib.art_patterns import tmdb_from_mapping
 from app.lib.log import get_logger
 from app.services.http import get_client
@@ -297,19 +299,39 @@ async def fetch_anizp_metadata(anilist_id: str = None, mal_id: str = None) -> di
                 write_now = _now_naive_utc()
                 ttl = datetime.timedelta(hours=24)
                 try:
-                    col.update_one(
-                        {"key": cache_key},
-                        {
-                            "$set": {
-                                "key": cache_key,
-                                "data": {},
-                                "expires_at": write_now + ttl,
-                                "updated_at": write_now,
-                                "is_miss": True,
-                            }
-                        },
-                        upsert=True,
-                    )
+                    # Another request may have written a positive record (for example through an
+                    # alias key) while this one waited on the 404. Never replace it with a miss.
+                    current = col.find_one({"key": cache_key})
+                    if current and _is_positive_anizp(current.get("data")):
+                        return current["data"]
+                    miss_doc = {
+                        "key": cache_key,
+                        "data": {},
+                        "expires_at": write_now + ttl,
+                        "updated_at": write_now,
+                        "is_miss": True,
+                    }
+                    if current is None:
+                        # Insert-only: if a positive record lands first, the unique key
+                        # index rejects this insert and the positive record is returned.
+                        try:
+                            col.insert_one(miss_doc)
+                        except DuplicateKeyError:
+                            winner = col.find_one({"key": cache_key})
+                            if winner and _is_positive_anizp(winner.get("data")):
+                                return winner["data"]
+                    else:
+                        # Only replace the exact non-positive record inspected above; a positive
+                        # write in between changes updated_at, so this then matches nothing.
+                        # Match on the payload too: updated_at only has millisecond precision.
+                        replaced = col.update_one(
+                            {"key": cache_key, "updated_at": current.get("updated_at"), "data": current.get("data")},
+                            {"$set": miss_doc},
+                        )
+                        if not replaced.matched_count:
+                            winner = col.find_one({"key": cache_key})
+                            if winner and _is_positive_anizp(winner.get("data")):
+                                return winner["data"]
                 except Exception as ex:
                     logger.error("Failed to write negative anizp_meta_cache for %s: %s", cache_key, type(ex).__name__)
                 return {}

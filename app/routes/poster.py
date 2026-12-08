@@ -468,7 +468,10 @@ async def serve_blurred_thumbnail():
         for hop in range(MAX_BLUR_REDIRECTS + 1):
             if not is_trusted_url(current_url):
                 return "Not Found", 404
-            async with client.stream("GET", current_url, follow_redirects=False, timeout=8) as resp:
+            async with client.stream(
+                "GET", current_url, follow_redirects=False, timeout=8,
+                headers={"Accept-Encoding": "identity"},
+            ) as resp:
                 if resp.status_code in (301, 302, 303, 307, 308):
                     if hop >= MAX_BLUR_REDIRECTS:
                         return "Not Found", 404
@@ -482,10 +485,15 @@ async def serve_blurred_thumbnail():
                     continue
                 if resp.status_code != 200:
                     return "Not Found", 404
+                # Count bytes as received: a compressed body could expand past the cap
+                # before a decoded-chunk check runs, so only accept unencoded bodies.
+                encoding = (resp.headers.get("content-encoding") or "identity").strip().lower()
+                if encoding not in ("", "identity"):
+                    return "Not Found", 404
 
                 chunks = []
                 total = 0
-                async for chunk in resp.aiter_bytes():
+                async for chunk in resp.aiter_raw():
                     total += len(chunk)
                     if total > MAX_BLUR_IMAGE_BYTES:
                         return "Not Found", 404

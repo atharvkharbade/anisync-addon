@@ -80,4 +80,10 @@
         </article>
     {% endfor %}
     </div>
+    {% if compare_trackers_available %}
+    <div class="as-card mt-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <span class="as-row-help mb-0">See where your connected trackers disagree on status, progress and score.</span>
+        <a class="as-btn" href="{{ url_for('ui.compare_trackers') }}">Compare trackers</a>
+    </div>
+    {% endif %}
 </section>

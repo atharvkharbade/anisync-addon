@@ -31,7 +31,7 @@ def clear_deleted_account(database, uid, keys):
     database.get_collection("recommendation_themes").delete_one({"_id": uid})
     database.get_collection("custom_catalog_cache").delete_many({"owner_uid": uid})
     database.get_collection("sessions").delete_many({"data.user.uid": uid})
-    for collection in ("user_watchlist_cache", "user_anime_status_cache", SIMKL_MEMBERSHIP_COLLECTION):
+    for collection in ("user_watchlist_cache", "user_anime_status_cache", SIMKL_MEMBERSHIP_COLLECTION, "tracker_compare_cache"):
         database.get_collection(collection).delete_many({"uid": {"$in": keys}})
     database.get_collection("scrobble_debounce").delete_many({"canonical_uid": uid})
     for collection in ("player_sessions", "event_jobs", "episode_syncs"):

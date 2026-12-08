@@ -362,6 +362,7 @@ async def configure(user_id: str = ""):
     from app.services.show_details import normalize_cast_source
     from app.services.spoiler_protection import normalize_spoiler_protection
     from app.services.tmdb import CONTENT_REGIONS, normalize_content_region
+    from app.services.tracker_compare import count_connected_trackers
 
     resp = await make_response(
         await _render(
@@ -372,6 +373,7 @@ async def configure(user_id: str = ""):
             spoiler_protection=normalize_spoiler_protection(user.get("spoiler_protection")),
             cast_source=normalize_cast_source(user.get("cast_source")),
             tmdb_streaming_available=bool(Config.TMDB_READ_TOKEN or Config.TMDB_API_KEY),
+            compare_trackers_available=(not user.get("is_guest") and count_connected_trackers(user, kitsu_grant) >= 2),
             content_region=normalize_content_region(user.get("content_region")),
             user=configure_user,
             new_episode_badge_enabled=new_episode_badge_enabled(user),
@@ -488,3 +490,34 @@ async def delete_account():
         await flash("Failed to delete user records. Please try again.", "danger")
 
     return redirect(url_for("ui.index"))
+
+
+@ui_bp.route("/configure/compare", methods=["GET"])
+@rate_limit(limit=20, period_seconds=60)
+async def compare_trackers():
+    """Owner-only read-only comparison across connected anime trackers."""
+    user = owning_user(session)
+    if not user:
+        response = redirect(url_for("ui.index"))
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    only_diff = "1" in request.args.getlist("only_diff") if "only_diff" in request.args else True
+    tracker_filter = (request.args.get("tracker") or "").strip().lower()
+    try:
+        page = max(1, int(request.args.get("page", "1")))
+    except (TypeError, ValueError):
+        page = 1
+
+    from app.services.tracker_compare import build_tracker_comparison
+
+    comparison = await build_tracker_comparison(
+        user,
+        only_diff=only_diff,
+        tracker_filter=tracker_filter,
+        page=page,
+    )
+    resp = await make_response(await _render("configure/compare.html", user=user, comparison=comparison))
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    return resp

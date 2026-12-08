@@ -22,7 +22,7 @@ _slots = asyncio.Semaphore(4)
 
 
 def normalize_content_region(value: str | None) -> str:
-    region = (value or "").strip().upper()
+    region = value.strip().upper() if isinstance(value, str) else ""
     return region if region in _REGION_CODES else "US"
 
 

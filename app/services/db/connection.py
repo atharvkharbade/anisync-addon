@@ -225,6 +225,11 @@ def init_indexes():
         db.get_collection("event_jobs").create_index([("state", 1), ("claim_until", 1), ("due_at", 1)])
         db.get_collection("tracker_write_leases").create_index("expires_at", expireAfterSeconds=0)
 
+        compare_col = db.get_collection("tracker_compare_cache")
+        compare_col.create_index("key", unique=True)
+        compare_col.create_index("uid")
+        compare_col.create_index("expires_at", expireAfterSeconds=0)
+
     except Exception:
         logger.exception("Failed to initialize database indexes")
 

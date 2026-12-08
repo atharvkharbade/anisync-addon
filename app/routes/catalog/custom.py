@@ -160,6 +160,9 @@ def canonicalize_custom_params(kind: str, params: dict) -> dict:
         year_to = _opt_int("yearTo", 1950, 2100)
         if year_from and year_to and year_from > year_to:
             raise ValueError("Start year cannot be after end year.")
+        for range_field in ("startedLastDays", "startingNextDays"):
+            if range_field in params and params.get(range_field) in (None, ""):
+                raise ValueError("Enter a number of days from 1 to 365.")
         started_last_days = _opt_int("startedLastDays", 1, 365)
         starting_next_days = _opt_int("startingNextDays", 1, 365)
         if started_last_days is not None and starting_next_days is not None:
@@ -723,12 +726,19 @@ async def handle_custom_catalog(user, user_id, catalog_type, catalog_id, filters
             return await respond_with({"metas": metas})
         max_age, stale = 300, 600
         if uses_relative:
+            # Measure the remaining lifetime when sending, not when the request started:
+            # the fetch can run past midnight and the list would then be yesterday's window.
+            send_now = datetime.datetime.now(datetime.UTC)
+            if send_now.date() != request_date:
+                response = await respond_with({"metas": metas})
+                response.headers["Cache-Control"] = "private, no-store"
+                return response
             next_midnight = datetime.datetime.combine(
                 request_date + datetime.timedelta(days=1),
                 datetime.time.min,
                 tzinfo=datetime.UTC,
             )
-            seconds_left = max(0, int((next_midnight - request_now).total_seconds()))
+            seconds_left = max(0, int((next_midnight - send_now).total_seconds()))
             max_age = min(300, seconds_left)
             stale = min(600, max(0, seconds_left - max_age))
         return await respond_with({"metas": metas}, max_age=max_age, stale_while_revalidate=stale)

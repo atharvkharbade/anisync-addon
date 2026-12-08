@@ -1,7 +1,7 @@
 import asyncio
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urldefrag, urljoin, urlsplit
 
 import httpx
 
@@ -240,12 +240,24 @@ async def get_library(token: str, user_id: str, status: str | None = None) -> Li
                 payload = await _edge("GET", url, token, params=params)
                 for entry in _entries(payload):
                     entries[entry["id"]] = entry
-                next_url = (payload.get("links") or {}).get("next")
-                if not next_url:
+                links = payload.get("links")
+                if links is not None and not isinstance(links, dict):
+                    break
+                next_url = (links or {}).get("next")
+                if next_url is None:
                     return LibraryResult(list(entries.values()), complete=True)
+                if not next_url:
+                    # A present but empty/malformed link isn't the end of the list.
+                    break
                 if isinstance(next_url, dict):
                     next_url = next_url.get("href")
-                url = urljoin(url, next_url) if isinstance(next_url, str) else ""
+                if not isinstance(next_url, str) or not next_url.strip():
+                    break
+                resolved = urldefrag(urljoin(url, next_url.strip())).url
+                if resolved == urldefrag(url).url:
+                    # A link back to the same URL (e.g. a bare "#fragment") isn't a next page.
+                    break
+                url = resolved
                 if not allowed_origin or origin(url) != allowed_origin:
                     break
                 params = None
@@ -292,12 +304,24 @@ async def get_favorites(token: str, user_id: str, max_items: int = 500) -> Libra
                     }
                     if len(entries) >= max_items:
                         return LibraryResult(list(entries.values()), complete=True)
-                next_url = (payload.get("links") or {}).get("next")
-                if not next_url:
+                links = payload.get("links")
+                if links is not None and not isinstance(links, dict):
+                    break
+                next_url = (links or {}).get("next")
+                if next_url is None:
                     return LibraryResult(list(entries.values()), complete=True)
+                if not next_url:
+                    # A present but empty/malformed link isn't the end of the list.
+                    break
                 if isinstance(next_url, dict):
                     next_url = next_url.get("href")
-                url = urljoin(url, next_url) if isinstance(next_url, str) else ""
+                if not isinstance(next_url, str) or not next_url.strip():
+                    break
+                resolved = urldefrag(urljoin(url, next_url.strip())).url
+                if resolved == urldefrag(url).url:
+                    # A link back to the same URL (e.g. a bare "#fragment") isn't a next page.
+                    break
+                url = resolved
                 if not allowed_origin or origin(url) != allowed_origin:
                     break
                 params = None

@@ -35,6 +35,7 @@ def invalidate_user_watchlist_cache(user_id: str):
             return
         db.get_collection("user_watchlist_cache").delete_many({"uid": {"$in": uids}})
         db.get_collection("user_anime_status_cache").delete_many({"uid": {"$in": uids}})
+        db.get_collection("tracker_compare_cache").delete_many({"uid": {"$in": uids}})
         logger.info("Invalidated user watchlist cache")
     except Exception as e:
         logger.error("Failed to invalidate watchlist cache: %s", type(e).__name__)

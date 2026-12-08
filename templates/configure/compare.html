@@ -1,0 +1,113 @@
+{% extends 'base.html' %}
+
+{% block head_styles %}
+<link rel="stylesheet" href="{{ static_asset('css/configure-legacy.css') }}">
+{% endblock %}
+
+{% block content %}
+<div class="container py-4" style="max-width: 1120px;">
+    <div class="as-card mb-3">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+            <h1 class="h3 mb-0">Compare your trackers</h1>
+            <a class="as-btn" href="{{ url_for('ui.configure') }}">Back to settings</a>
+        </div>
+        <p class="as-row-help mb-0">See where your trackers disagree on status, progress and score. This page only reads your lists; it never changes them.</p>
+    </div>
+
+    {% for t in comparison.incomplete_trackers %}
+    <div class="as-note as-note--warn mb-3" role="status">
+        Couldn't read your whole {{ comparison.tracker_labels[t] }} list, so it may look like titles are missing from it.
+    </div>
+    {% endfor %}
+
+    {% if comparison.trackers | length < 2 %}
+    <div class="as-card">
+        <p class="as-row-help mb-0">Connect at least two trackers to compare your lists.</p>
+    </div>
+    {% else %}
+    <div class="as-card">
+        <form method="get" action="{{ url_for('ui.compare_trackers') }}" class="d-flex flex-wrap align-items-center gap-3 mb-3">
+            <label class="form-check d-flex align-items-center gap-2 mb-0">
+                <input type="hidden" name="only_diff" value="0">
+                <input class="form-check-input" type="checkbox" name="only_diff" value="1"
+                       {% if comparison.only_diff %}checked{% endif %} onchange="this.form.submit()">
+                <span>Only differences</span>
+            </label>
+            <label class="d-flex align-items-center gap-2 mb-0">
+                <span class="as-row-help mb-0">Tracker</span>
+                <select class="form-select as-select" name="tracker" onchange="this.form.submit()" style="width: auto;">
+                    <option value="">All connected trackers</option>
+                    {% for t in comparison.trackers %}
+                    <option value="{{ t }}"{% if comparison.tracker_filter == t %} selected{% endif %}>{{ comparison.tracker_labels[t] }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+            <noscript><button type="submit" class="as-btn">Apply</button></noscript>
+            <span class="as-row-help ms-auto mb-0">{{ comparison.total_rows }} title{{ '' if comparison.total_rows == 1 else 's' }}</span>
+        </form>
+
+        <div class="table-responsive">
+            <table class="table table-dark table-borderless align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th scope="col">Title</th>
+                        {% for t in comparison.trackers %}
+                        <th scope="col">{{ comparison.tracker_labels[t] }}</th>
+                        {% endfor %}
+                    </tr>
+                </thead>
+                <tbody>
+                    {% if not comparison.rows %}
+                    <tr>
+                        <td colspan="{{ 1 + (comparison.trackers | length) }}" class="as-row-help py-4 text-center">
+                            No matching titles to display.
+                        </td>
+                    </tr>
+                    {% endif %}
+                    {% for row in comparison.rows %}
+                    <tr>
+                        <td class="fw-semibold">{{ row.title }}</td>
+                        {% for t in comparison.trackers %}
+                        {% set entry = row.entries.get(t) %}
+                        <td>
+                            {% if entry %}
+                            <div class="small">
+                                <span>{{ entry.raw_status }}</span>
+                                · <span>Ep {{ entry.progress }}</span>
+                                · <span>{{ entry.score_display }}</span>
+                            </div>
+                            {% elif t in comparison.complete_trackers %}
+                            <span class="as-row-help">Not on list</span>
+                            {% else %}
+                            <span class="as-row-help">Unavailable</span>
+                            {% endif %}
+                        </td>
+                        {% endfor %}
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        <p class="as-row-help mt-3 mb-0">Scores are shown on each tracker's own scale, with a 0–10 conversion in brackets.</p>
+
+        {% if comparison.total_pages > 1 %}
+        <nav class="d-flex align-items-center justify-content-between mt-3" aria-label="Comparison pages">
+            {% set only_diff_val = '1' if comparison.only_diff else '0' %}
+            {% if comparison.page > 1 %}
+            <a class="as-btn" href="{{ url_for('ui.compare_trackers', only_diff=only_diff_val, tracker=comparison.tracker_filter, page=comparison.page - 1) }}">Previous</a>
+            {% else %}
+            <span></span>
+            {% endif %}
+            <span class="as-row-help mb-0">Page {{ comparison.page }} of {{ comparison.total_pages }}</span>
+            {% if comparison.page < comparison.total_pages %}
+            <a class="as-btn" href="{{ url_for('ui.compare_trackers', only_diff=only_diff_val, tracker=comparison.tracker_filter, page=comparison.page + 1) }}">Next</a>
+            {% else %}
+            <span></span>
+            {% endif %}
+        </nav>
+        {% endif %}
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

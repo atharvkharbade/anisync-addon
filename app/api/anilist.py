@@ -26,6 +26,9 @@ query {
     avatar {
       large
     }
+    mediaListOptions {
+      scoreFormat
+    }
   }
 }
 """

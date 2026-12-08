@@ -133,7 +133,7 @@ def prepare_transfer(claim, winner, loser, action, moves, keys):
 
 def invalidate_transfer_caches(user):
     keys = {"$in": account_cache_keys(user)}
-    for collection in ("user_watchlist_cache", "user_anime_status_cache", SIMKL_MEMBERSHIP_COLLECTION):
+    for collection in ("user_watchlist_cache", "user_anime_status_cache", SIMKL_MEMBERSHIP_COLLECTION, "tracker_compare_cache"):
         db.get_collection(collection).delete_many({"uid": keys})
     uid = str(user["uid"])
     db.get_collection("recommendations_cache").delete_many({"$or": [{"uid": uid}, {"user_id": uid}]})

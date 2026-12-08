@@ -129,13 +129,22 @@ async def get_anime_details(token: str, anime_id: str) -> dict:
     return resp.json()
 
 
-async def get_user_anime_list(token: str, status: str = "", limit: int = 100, offset: int = 0) -> dict:
-    fields = (
+COMPARE_LIST_FIELDS = (
+    "id,title,alternative_titles,main_picture,num_episodes,status,mean,list_status,"
+    "my_list_status{status,score,num_episodes_watched,updated_at,finish_date,is_rewatching,num_times_rewatched},"
+    "genres,nsfw,media_type,start_date,start_season,end_date"
+)
+
+
+async def get_user_anime_list(
+    token: str, status: str = "", limit: int = 100, offset: int = 0, fields: str | None = None
+) -> dict:
+    query_fields = fields or (
         "id,title,alternative_titles,main_picture,num_episodes,status,mean,list_status,"
         "my_list_status{status,score,num_episodes_watched,updated_at,finish_date,num_times_rewatched},"
         "genres,nsfw,media_type,start_date,start_season,end_date"
     )
-    params = {"fields": fields, "limit": limit, "offset": offset, "nsfw": "true"}
+    params = {"fields": query_fields, "limit": limit, "offset": offset, "nsfw": "true"}
     if status:
         params["status"] = status
     client = get_client()

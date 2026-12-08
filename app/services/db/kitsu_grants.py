@@ -188,5 +188,6 @@ def invalidate_kitsu_cache(uid: str, link_id: str, kitsu_id: str | None = None) 
         if kitsu_id:
             query["kitsu_id"] = str(kitsu_id)
         db.get_collection("user_anime_status_cache").delete_many(query)
+        db.get_collection("tracker_compare_cache").delete_many({"uid": uid, "tracker": "kitsu"})
     except Exception as error:
         logger.warning("Could not invalidate Kitsu cache: %s", type(error).__name__)
