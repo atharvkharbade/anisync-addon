@@ -289,6 +289,17 @@ async def filter_dubbed(metas: list, language: str = "english", key=None) -> lis
                 key = str(row.get("anilist_id"))
                 if key.isdigit() and str(row.get("mal_id")).isdigit():
                     anilist_map[int(key)] = int(row["mal_id"])
+        # A cold id_cache (new user, new titles): fall back to the installed Fribb dataset.
+        fribb = db.get_collection("fribb_mappings")
+        for field, wanted, found in (("kitsu_id", kitsu_ids, kitsu_map), ("anilist_id", anilist_ids, anilist_map)):
+            missing = [value for value in wanted if value not in found]
+            if not missing:
+                continue
+            values = missing + [str(value) for value in missing]
+            for row in fribb.find({field: {"$in": values}}, {field: 1, "mal_id": 1}):
+                key = str(row.get(field))
+                if key.isdigit() and str(row.get("mal_id")).isdigit():
+                    found.setdefault(int(key), int(row["mal_id"]))
         return kitsu_map, anilist_map
 
     kitsu_to_mal, anilist_to_mal = await asyncio.to_thread(load_mappings) if (kitsu_ids or anilist_ids) else ({}, {})

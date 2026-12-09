@@ -3,6 +3,38 @@ from app.services.db.playback_grants import clear_accounts
 from app.services.simkl_membership import SIMKL_MEMBERSHIP_COLLECTION
 
 RETIRED_LEGACY_INSTALL_KEYS = "retired_legacy_install_keys"
+PENDING_DELETIONS = "pending_account_deletions"
+
+
+def record_pending_deletion(database, uid, keys, simkl_refresh_token=None):
+    """Written before an account is deleted, so an interrupted deletion can be finished at startup."""
+    from datetime import UTC, datetime
+
+    database.get_collection(PENDING_DELETIONS).replace_one(
+        {"_id": uid},
+        {"_id": uid, "keys": keys, "created_at": datetime.now(UTC)},
+        upsert=True,
+    )
+
+
+def finish_pending_deletion(database, uid):
+    database.get_collection(PENDING_DELETIONS).delete_one({"_id": uid})
+
+
+def resume_pending_deletions(database, *, older_than_seconds=300) -> int:
+    """Finish deletions a stopped worker left half done: remove the user (if still there) and its data."""
+    from datetime import UTC, datetime, timedelta
+
+    cutoff = datetime.now(UTC) - timedelta(seconds=older_than_seconds)
+    finished = 0
+    for job in database.get_collection(PENDING_DELETIONS).find({"created_at": {"$lt": cutoff}}):
+        uid = job["_id"]
+        retire_prefixed_install_key(database, uid)
+        database.get_collection("users").delete_one({"uid": uid})
+        clear_deleted_account(database, uid, job.get("keys") or [uid])
+        finish_pending_deletion(database, uid)
+        finished += 1
+    return finished
 
 
 def retire_prefixed_install_key(database, uid):

@@ -45,6 +45,11 @@ async def _update_recommendations_cache_impl(user_id: str, force: bool = False, 
         return
 
     history, *watched_sets = await fetch_user_watchlist_history(user, user_id)
+    if getattr(history, "failed", False) and existing.get("rec_items"):
+        # Without the user's list, watched titles would slip into fresh rows; keep the current ones
+        # and leave the cache stale so the next request retries.
+        logger.info("Recommendation rebuild postponed: a tracker list could not be read")
+        return
     watched = tuple(watched_sets)
     fallbacks = pipeline_pkg.get_popular_fallbacks()
     slots = list((existing.get("slot_map") or {}).values())

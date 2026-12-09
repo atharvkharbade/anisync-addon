@@ -6,7 +6,7 @@ enabled get Trending back, placed after the discovery row that precedes it in th
 default order (or before the first discovery row they have).
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from pymongo.errors import DuplicateKeyError
 
@@ -37,10 +37,17 @@ def with_trending(catalogs: list) -> list | None:
 
 def run_trending_readd() -> int:
     migrations = db.get_collection("migrations")
+    now = datetime.now(UTC)
     try:
-        migrations.insert_one({"id": MIGRATION_ID, "status": "running", "started_at": datetime.now(UTC)})
+        migrations.insert_one({"id": MIGRATION_ID, "status": "running", "started_at": now})
     except DuplicateKeyError:
-        return 0
+        # A run left "running" by a stopped worker is resumed; the scan is idempotent.
+        reclaimed = migrations.update_one(
+            {"id": MIGRATION_ID, "status": "running", "started_at": {"$lt": now - timedelta(minutes=30)}},
+            {"$set": {"started_at": now}},
+        )
+        if not reclaimed.modified_count:
+            return 0
     fixed = 0
     query = {"catalogs": {"$type": "array", "$nin": [TRENDING], "$in": list(DISCOVERY_CATALOG_IDS)}}
     for user in users_collection.find(query, {"catalogs": 1}):

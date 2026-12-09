@@ -50,7 +50,8 @@ def _connect(
         fields["email"] = email
         fields["encrypted_password"] = enc_password
     if profile_pin:
-        fields["profile_pin"] = profile_pin
+        from app.services.crypto import encrypt_credential
+        fields["encrypted_profile_pin"] = encrypt_credential(profile_pin)
     uid, created, enabled = bind(PROVIDER, identity, fields, target, session.get(PROOF), expected_signin_uid=signin_uid)
     finish_signin(PROVIDER, identity, uid, created, enabled)
     request_push(uid)
@@ -178,21 +179,50 @@ async def select_stremio_profile():
         return connect_error(error)
 
 
+WEB_START = "stremio_web_signin"
+WEB_START_TTL = 600
+
+
+@auth_bp.post("/stremio-web-start")
+async def stremio_web_start():
+    """Mark this browser as starting a Stremio web sign-in; the callback only accepts keys after this."""
+    try:
+        data = await payload()
+        target, signin_uid = connection_target(data)
+        session[WEB_START] = {
+            "nonce": token_urlsafe(16), "at": datetime.now(UTC).timestamp(),
+            "target": target, "signin_uid": signin_uid,
+        }
+        return response(ok=True)
+    except Exception as error:
+        return connect_error(error)
+
+
 @auth_bp.get("/stremio-callback")
 async def stremio_callback():
     from quart import flash, redirect, request, url_for
     key = (request.args.get("authKey") or request.args.get("key") or "").strip()
+    started = session.pop(WEB_START, None)
     if not key:
-        flash("Stremio authentication was cancelled or returned no key.", "warning")
+        await flash("Stremio authentication was cancelled or returned no key.", "warning")
+        return redirect(url_for("ui.configure") if session.get("user") else "/")
+    if (
+        not isinstance(started, dict) or not isinstance(started.get("at"), (int, float))
+        or not 0 <= datetime.now(UTC).timestamp() - started["at"] <= WEB_START_TTL
+    ):
+        # A callback this browser didn't start (or a stale one) must not bind a key to the session's account.
+        await flash("Stremio sign-in expired. Start it again from AniSync.", "warning")
         return redirect(url_for("ui.configure") if session.get("user") else "/")
 
     try:
-        target, signin_uid = connection_target({})
+        target, signin_uid = started.get("target"), started.get("signin_uid")
+        if target and target != target_uid():
+            raise PermissionError()
         user = await stremio.get_user(key)
         profiles = stremio.profiles(user)
         if len(profiles) == 1:
             _connect(key, user, profiles[0], local_key=False, target=target, signin_uid=signin_uid)
-            flash(f"Connected to Stremio ({profiles[0].name})", "success")
+            await flash(f"Connected to Stremio ({profiles[0].name})", "success")
             return redirect(url_for("ui.configure") if session.get("user") else "/")
 
         binding = session.get("stremio_attempt_binding") or token_urlsafe(24)
@@ -212,8 +242,8 @@ async def stremio_callback():
         dest = url_for("ui.configure") if session.get("user") else "/"
         return redirect(f"{dest}?stremio_attempt={attempt}")
     except Exception as error:
-        logger.warning(f"Stremio callback failed: {error}")
-        flash("Failed to connect Stremio account.", "danger")
+        logger.warning("Stremio callback failed: %s", type(error).__name__)
+        await flash("Failed to connect Stremio account.", "danger")
         return redirect(url_for("ui.configure") if session.get("user") else "/")
 
 

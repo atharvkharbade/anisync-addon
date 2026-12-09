@@ -325,12 +325,30 @@ query ($search: String, $limit: Int) {
 """
 
 
+_MAX_LIST_CHUNKS = 20
+
+
 async def get_user_anime_list(token: str, user_id: int, status: str = None) -> dict:
+    """The user's list, merged across AniList's 500-entry chunks.
+
+    ``hasNextChunk`` stays true only when the chunk cap was reached, so callers can tell the list is partial.
+    """
     variables = {"userId": user_id}
     if status:
         variables["status"] = status
-    data = await _gql(token, USER_LIST_QUERY, variables)
-    return (data.get("data") or {}).get("MediaListCollection") or {}
+    merged: dict = {}
+    for chunk in range(1, _MAX_LIST_CHUNKS + 1):
+        data = await _gql(token, USER_LIST_QUERY, {**variables, "chunk": chunk})
+        collection = (data.get("data") or {}).get("MediaListCollection") or {}
+        if chunk == 1:
+            merged = collection
+        else:
+            merged.setdefault("lists", [])
+            merged["lists"].extend(collection.get("lists") or [])
+        merged["hasNextChunk"] = bool(collection.get("hasNextChunk"))
+        if not merged["hasNextChunk"]:
+            break
+    return merged
 
 
 def anilist_custom_list_key(name: str) -> str:

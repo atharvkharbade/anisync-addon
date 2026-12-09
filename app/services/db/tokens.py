@@ -255,7 +255,10 @@ async def get_or_refresh_mal_token(user_id: str, force: bool = False) -> str | N
                     logger.info("MAL refresh lost a race but another refresh succeeded; using it")
                     return latest.get("mal_access_token")
                 logger.error("Failed to auto-refresh MAL token: %s", type(e).__name__)
-                # Mark as expired on refresh failure
+                if not isinstance(e, mal_api.MalTokenInvalidError):
+                    # Timeouts and MAL 5xx are temporary: keep the grant and use the current token while valid.
+                    return _usable_mal_token(latest)
+                # MAL rejected the refresh token: mark the connection expired.
                 if expected and update_user_fields(
                     canonical_uid,
                     set_fields={

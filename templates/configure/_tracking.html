@@ -5,6 +5,7 @@
         <h2>Syncing</h2>
         <p class="as-row-help">When you watch an episode, AniSync sends your progress to the trackers you’ve enabled.</p>
         {{ preference_switch('sync_unlisted', 'Add shows as I watch', 'Add a show to your list when you start watching it.', user.get('sync_unlisted', true)) }}
+        {{ preference_switch('rewatch_completed', 'Rewatch completed shows', 'Playing episode 1 of a completed show starts a rewatch. Turn off to leave completed shows as they are.', user.get('rewatch_completed', true)) }}
     </div>
     {% endif %}
     <div class="as-card as-options-card" id="playback-events-card">

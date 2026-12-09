@@ -132,7 +132,8 @@ async def handle_anilist_catalog(user, user_id, catalog_type, catalog_id, filter
             for user_list in lists:
                 entries.extend(user_list.get("entries", []))
 
-        if user.get("hide_nsfw", True):
+        # A user's own status lists keep every title (as in v1.5.3); only favourites and custom lists are filtered.
+        if (is_favourites or is_custom_list) and user.get("hide_nsfw", True):
             entries = [
                 e for e in entries
                 if not (isinstance(e, dict) and isinstance(e.get("media"), dict) and e["media"].get("isAdult"))
@@ -350,6 +351,7 @@ async def handle_anilist_catalog(user, user_id, catalog_type, catalog_id, filter
                         "background": media.get("bannerImage"),
                         "anilist_id": al_id,
                         "kitsu_id": kitsu_id,
+                        "mal_id": str(media["idMal"]) if media.get("idMal") else None,
                         "isAdult": bool(media.get("isAdult")),
                         "genres": media.get("genres") or [],
                         "description": desc,

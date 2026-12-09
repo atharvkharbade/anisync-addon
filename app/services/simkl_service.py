@@ -22,13 +22,25 @@ class UpdateStatus(Enum):
     FAIL = "SIMKL=FAILED"
 
 
-def matches_membership(items: list, ids: dict) -> bool:
+def _matching_items(items: list, ids: dict):
     for item in items:
         media = item.get("show") or item.get("anime") or item
         listed_ids = media.get("ids") or {}
         if any(str(listed_ids.get(key)) == str(value) for key, value in ids.items() if value):
-            return True
-    return False
+            yield item
+
+
+def matches_membership(items: list, ids: dict) -> bool:
+    return next(_matching_items(items, ids), None) is not None
+
+
+def is_completed_on_list(items: list, ids: dict) -> bool:
+    return any(str(item.get("status") or "").lower() == "completed" for item in _matching_items(items, ids))
+
+
+def rewatch_completed_enabled(user: dict) -> bool:
+    """False when the user asked AniSync to leave completed shows alone."""
+    return user.get("rewatch_completed", True) is not False
 
 
 async def sync_simkl(
@@ -64,6 +76,7 @@ async def sync_simkl_result(
     *,
     episodes: list[tuple[int, int]] | None = None,
     before_write=None,
+    allow_rewatch: bool = True,
 ) -> TrackerResult:
     """Sync watch progress for a movie or show episode to Simkl."""
     user_id = user.get("uid")
@@ -79,11 +92,14 @@ async def sync_simkl_result(
         return TrackerResult.from_status(UpdateStatus.FAIL, reason="not connected", skipped=True)
 
     # If sync_unlisted is False, we check if the show exists in the user's Simkl watchlist.
-    if not sync_unlisted:
+    # With rewatches off, a show already completed on the list is left alone.
+    if not sync_unlisted or not allow_rewatch:
         try:
             watchlist = await get_simkl_membership(user_id, token)
             ids = {"simkl": simkl_id, "mal": mal_id, "anilist": anilist_id, "kitsu": kitsu_id}
-            if not matches_membership(watchlist, ids):
+            if not allow_rewatch and is_completed_on_list(watchlist, ids):
+                return TrackerResult("skipped", "completed, rewatch off")
+            if not sync_unlisted and not matches_membership(watchlist, ids):
                 logger.debug(
                     "Simkl sync skipped: item kitsu:%s / mal:%s / al:%s / simkl:%s not in user watchlist.",
                     kitsu_id,

@@ -49,7 +49,13 @@ from app.routes.auth.tracker_transfers import transfer_in_progress
 from app.routes.utils import rate_limit
 from app.services.db import get_user as _db_get_user
 from app.services.db import get_user_by_manifest_token as _db_get_user_by_manifest_token
-from app.services.db.account_cleanup import account_cache_keys, clear_deleted_account, retire_prefixed_install_key
+from app.services.db.account_cleanup import (
+    account_cache_keys,
+    clear_deleted_account,
+    finish_pending_deletion,
+    record_pending_deletion,
+    retire_prefixed_install_key,
+)
 from app.services.db.install_links import DELIVERY, ResetConflict, ResetLimit, rotate_install_link
 from app.services.db.kitsu_grants import get_kitsu_grant
 from app.services.db.playback_grants import (
@@ -336,6 +342,7 @@ async def configure(user_id: str = ""):
         starter = build_starter_lineups(
             configure_user, kitsu_connected=kitsu_connected, kitsu_expired=kitsu_expired,
             simkl_reconnect_needed=simkl_reconnect_needed, first_run=starter_eligible,
+            live_slots=bool(rec_live_names),
         )
     configure_user["rec_theme_rows"] = theme_count(user.get("rec_theme_rows"))
     playback_grants = {}
@@ -476,10 +483,13 @@ async def delete_account():
                 await flash("Sign in with your tracker to finish moving your settings first.", "warning")
                 return redirect(url_for("ui.configure"))
             keys = account_cache_keys(user)
+            record_pending_deletion(db, uid, keys)
             retire_prefixed_install_key(db, uid)
             if not users_collection.delete_one(user_document_selector(user)).deleted_count:
+                finish_pending_deletion(db, uid)
                 return redirect(url_for("ui.configure"))
             clear_deleted_account(db, uid, keys)
+            finish_pending_deletion(db, uid)
             schedule_simkl_revocation(user.get("simkl_refresh_token"))
 
         session.clear()

@@ -71,6 +71,10 @@ async def sync_anilist_result(
     if not list_entry and not sync_unlisted:
         return TrackerResult.from_status(UpdateStatus.NOT_LIST, title=title)
 
+    # With rewatches off, a completed entry is never reopened (matches Kitsu).
+    if not allow_rewatch and current_al_status == "COMPLETED":
+        return TrackerResult.from_status(UpdateStatus.NULL, title=title)
+
     # Determine if we are starting a new rewatch or in the middle of one (ignore movies)
     is_rewatching = (current_al_status == "REPEATING") or (allow_rewatch and current_al_status == "COMPLETED" and episode == 1 and total_episodes != 1)
 

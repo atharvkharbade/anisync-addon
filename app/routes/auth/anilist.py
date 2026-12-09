@@ -132,7 +132,7 @@ async def disconnect_anilist():
     if not user:
         return redirect(url_for("ui.index"))
 
-    if request.method == "GET" and request.args.get("confirm") != "1":
+    if request.method == "GET":  # a link (e.g. from another site) must never disconnect a tracker
         await flash("Confirmation required to disconnect tracker.", "warning")
         return redirect(url_for("ui.configure"))
 

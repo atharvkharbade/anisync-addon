@@ -29,6 +29,8 @@ class SimklMembershipRateLimitError(Exception):
 
 
 _ID_KEYS = ("simkl", "mal", "anilist", "kitsu")
+# 2: entries also keep the list status (for "leave completed shows alone").
+_FORMAT = 2
 
 
 @cache
@@ -54,7 +56,10 @@ def _compact(items: list) -> list:
         ids = (media if isinstance(media, dict) else item).get("ids") or {}
         kept = {key: ids[key] for key in _ID_KEYS if ids.get(key) is not None}
         if kept:
-            compact.append({"ids": kept})
+            entry = {"ids": kept}
+            if isinstance(item.get("status"), str):
+                entry["status"] = item["status"]
+            compact.append(entry)
     return compact
 
 
@@ -62,6 +67,7 @@ def _fresh(entry: dict, now: datetime, fingerprint: str) -> bool:
     checked_at = entry.get("checked_at")
     return (
         entry.get("token_fingerprint") == fingerprint
+        and entry.get("format") == _FORMAT
         and "items" in entry and checked_at is not None and checked_at > now - _FRESH_FOR
     )
 
@@ -85,7 +91,10 @@ async def _load_membership(token: str, entry: dict) -> tuple[str | None, list]:
     except (httpx.RequestError, ValueError, TypeError, KeyError):
         timestamp = None
 
-    if timestamp is not None and timestamp == entry.get("activities_all") and "items" in entry:
+    if (
+        timestamp is not None and timestamp == entry.get("activities_all")
+        and entry.get("format") == _FORMAT and "items" in entry
+    ):
         return timestamp, entry["items"]
     return timestamp, await simkl_api.get_user_anime_list(token)
 
@@ -107,7 +116,7 @@ async def get_simkl_membership(uid: str, token_hint: str) -> list:
                 "$and": [
                     {"$or": [
                         {"checked_at": {"$exists": False}}, {"checked_at": {"$lte": now - _FRESH_FOR}},
-                        {"token_fingerprint": {"$ne": fingerprint}},
+                        {"token_fingerprint": {"$ne": fingerprint}}, {"format": {"$ne": _FORMAT}},
                     ]},
                     {"$or": [{"claim_until": {"$exists": False}}, {"claim_until": {"$lte": now}}]},
                 ],
@@ -147,6 +156,7 @@ async def get_simkl_membership(uid: str, token_hint: str) -> list:
                     "$set": {
                         "activities_all": timestamp,
                         "items": items,
+                        "format": _FORMAT,
                         "token_fingerprint": actual_fingerprint,
                         "checked_at": datetime.now(UTC).replace(tzinfo=None),
                     }

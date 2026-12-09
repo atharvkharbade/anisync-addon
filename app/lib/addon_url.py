@@ -19,6 +19,12 @@ def meta_request_manifest_url(user: dict, user_id_segment: str, request_host: st
         candidate = f"{Config.PROTOCOL}://{request_host}/{user_id_segment}/manifest.json"
         if origin(candidate) in allowed and addon_url_key(candidate):
             return candidate
+    if user_id_segment:
+        # Keep the segment this request was authorized with: falling back to manifest_url() would put the
+        # current install token into a response that a legacy uid URL can request.
+        canonical = f"{Config.PROTOCOL}://{Config.REDIRECT_URL}/{user_id_segment}/manifest.json"
+        if addon_url_key(canonical):
+            return canonical
     return manifest_url(user)
 
 

@@ -237,6 +237,10 @@
         const syncUnlistedVal = document.getElementById('sync_unlisted_val');
         if (syncUnlisted && syncUnlistedVal) syncUnlistedVal.value = syncUnlisted.checked ? 'true' : 'false';
 
+        const rewatchCompleted = document.getElementById('rewatch_completed');
+        const rewatchCompletedVal = document.getElementById('rewatch_completed_val');
+        if (rewatchCompleted && rewatchCompletedVal) rewatchCompletedVal.value = rewatchCompleted.checked ? 'true' : 'false';
+
         const enableNewEpBadge = document.getElementById('enable_new_episodes_badge');
         const enableNewEpBadgeVal = document.getElementById('enable_new_episodes_badge_val');
         if (enableNewEpBadge && enableNewEpBadgeVal) enableNewEpBadgeVal.value = enableNewEpBadge.checked ? 'true' : 'false';

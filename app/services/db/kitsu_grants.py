@@ -124,6 +124,11 @@ def _link_kitsu(user: dict, profile: dict, fields: dict, previous: dict | None) 
         "kitsu_enabled": True,
         "kitsu_sync_progress": True,
     }
+    if str(user.get("kitsu_user_id") or "") == str(profile["id"]):
+        # Renewing the same Kitsu account keeps the user's saved on/off choices.
+        for key in ("kitsu_enabled", "kitsu_sync_progress"):
+            if key in user:
+                profile_fields.pop(key)
     matched = False
     try:
         current = user

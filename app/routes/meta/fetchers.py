@@ -465,6 +465,10 @@ async def fetch_kitsu_meta(kitsu_id: str, allow_nsfw: bool = False) -> dict:
             if not is_expired and status in ("current", "releasing"):
                 if updated_at is None or (now - updated_at) > datetime.timedelta(minutes=30):
                     is_expired = True
+            elif not is_expired and status in ("unreleased", "not_yet_released", "upcoming", "tba"):
+                # Rows written with the old 7-day lifetime recover after upgrade.
+                if updated_at is None or (now - updated_at) > datetime.timedelta(hours=2):
+                    is_expired = True
             if not is_expired:
                 return cached.get("data", {})
             if purge is None or now < purge:
@@ -506,7 +510,7 @@ async def fetch_kitsu_meta(kitsu_id: str, allow_nsfw: bool = False) -> dict:
                 status = (k_attrs.get("status") or "").lower()
                 if status in ["current", "releasing"]:
                     ttl = datetime.timedelta(minutes=30)
-                elif status in ["unreleased", "not_yet_released"]:
+                elif status in ["unreleased", "not_yet_released", "upcoming", "tba"]:
                     ttl = datetime.timedelta(hours=2)
                 else:
                     ttl = datetime.timedelta(days=7)

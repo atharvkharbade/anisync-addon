@@ -171,15 +171,22 @@ def _title_id(ids, parsed) -> str:
     return ids.kitsu_id or f"{parsed.source}:{parsed.id}"
 
 
-def _watch_key(uid, title, episode) -> str:
-    return f"{uid}:{title}:{episode}"
+def _watch_key(uid, title, episode, season=None) -> str:
+    # Season 1 (or none) keeps the plain key so stops and library marks of the same episode match.
+    if season is None or season == 1:
+        return f"{uid}:{title}:{episode}"
+    return f"{uid}:{title}:s{season}:{episode}"
 
 
 async def _library_episodes(job, ids, parsed):
     if job["content_type"] == "movie":
         return [(1, 1)]
     if job["videos"]:
-        return sorted({(video["season"] or 1, video["episode"]) for video in job["videos"]})
+        # Specials (season 0) don't map onto the series' episode numbers, so they are not marked.
+        return sorted({
+            (1 if video["season"] is None else video["season"], video["episode"])
+            for video in job["videos"] if video["season"] != 0
+        })
     cached = get_user_anime_meta_status(
         job["uid"], kitsu_id=ids.kitsu_id, mal_id=ids.mal_id, anilist_id=ids.anilist_id, simkl_id=ids.simkl_id,
     ) or {}
@@ -294,8 +301,8 @@ async def _sync_job(job, user, parsed, ids, title, episodes, pending, source, be
         "allow_rewatch": kind in ("stop", "fallback") and job["attempts"] == 0, "bookkeep": False,
     }
 
-    def watch_key(episode):
-        return _watch_key(uid, title, episode)
+    def watch_key(episode, season=None):
+        return _watch_key(uid, title, episode, season)
 
     def track_result(tracker, keys, result, *, watched=True, persist=True):
         if watched and _classify(result) == "ok" and result.reason != "playback saved" and _job_is_current(job):
@@ -305,7 +312,7 @@ async def _sync_job(job, user, parsed, ids, title, episodes, pending, source, be
             reported[tracker] = result
 
     if kind == "simkl_stop":
-        key = watch_key(parsed.episode)
+        key = watch_key(parsed.episode, parsed.season)
         above = reaches(job["current_time"], job["duration"], job["threshold"])
         if above and "simkl" in store.completed_trackers(key, store.utc_now()):
             result = TrackerResult("skipped", "watch already recorded")
@@ -324,7 +331,7 @@ async def _sync_job(job, user, parsed, ids, title, episodes, pending, source, be
 
     if not library:
         episode = parsed.episode
-        key = watch_key(episode)
+        key = watch_key(episode, parsed.season)
         completed = store.completed_trackers(key, store.utc_now()) & pending
         for tracker in completed:
             track_result(tracker, [], TrackerResult("skipped", "already up to date"))
@@ -343,7 +350,7 @@ async def _sync_job(job, user, parsed, ids, title, episodes, pending, source, be
     count_pending = pending & _COUNT_TRACKERS
     count_results = {}
     for season, episode in highest_by_season.items():
-        key = watch_key(episode)
+        key = watch_key(episode, season)
         done = store.completed_trackers(key, store.utc_now()) & count_pending
 
         def record_count_result(tracker, result, key=key):
@@ -365,14 +372,14 @@ async def _sync_job(job, user, parsed, ids, title, episodes, pending, source, be
     if "simkl" in pending:
         remaining = [
             (season, episode) for season, episode in episodes
-            if "simkl" not in store.completed_trackers(watch_key(episode), store.utc_now())
+            if "simkl" not in store.completed_trackers(watch_key(episode, season), store.utc_now())
         ]
         if remaining:
             await sync_episode(
                 user, ids, max(number for _, number in remaining), trackers={"simkl"},
                 simkl_episodes=remaining if job["videos"] and not movie else None,
                 on_result=lambda tracker, result: track_result(
-                    tracker, {watch_key(number) for _, number in remaining}, result
+                    tracker, {watch_key(number, season) for season, number in remaining}, result
                 ), **kwargs,
             )
         else:

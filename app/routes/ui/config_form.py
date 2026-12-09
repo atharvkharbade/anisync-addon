@@ -79,7 +79,7 @@ _MANIFEST_CATALOG_FIELDS = (
 _PREFERENCE_FIELDS = (
     "kitsu_enabled", "kitsu_sync_progress", "mal_enabled", "mal_sync_progress", "anilist_enabled",
     "anilist_sync_progress", "simkl_enabled", "simkl_sync_progress", "combine_watchlists",
-    "tracking_events_enabled", "tracking_events_revision", "tracking_events_threshold", "sync_unlisted",
+    "tracking_events_enabled", "tracking_events_revision", "tracking_events_threshold", "sync_unlisted", "rewatch_completed",
     "enable_new_episodes_badge", "sort_by_new_episodes", "enable_catalogs", "enable_search", "rpdb_in_search",
     "skip_filler_episodes", "skip_mixed_episodes", "skip_recap_episodes",
     "show_filler_tags", "show_recap_tags", "hide_nsfw", "show_watched_tags", "show_tracking_in_synopsis", "show_airing_in_synopsis",
@@ -422,6 +422,8 @@ async def handle_configure_form(loaded_user: dict, form):
         user["tracking_events_threshold"] = tracking_threshold(form.get("tracking_events_threshold"))
     if "sync_unlisted" in form:
         user["sync_unlisted"] = form.get("sync_unlisted") == "true"
+    if "rewatch_completed" in form:
+        user["rewatch_completed"] = form.get("rewatch_completed") == "true"
     if "enable_new_episodes_badge" in form:
         user["enable_new_episodes_badge"] = form.get("enable_new_episodes_badge") == "true"
     if "sort_by_new_episodes" in form:

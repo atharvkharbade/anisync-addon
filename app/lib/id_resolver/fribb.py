@@ -119,63 +119,70 @@ async def ensure_fribb_mappings(client: httpx.AsyncClient):
         try:
             resp = await client.get(FRIBB_API, timeout=15)
             resp.raise_for_status()
-            entries = resp.json()
 
-            docs = []
+            def rebuild() -> None:
+                # Parsing, the bulk insert, index builds and the rename run on a worker thread so the
+                # event loop keeps serving requests during the rebuild.
+                entries = resp.json()
+                docs = []
 
-            for entry in entries:
-                kitsu_id = entry.get("kitsu_id")
-                if kitsu_id is not None:
-                    mal_id = entry.get("mal_id")
-                    anilist_id = entry.get("anilist_id")
-                    simkl_id = entry.get("simkl_id")
-                    imdb_id = entry.get("imdb_id")
-                    tvdb_id = entry.get("tvdb_id")
+                for entry in entries:
+                    kitsu_id = entry.get("kitsu_id")
+                    if kitsu_id is not None:
+                        mal_id = entry.get("mal_id")
+                        anilist_id = entry.get("anilist_id")
+                        simkl_id = entry.get("simkl_id")
+                        imdb_id = entry.get("imdb_id")
+                        tvdb_id = entry.get("tvdb_id")
 
-                    tmdb_obj = entry.get("themoviedb_id")
-                    tmdb_tv_id = clean_id(tmdb_obj.get("tv")) if isinstance(tmdb_obj, dict) else None
-                    tmdb_movie_id = clean_id(tmdb_obj.get("movie")) if isinstance(tmdb_obj, dict) else None
-                    tmdb_id = tmdb_tv_id or tmdb_movie_id if isinstance(tmdb_obj, dict) else clean_id(tmdb_obj)
+                        tmdb_obj = entry.get("themoviedb_id")
+                        tmdb_tv_id = clean_id(tmdb_obj.get("tv")) if isinstance(tmdb_obj, dict) else None
+                        tmdb_movie_id = clean_id(tmdb_obj.get("movie")) if isinstance(tmdb_obj, dict) else None
+                        tmdb_id = tmdb_tv_id or tmdb_movie_id if isinstance(tmdb_obj, dict) else clean_id(tmdb_obj)
 
-                    doc = {
-                        "kitsu_id": int(kitsu_id),
-                        "mal_id": str(mal_id) if mal_id is not None else None,
-                        "anilist_id": str(anilist_id) if anilist_id is not None else None,
-                        "simkl_id": str(simkl_id) if simkl_id is not None else None,
-                        "imdb_id": clean_id(imdb_id),
-                        "tmdb_id": tmdb_id,
-                        "tmdb_tv_id": tmdb_tv_id,
-                        "tmdb_movie_id": tmdb_movie_id,
-                        "tvdb_id": clean_id(tvdb_id),
-                    }
-                    season = entry.get("season")
-                    tvdb_season = season.get("tvdb") if isinstance(season, dict) else None
-                    if type(tvdb_season) is int and tvdb_season > 0:
-                        doc["tvdb_season"] = tvdb_season
-                    docs.append(doc)
+                        doc = {
+                            "kitsu_id": int(kitsu_id),
+                            "mal_id": str(mal_id) if mal_id is not None else None,
+                            "anilist_id": str(anilist_id) if anilist_id is not None else None,
+                            "simkl_id": str(simkl_id) if simkl_id is not None else None,
+                            "imdb_id": clean_id(imdb_id),
+                            "tmdb_id": tmdb_id,
+                            "tmdb_tv_id": tmdb_tv_id,
+                            "tmdb_movie_id": tmdb_movie_id,
+                            "tvdb_id": clean_id(tvdb_id),
+                        }
+                        season = entry.get("season")
+                        tvdb_season = season.get("tvdb") if isinstance(season, dict) else None
+                        if type(tvdb_season) is int and tvdb_season > 0:
+                            doc["tvdb_season"] = tvdb_season
+                        docs.append(doc)
 
-            if docs:
-                temp_coll = db.get_collection("fribb_mappings_temp")
-                temp_coll.drop()
-                temp_coll.insert_many(docs)
-                temp_coll.create_index("kitsu_id")
-                temp_coll.create_index("mal_id")
-                temp_coll.create_index("anilist_id")
-                temp_coll.create_index("simkl_id")
-                temp_coll.create_index("imdb_id")
-                temp_coll.create_index("tmdb_id")
-                temp_coll.create_index("tmdb_tv_id")
-                temp_coll.create_index("tmdb_movie_id")
+                if docs:
+                    temp_coll = db.get_collection("fribb_mappings_temp")
+                    temp_coll.drop()
+                    temp_coll.insert_many(docs)
+                    temp_coll.create_index("kitsu_id")
+                    temp_coll.create_index("mal_id")
+                    temp_coll.create_index("anilist_id")
+                    temp_coll.create_index("simkl_id")
+                    temp_coll.create_index("imdb_id")
+                    temp_coll.create_index("tmdb_id")
+                    temp_coll.create_index("tmdb_tv_id")
+                    temp_coll.create_index("tmdb_movie_id")
 
-                # Swap collections atomically
-                temp_coll.rename("fribb_mappings", dropTarget=True)
+                    # Swap collections atomically
+                    temp_coll.rename("fribb_mappings", dropTarget=True)
 
-                db.fribb_meta.update_one(
-                    {"key": "last_updated"},
-                    {"$set": {"timestamp": datetime.now(UTC).replace(tzinfo=None), "schema_version": _SCHEMA_VERSION}},
-                    upsert=True,
-                )
-                logger.info("Successfully updated Fribb mappings with %d entries.", len(docs))
+                    db.fribb_meta.update_one(
+                        {"key": "last_updated"},
+                        {"$set": {"timestamp": datetime.now(UTC).replace(tzinfo=None), "schema_version": _SCHEMA_VERSION}},
+                        upsert=True,
+                    )
+                    logger.info("Successfully updated Fribb mappings with %d entries.", len(docs))
+
+            import asyncio
+
+            await asyncio.to_thread(rebuild)
         except Exception as e:
             logger.error("Failed to update Fribb mappings cache: %s", type(e).__name__)
     finally:

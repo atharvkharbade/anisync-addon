@@ -177,6 +177,10 @@ def bind(
     if owned and (target and owned["_id"] != target or not target and not owned.get("login_enabled")):
         raise LinkConflict()
     uid = str(target or (owned or {}).get("_id") or f"{provider}_{identity[:40]}")
+    if not target and not owned and exact_user(uid):
+        # The identity's derived account exists but no longer has this login (it was disconnected).
+        # Signing in again must not re-enter it without proof; start a separate account instead.
+        uid = f"{provider}_{identity[:24]}{token_hex(8)}"
     with account_lock(uid):
         user = exact_user(uid)
         if not user and transfer_in_progress(uid):
@@ -186,6 +190,8 @@ def bind(
             raise LinkConflict()
         if not target and owned and (not old or not user and uid != f"{provider}_{identity[:40]}"):
             raise LinkConflict()
+        if not target and not owned and (user or old):
+            raise LinkConflict()
         if not target and old and (old["identity"] != identity or not old.get("login_enabled")):
             raise LinkConflict()
         if expected_signin_uid and not user:
@@ -194,11 +200,16 @@ def bind(
             raise LinkConflict()
         enabled = True
         now = datetime.now(UTC)
+        same_profile = bool(old and old["identity"] == identity)
         grant = {
-            "_id": uid, "identity": identity, "link_id": token_hex(16), "login_enabled": enabled,
-            "connected_at": (old or {}).get("connected_at", now), "updated_at": now, **fields,
+            "_id": uid, "identity": identity, "link_id": old["link_id"] if same_profile else token_hex(16),
+            "login_enabled": enabled, "connected_at": (old or {}).get("connected_at", now), "updated_at": now, **fields,
         }
-        if provider == "stremio" and old:
+        if same_profile:
+            # A fresh sign-in to the same profile only replaces its credentials: keep watched-sync consent,
+            # progress and push state.
+            grant.update({key: value for key, value in old.items() if key.startswith(("watched_", "push_"))})
+        elif provider == "stremio" and old:
             for key in ("push_enabled", "push_attempted_at"):
                 if key in old:
                     grant[key] = old[key]
@@ -219,7 +230,12 @@ def bind(
             except Exception:
                 collection.delete_one(selector(grant))
                 raise
-        _invalidate_history(uid, provider, old, discard=bool(old and old["identity"] != identity))
+        if same_profile:
+            db.get_collection("recommendations_cache").update_one(
+                {"uid": uid}, {"$unset": {"settings_signature": "", "lease_owner": "", "lease_until": ""}},
+            )
+        else:
+            _invalidate_history(uid, provider, old, discard=bool(old))
         return uid, user is None, enabled
 
 

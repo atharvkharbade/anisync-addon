@@ -27,7 +27,7 @@ def _mapped_ids(field: str, ids: set[str]) -> dict[str, dict]:
     ids = sorted(ids)
     for start in range(0, len(ids), 500):
         batch = ids[start:start + 500]
-        values = batch + [int(value) for value in batch] if field == "tmdb_id" else batch
+        values = batch + [int(value) for value in batch] if field.startswith("tmdb") else batch
         query = {field: {"$in": values}, "is_fallback": {"$ne": True}}
         projection = dict.fromkeys((field, *ID_NAMES), 1)
         for name in ("fribb_mappings", "id_cache"):
@@ -56,16 +56,24 @@ def anime_rows(raw_rows: list[dict]) -> list[dict]:
 
     content_ids = {row["content_id"] for row in raw_rows}
     mapped = _mapped_ids("imdb_id", {value for value in content_ids if fullmatch(r"tt[0-9]{1,15}", value)})
-    mapped.update({
-        f"tmdb:{key}": ids for key, ids in _mapped_ids("tmdb_id", {
-            value[5:] for value in content_ids if fullmatch(r"tmdb:[1-9][0-9]{0,11}", value)
-        }).items()
-    })
+    # TMDB movie and TV ids are separate namespaces, so each is looked up by the item's own type.
+    tmdb = {}
+    for movie, field in ((True, "tmdb_movie_id"), (False, "tmdb_tv_id")):
+        numbers = {
+            row["content_id"][5:] for row in raw_rows
+            if bool(row.get("movie")) == movie and fullmatch(r"tmdb:[1-9][0-9]{0,11}", row["content_id"])
+        }
+        tmdb[movie] = _mapped_ids(field, numbers) if numbers else {}
     rows = []
     for row in raw_rows:
         content_id = row["content_id"]
         provider_id = fullmatch(r"(kitsu|mal|anilist):([1-9][0-9]{0,11})", content_id)
-        ids = {f"{provider_id[1]}_id": provider_id[2]} if provider_id else mapped.get(content_id)
+        if provider_id:
+            ids = {f"{provider_id[1]}_id": provider_id[2]}
+        elif content_id.startswith("tmdb:"):
+            ids = tmdb[bool(row.get("movie"))].get(content_id[5:])
+        else:
+            ids = mapped.get(content_id)
         if ids:
             rows.append(_show(
                 row["title"], (), ids, row["status"], None, updated_at=row.get("updated_at"), playback_only=True,
@@ -128,6 +136,7 @@ def stremio_rows(items: list[dict]) -> PlaybackHistory:
         raw_rows.append({
             "content_id": content_id,
             "title": str(item.get("name") or "")[:300],
+            "movie": item["type"] == "movie",
             "status": "completed" if finished else "watching" if watched or progress else "planning",
             "updated_at": _stremio_date(state.get("lastWatched")) or _stremio_date(item.get("_mtime")),
         })
@@ -163,6 +172,7 @@ def nuvio_rows(watched: list[dict], progress: list[dict]) -> list[dict]:
             rows.append({
                 "content_id": _content_id(row.get("content_id")),
                 "title": str(row.get("title") or "")[:300],
+                "movie": media_type == "movie",
                 "status": "completed" if finished else "watching",
                 "updated_at": epoch_milliseconds(row.get(time_field)),
             })

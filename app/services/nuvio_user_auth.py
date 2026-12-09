@@ -5,9 +5,12 @@ from datetime import UTC, datetime, timedelta
 from secrets import token_hex
 from time import monotonic
 
+from pymongo.errors import DuplicateKeyError
+
+from app.services.crypto import decrypt_credential, encrypt_credential
 from app.api import nuvio
 from app.lib.log import get_logger
-from app.services.db.playback_grants import expire, grants, selector, unlink
+from app.services.db.playback_grants import expire, grants, identity_digest, selector, unlink
 from app.services.db.write_leases import release_write_lease, wait_for_write_lease
 
 logger = get_logger("auth")
@@ -32,16 +35,31 @@ def _read(grant: dict) -> dict:
     return current
 
 
+def stored_refresh_token(grant: dict) -> str:
+    """Refresh tokens are stored encrypted; a grant saved before that holds the raw token."""
+    value = grant.get("refresh_token") or ""
+    return decrypt_credential(value) or value
+
+
 def linked_profile(profiles: list[nuvio.Profile], grant: dict) -> nuvio.Profile:
     try:
         if grant["profile_id"] == nuvio.DEFAULT_PROFILE_ID and grant["profile_index"] == 1:
             # Linked before any profile existed: Nuvio's first created profile keeps index 1 and its data.
             profile = nuvio.select_profile(profiles, 1)
             if profile.id != nuvio.DEFAULT_PROFILE_ID:
-                grants(PROVIDER).update_one(
-                    {**selector(grant), "profile_id": nuvio.DEFAULT_PROFILE_ID}, {"$set": {"profile_id": profile.id}},
-                )
-                grant["profile_id"] = profile.id
+                # Sign-in derives the login identity from the profile ID, so move both together;
+                # otherwise the next sign-in to this profile wouldn't find this account.
+                changes = {"profile_id": profile.id}
+                if grant.get("issuer") and grant.get("account_id"):
+                    changes["identity"] = identity_digest(grant["issuer"], grant["account_id"], profile.id)
+                match = {**selector(grant), "profile_id": nuvio.DEFAULT_PROFILE_ID}
+                try:
+                    grants(PROVIDER).update_one(match, {"$set": changes})
+                except DuplicateKeyError:
+                    # Another account already signed in to this profile; keep this grant's identity.
+                    changes.pop("identity", None)
+                    grants(PROVIDER).update_one(match, {"$set": changes})
+                grant.update(changes)
             return profile
         return nuvio.select_profile(profiles, grant["profile_index"], grant["profile_id"])
     except nuvio.ProfileUnavailable:
@@ -84,7 +102,7 @@ async def access_token(grant: dict, *, rejected_token: str | None = None) -> str
 async def _refresh_current(grant: dict) -> str:
     condition = {**selector(grant), "refresh_revision": grant["refresh_revision"], "expired": {"$ne": True}}
     try:
-        rotated = await nuvio.refresh(grant["refresh_token"])
+        rotated = await nuvio.refresh(stored_refresh_token(grant))
         # The session claim in a token issued to this verified refresh grant must stay scoped.
         if nuvio.verified_session_id(rotated.access_token) != grant["session_id"]:
             raise nuvio.RejectedRefresh()
@@ -96,7 +114,7 @@ async def _refresh_current(grant: dict) -> str:
         grants(PROVIDER).update_one(condition, {"$set": {"refresh_retry_at": datetime.now(UTC) + timedelta(seconds=60)}})
         raise
     if not grants(PROVIDER).update_one(condition, {
-        "$set": {"refresh_token": rotated.refresh_token, "refresh_revision": token_hex(16)},
+        "$set": {"refresh_token": encrypt_credential(rotated.refresh_token), "refresh_revision": token_hex(16)},
         "$unset": {"refresh_retry_at": ""},
     }).matched_count:
         raise nuvio.InvalidSession()
@@ -138,7 +156,7 @@ async def disconnect(uid: str, proof) -> dict | None:
         try:
             async with asyncio.timeout(24):
                 if not token:
-                    token = (await nuvio.refresh(grant["refresh_token"])).access_token
+                    token = (await nuvio.refresh(stored_refresh_token(grant))).access_token
                 if nuvio.verified_session_id(token) == grant["session_id"]:
                     await nuvio.logout(token)
         except Exception as error:

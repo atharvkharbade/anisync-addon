@@ -289,11 +289,22 @@ async def _run_claimed(uid: str, provider: str, key: str, owner: str) -> None:
             from app.services.stremio_renewal import renew_stremio_session
             new_key = await renew_stremio_session(grant)
             if new_key:
+                # The retry handles errors like the first attempt: only a rejected key is terminal.
                 try:
                     async with asyncio.timeout_at(deadline):
                         await _sync(provider, grant, mode, result, before_write)
-                except Exception:
+                    if result.partial:
+                        status = "partial"
+                except LinkConflict:
+                    return
+                except stremio.InvalidKey:
                     status = "failed"
+                except (TimeoutError, anilist.AnilistRecommendationDeferred):
+                    result.retry = True
+                    status = "partial"
+                except Exception:
+                    result.retry = True
+                    status = "partial" if result.written else "failed"
             else:
                 status = "failed"
         else:

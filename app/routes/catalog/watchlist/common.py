@@ -25,11 +25,17 @@ async def get_cached_mal_user_anime_list(user_id: str, token: str, status: str) 
         cached = None
 
     try:
-        res = await mal_api.get_user_anime_list(token, status=status, limit=500, offset=0)
+        # Follow MAL's paging (up to 5000 titles) so long lists are complete before filtering and paging.
+        data_items = []
+        for _ in range(5):
+            res = await mal_api.get_user_anime_list(token, status=status, limit=1000, offset=len(data_items))
+            page = res.get("data") or []
+            data_items.extend(page)
+            if not page or not (res.get("paging") or {}).get("next"):
+                break
         from app.services.db import reset_mal_error_counter
 
         reset_mal_error_counter(user_id)
-        data_items = res.get("data", [])
         try:
             cache_col.update_one(
                 {"uid": user_id, "tracker": "mal", "status": status},

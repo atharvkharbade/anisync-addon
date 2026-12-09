@@ -79,9 +79,19 @@ async def handle_recommendations_catalog(user, user_id, catalog_type, catalog_id
         metas = [item for item in row.get("items") or [] if matches_filters(item, user)]
     elif catalog_id == LEGACY_LIKED_ID:
         user = normalize_slot_settings(user)
+        if first_slot := visible_slot_ids(user)[:1]:
+            # The fixed-name row stands in for the slots, so it wears the first slot's row settings
+            # (sorting, shuffle, artwork), as in the manifest.
+            configs = dict(user.get("catalog_configs") or {})
+            configs[LEGACY_LIKED_ID] = configs.get(first_slot[0]) or {}
+            user = {**user, "catalog_configs": configs}
         # Apps that keep install-day row names never fetch the manifest again, so this row
         # does the daily slot rotation itself rather than waiting for a manifest build.
-        slot_map = (read_or_assign_slots(user) if cache else {}) or cache.get("slot_map") or {}
+        # The map it returns is authoritative, even when empty (the last seed was dropped).
+        if cache and user.get("uid"):
+            slot_map = read_or_assign_slots(user)
+        else:
+            slot_map = cache.get("slot_map") or {}
         if cache.get("slots_ever_assigned") or slot_map:
             alias_union = True
             rows = []

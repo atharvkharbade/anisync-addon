@@ -201,9 +201,11 @@ _USER_DATA = (
     "Episode records that prevent duplicate watched updates are kept about 12 hours. When Simkl is connected "
     "and progress sync is enabled, AniSync sends title, episode and playback progress to Simkl.",
     "If you connect Stremio, AniSync stores the profile auth key, account and profile IDs, profile name, "
-    "a masked email hint and catalog update status. It uses the key to read the profile library and, "
+    "a masked email hint and catalog update status. If you sign in with email and password, AniSync also "
+    "stores your email and your password, encrypted, so it can renew the connection; a profile PIN is stored "
+    "encrypted too. It uses the key to read the profile library and, "
     "when row name updates are enabled, changes only its own installed catalog list.",
-    "If you connect Nuvio, AniSync stores the refresh token, session and account IDs, profile ID and index, "
+    "If you connect Nuvio, AniSync stores the refresh token (encrypted), session and account IDs, profile ID and index, "
     "profile name and a masked email hint. Your Nuvio password goes directly to Nuvio. AniSync uses the session "
     "to read that profile's watched items and progress and to add AniSync when you request installation.",
     "Normalized anime history from Stremio and Nuvio expires after six hours. "

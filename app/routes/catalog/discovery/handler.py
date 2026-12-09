@@ -107,7 +107,8 @@ async def handle_discovery_catalog(user, user_id, catalog_type, catalog_id, filt
                         sub_metas = [m for m in base_metas if m.get("is_today")]
                     else:
                         sub_metas = [m for m in base_metas if m.get("airing_day") == genre]
-                    selected = {"metas": sub_metas, "expires_at": base.get("expires_at", now)}
+                    # A day with no shows is a real (empty) answer, not a cache miss.
+                    selected = {"metas": sub_metas, "expires_at": base.get("expires_at", now), "computed": True}
                 elif catalog_id == "anisync_seasonal":
                     if genre in ["Winter", "Spring", "Summer", "Fall"]:
                         sub_metas = [m for m in base_metas if m.get("season") == genre.upper()]
@@ -129,7 +130,7 @@ async def handle_discovery_catalog(user, user_id, catalog_type, catalog_id, filt
     cached_exp = cached.get("expires_at") if cached else None
     base_exp = base_cached.get("expires_at") if base_cached else None
 
-    if cached and cached.get("metas") and (cached_exp is None or cached_exp > now):
+    if cached and (cached.get("metas") or cached.get("computed")) and (cached_exp is None or cached_exp > now):
         metas = cached["metas"]
     elif base_cached and base_cached.get("metas"):
         # Serve parent base catalog immediately — zero latency stall for invalid/missing genres!

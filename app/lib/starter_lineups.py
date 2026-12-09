@@ -1,7 +1,7 @@
 """Catalog editor rows and the starting lineups built from them."""
 
 from app.lib.simkl_credentials import simkl_version_for_token
-from app.services.recommendations.slots import SLOT_IDS, slot_count
+from app.services.recommendations.slots import LEGACY_LIKED_ID, LEGACY_LIKED_NAME, SLOT_IDS, slot_count
 from app.services.recommendations.themes import THEME_IDS, theme_count
 
 CATALOG_EDITOR_ROWS = (
@@ -98,7 +98,9 @@ def has_catalog_editor(user, kitsu_connected):
     )
 
 
-def build_starter_lineups(user, *, kitsu_connected, kitsu_expired, simkl_reconnect_needed=False, first_run=False):
+def build_starter_lineups(
+    user, *, kitsu_connected, kitsu_expired, simkl_reconnect_needed=False, first_run=False, live_slots=True,
+):
     active = [tracker for tracker, token in _TOKENS.items() if user.get(token) and user.get(f"{tracker}_enabled", True)]
     if kitsu_connected and not kitsu_expired and user.get("kitsu_enabled", True):
         active.append("kitsu")
@@ -123,6 +125,13 @@ def build_starter_lineups(user, *, kitsu_connected, kitsu_expired, simkl_reconne
             "conditional": catalog_id in generated_names,
         }
 
+    if live_slots:
+        slots = list(SLOT_IDS[:slot_count(user.get("rec_item_slots"))])
+    else:
+        # Without a Stremio/Nuvio link the editor shows the slots as one fixed-name row.
+        slots = [LEGACY_LIKED_ID]
+        rows[LEGACY_LIKED_ID] = rows[SLOT_IDS[0]] | {"id": LEGACY_LIKED_ID, "label": LEGACY_LIKED_NAME}
+
     lists = [catalog_id for catalog_id, _, source in CATALOG_EDITOR_ROWS if source in list_sources]
     discovery = [catalog_id for catalog_id, _, source in CATALOG_EDITOR_ROWS if source == "discovery"]
     recs = [] if user.get("is_guest") else ["anisync_rec", "anisync_loved"]
@@ -135,7 +144,7 @@ def build_starter_lineups(user, *, kitsu_connected, kitsu_expired, simkl_reconne
             ("minimal", "Minimal", recs[:1] + ["anisync_trending", "anisync_seasonal"] + search),
             ("balanced", "Balanced", recs + themes + ["anisync_spotlight", "anisync_trending", "anisync_seasonal",
                                              "anisync_top_airing"] + search),
-            ("everything", "Everything", recs + (list(SLOT_IDS[:slot_count(user.get("rec_item_slots"))]) if recs else [])
+            ("everything", "Everything", recs + (slots if recs else [])
              + themes + discovery + search),
         )
     else:
@@ -144,7 +153,7 @@ def build_starter_lineups(user, *, kitsu_connected, kitsu_expired, simkl_reconne
         ("minimal", "Minimal", [row for row in lists if row in _WATCHING] + recs[:1] + search),
         ("balanced", "Balanced", [row for row in lists if row in _STARTER_LISTS]
          + recs + themes + ["anisync_trending", "anisync_seasonal"] + search),
-        ("everything", "Everything", lists + recs + list(SLOT_IDS[:slot_count(user.get("rec_item_slots"))])
+        ("everything", "Everything", lists + recs + slots
          + themes + discovery + search),
     )
 

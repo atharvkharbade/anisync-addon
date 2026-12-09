@@ -4,6 +4,7 @@ from secrets import token_hex, token_urlsafe
 
 from quart import session
 
+from app.services.crypto import encrypt_credential
 from app.api import nuvio
 from app.lib.addon_url import manifest_url, owns_manifest_url
 from app.lib.log import get_logger
@@ -108,7 +109,7 @@ async def connect_nuvio():
         uid, created, enabled = bind(PROVIDER, identity, {
             "account_id": account_id, "profile_id": profile.id, "profile_index": index, "profile_name": profile.name,
             "email_hint": private_hint(email), "session_id": auth_session, "issuer": issuer,
-            "refresh_token": rotated.refresh_token, "refresh_revision": token_hex(16),
+            "refresh_token": encrypt_credential(rotated.refresh_token), "refresh_revision": token_hex(16),
         }, target, session.get(PROOF), expected_signin_uid=signin_uid)
         current = grants(PROVIDER).find_one({
             "_id": uid, "identity": identity, "session_id": auth_session,
@@ -137,7 +138,8 @@ async def disconnect_nuvio():
 
 
 def _installed(rows: list[dict], user: dict) -> bool:
-    return any(owns_manifest_url(row.get("url"), user, include_legacy_uid=True) for row in rows)
+    # A uid link only counts while it still works for this account (not after a link reset).
+    return any(owns_manifest_url(row.get("url"), user) for row in rows)
 
 
 async def _install(token: str, grant: dict, user: dict, confirmation: str):

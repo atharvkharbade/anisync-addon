@@ -22,6 +22,8 @@
                     value="{{ 'true' if user.get('tracking_events_enabled', False) else 'false' }}">
                 <input type="hidden" id="sync_unlisted_val" name="sync_unlisted"
                     value="{{ 'true' if user.get('sync_unlisted', True) else 'false' }}">
+                <input type="hidden" id="rewatch_completed_val" name="rewatch_completed"
+                    value="{{ 'true' if user.get('rewatch_completed', True) else 'false' }}">
                 <input type="hidden" id="enable_new_episodes_badge_val" name="enable_new_episodes_badge"
                     value="{{ 'true' if new_episode_badge_enabled else 'false' }}">
                 <input type="hidden" id="sort_by_new_episodes_val" name="sort_by_new_episodes"

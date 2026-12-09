@@ -8,7 +8,9 @@ from app.lib.notices import LEGACY_BROWSER_WRITE, RESTART_SIGN_IN
 from config import Config
 
 _BROWSER_BLUEPRINTS = {"auth", "ui"}
-_CALLBACKS = {"auth.mal_callback", "auth.anilist_callback", "auth.anilist_save", "auth.simkl_callback"}
+_CALLBACKS = {
+    "auth.mal_callback", "auth.anilist_callback", "auth.anilist_save", "auth.simkl_callback", "auth.stremio_callback",
+}
 
 
 def _endpoint():

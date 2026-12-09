@@ -254,6 +254,21 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
                     user_id, mal_id=mal_id, anilist_id=anilist_id, simkl_id=simkl_id, **kitsu_tracking,
                 )
 
+        # The synopsis status header may look the title up live and cache it. Build it before the episodes
+        # are mapped so watched labels, the synopsis and spoiler protection all use the same progress.
+        user_status_hdr = None
+        if show_tracking and user_id:
+            user_status_hdr = await build_user_status_header(
+                user, user_id, mal_id=mal_id, anilist_id=anilist_id, simkl_id=simkl_id,
+                **(kitsu_tracking if not kitsu_lookup_attempted or status_info else {}),
+            )
+            if user_status_hdr and not status_info and need_progress and not watched_progress:
+                looked_up = get_user_anime_meta_status(
+                    user_id, mal_id=mal_id, anilist_id=anilist_id, simkl_id=simkl_id, **kitsu_tracking,
+                )
+                if looked_up:
+                    watched_progress = looked_up.get("progress") or 0
+
         title_lang = user.get("title_language", "english") if user else "english"
         effective_provs = get_effective_meta_providers(user)
         metadata_language = effective_provs.get("language", "eng")
@@ -556,13 +571,8 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
         # Collect dynamic metadata headers
         dynamic_headers = []
 
-        if show_tracking:
-            user_status_hdr = await build_user_status_header(
-                user, user_id, mal_id=mal_id, anilist_id=anilist_id, simkl_id=simkl_id,
-                **(kitsu_tracking if not kitsu_lookup_attempted or status_info else {}),
-            )
-            if user_status_hdr:
-                dynamic_headers.append(user_status_hdr)
+        if user_status_hdr:
+            dynamic_headers.append(user_status_hdr)
 
         if show_airing:
             airing_prov = effective_provs.get("airing", "anilist")

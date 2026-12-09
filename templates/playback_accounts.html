@@ -292,8 +292,14 @@
             get('stremio-pin').required = ask;
         }
         if (provider === 'stremio' && credentials) {
-            webButton?.addEventListener('click', () => {
+            webButton?.addEventListener('click', async () => {
                 if (form.getAttribute('aria-busy') === 'true') return;
+                try {
+                    await aniSync('/stremio-web-start');
+                } catch (error) {
+                    report(error.message || failed);
+                    return;
+                }
                 const callback = window.location.origin + '/stremio-callback';
                 const url = 'https://www.stremio.com/login?appName=AniSync&appCallback=' + encodeURIComponent(callback);
                 window.location.href = url;

@@ -8,7 +8,7 @@ from app.services.simkl_membership import (
     SimklMembershipRateLimitError,
     get_simkl_membership,
 )
-from app.services.simkl_service import matches_membership
+from app.services.simkl_service import is_completed_on_list, matches_membership, rewatch_completed_enabled
 from app.services.simkl_writes import SimklWriteBusyError, simkl_write_lease
 from app.services.sync_result import TrackerResult
 
@@ -43,11 +43,25 @@ async def sync_scrobble(user, ids, played, action, before_write) -> TrackerResul
     if payload["progress"] >= played["threshold"] > 100 * played["current_time"] / played["duration"]:
         payload["progress"] = played["threshold"] - 0.01
 
+    # The list check runs before the write lease and token call: it may refresh the token, and the
+    # write must then use the refreshed one (as in simkl_service).
+    leave_completed = not rewatch_completed_enabled(user)
+    if not user.get("sync_unlisted", True) or leave_completed:
+        try:
+            membership = await get_simkl_membership(user["uid"], token)
+        except SimklMembershipRateLimitError:
+            return TrackerResult("skipped", "rate limited")
+        except SimklMembershipBusyError:
+            return TrackerResult("skipped", "busy")
+        except Exception as error:
+            _logger.warning("Simkl scrobble list check failed: %s", type(error).__name__)
+            return TrackerResult("fail", type(error).__name__)
+        if leave_completed and is_completed_on_list(membership, media_ids):
+            return TrackerResult("skipped", "completed, rewatch off")
+        if not user.get("sync_unlisted", True) and not matches_membership(membership, media_ids):
+            return TrackerResult("skipped", "not on list and sync_unlisted off")
+
     async def update(access_token):
-        if not user.get("sync_unlisted", True):
-            membership = await get_simkl_membership(user["uid"], access_token)
-            if not matches_membership(membership, media_ids):
-                return False
         before_write(access_token)
         try:
             return await simkl_api.scrobble(access_token, action, payload, min_progress=played["threshold"])
@@ -63,17 +77,15 @@ async def sync_scrobble(user, ids, played, action, before_write) -> TrackerResul
             outcome = await call_with_simkl_token(
                 user["uid"], update, count_strikes=action == "stop", token_hint=token
             )
-    except (simkl_api.SimklScrobbleLimitedError, SimklMembershipRateLimitError):
+    except simkl_api.SimklScrobbleLimitedError:
         return TrackerResult("skipped", "rate limited")
-    except (SimklWriteBusyError, SimklMembershipBusyError):
+    except SimklWriteBusyError:
         return TrackerResult("skipped", "busy")
     except simkl_api.SimklScopeError:
         return TrackerResult("skipped", "reconnect required")
     except Exception as error:
         _logger.warning("Simkl scrobble failed: %s", type(error).__name__)
         return TrackerResult("fail", type(error).__name__)
-    if outcome is False:
-        return TrackerResult("skipped", "not on list and sync_unlisted off")
     if outcome == "scrobble":
         return TrackerResult("ok")
     return TrackerResult("skipped", "playback saved" if outcome == "pause" else "playback started")

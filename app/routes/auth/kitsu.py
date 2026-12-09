@@ -18,6 +18,10 @@ from .blueprint import auth_bp
 
 logger = get_logger("auth")
 SIGN_IN_FAILED = "Kitsu sign-in failed. Check your email/username and password."
+LINKED_ELSEWHERE = (
+    "This Kitsu account is already connected to another AniSync account. "
+    "Sign in with Kitsu to open those settings, or disconnect Kitsu there first."
+)
 
 
 def _same_origin() -> bool:
@@ -69,11 +73,20 @@ def _session_user() -> dict | None:
     return owning_user(session)
 
 
-async def _connect_response(ok: bool, status: int):
+def _kitsu_owners(kitsu_user_id: str, *, excluding: str | None = None) -> list[str]:
+    from app.services.db import db
+
+    query = {"kitsu_user_id": kitsu_user_id, "is_guest": {"$ne": True}}
+    if excluding:
+        query["uid"] = {"$ne": excluding}
+    return [str(doc["uid"]) for doc in db.get_collection("users").find(query, {"uid": 1}).limit(2)]
+
+
+async def _connect_response(ok: bool, status: int, error: str = SIGN_IN_FAILED):
     if request.is_json:
-        payload = {"ok": ok} if ok else {"ok": False, "error": SIGN_IN_FAILED}
+        payload = {"ok": ok} if ok else {"ok": False, "error": error}
         return payload, status, {"Cache-Control": "no-store"}
-    await flash("Connected to Kitsu." if ok else SIGN_IN_FAILED, "success" if ok else "danger")
+    await flash("Connected to Kitsu." if ok else error, "success" if ok else "danger")
     response = redirect(url_for("ui.configure"), code=303)
     response.headers["Cache-Control"] = "no-store"
     return response
@@ -105,9 +118,16 @@ async def connect_kitsu():
             del password, data
         fields = kitsu_api.grant_fields(token_data)
         profile = await kitsu_api.get_self(fields["access_token"])
-        current = _session_user()
-        if not current or current["uid"] != user["uid"] or not link_kitsu(current, profile, fields, previous):
-            return await _connect_response(False, 409)
+        from app.services.db.playback_grants import account_lock
+
+        # Serialized per Kitsu identity with sign-in, so two accounts can't claim it at once.
+        with account_lock(f"kitsu-identity:{profile['id']}"):
+            if _kitsu_owners(str(profile["id"]), excluding=str(user["uid"])):
+                # One Kitsu identity belongs to one AniSync account, so Kitsu sign-in stays unambiguous.
+                return await _connect_response(False, 409, LINKED_ELSEWHERE)
+            current = _session_user()
+            if not current or current["uid"] != user["uid"] or not link_kitsu(current, profile, fields, previous):
+                return await _connect_response(False, 409)
         if previous:
             invalidate_kitsu_cache(str(user["uid"]), previous["link_id"])
     except Exception as error:
@@ -152,65 +172,71 @@ async def signin_kitsu():
         from app.routes.auth.helpers import finish_tracker_signin
         from app.services.db import db
         from app.services.db.kitsu_grants import KITSU_CATALOGS, token_fields
-        from app.services.db.playback_grants import remember_tracker_authority
+        from app.services.db.playback_grants import account_lock, remember_tracker_authority
 
-        users_col = db.get_collection("users")
-        query = {"kitsu_user_id": kitsu_user_id, "is_guest": {"$ne": True}}
-        if target:
-            query["uid"] = target
-        matched = users_col.find_one(query)
-        if target and (not matched or settings_target(session) != target):
-            return await _connect_response(False, 403)
-        is_new = matched is None
+        # Serialized per Kitsu identity with /connect-kitsu: two first sign-ins must not create two accounts.
+        with account_lock(f"kitsu-identity:{kitsu_user_id}"):
+            users_col = db.get_collection("users")
+            query = {"kitsu_user_id": kitsu_user_id, "is_guest": {"$ne": True}}
+            if target:
+                query["uid"] = target
+            elif len(_kitsu_owners(kitsu_user_id)) > 1:
+                logger.warning("Kitsu sign-in refused: identity is linked to more than one account")
+                return await _connect_response(False, 409, LINKED_ELSEWHERE)
+            matched = users_col.find_one(query)
+            if target and (not matched or settings_target(session) != target):
+                return await _connect_response(False, 403)
+            is_new = matched is None
 
-        if matched:
-            user = matched
-            uid = str(user["uid"])
-            previous = get_kitsu_grant(user)
-            if not link_kitsu(user, profile, fields, previous):
-                return await _connect_response(False, 409)
-            if previous:
-                invalidate_kitsu_cache(uid, previous["link_id"])
-        else:
-            while True:
-                uid = str(100000000 + secrets.randbelow(900000000))
-                if not users_col.find_one({"uid": uid}):
-                    break
+            if matched:
+                user = matched
+                uid = str(user["uid"])
+                previous = get_kitsu_grant(user)
+                if not link_kitsu(user, profile, fields, previous):
+                    return await _connect_response(False, 409)
+                if previous:
+                    invalidate_kitsu_cache(uid, previous["link_id"])
+            else:
+                while True:
+                    uid = str(100000000 + secrets.randbelow(900000000))
+                    if not users_col.find_one({"uid": uid}):
+                        break
 
-            link_id = secrets.token_hex(16)
-            user = {
-                "uid": uid,
-                "manifest_token": secrets.token_urlsafe(24),
-                "allow_legacy_uid": False,
-                "created_at": datetime.now(UTC).replace(tzinfo=None),
-                "enable_catalogs": True,
-                "enable_recommendations": False,
-                "enable_discovery_catalogs": False,
-                "sync_unlisted": True,
-                "title_language": "english",
-                "metadata_language": "eng",
-                "metadata_provider": "kitsu",
-                "meta_synopsis_provider": "kitsu",
-                "meta_episodes_provider": "anizp",
-                "meta_poster_provider": "anilist",
-                "meta_backdrop_provider": "cinemeta",
-                "meta_artwork_provider": "anilist",
-                "meta_airing_provider": "anilist",
-                "catalogs": ["anisync_search"],
-                "catalogs_order": [*KITSU_CATALOGS],
-                "kitsu_user_id": kitsu_user_id,
-                "kitsu_username": profile.get("username", ""),
-                "kitsu_avatar": profile.get("avatar", ""),
-                "kitsu_link_id": link_id,
-                "kitsu_enabled": True,
-                "kitsu_sync_progress": True,
-            }
-            users_col.insert_one(user)
-            grants().insert_one({
-                "_id": uid,
-                "link_id": link_id,
-                **token_fields(fields),
-            })
+                link_id = secrets.token_hex(16)
+                user = {
+                    "uid": uid,
+                    "manifest_token": secrets.token_urlsafe(24),
+                    "allow_legacy_uid": False,
+                    "created_at": datetime.now(UTC).replace(tzinfo=None),
+                    "enable_catalogs": True,
+                    "enable_recommendations": False,
+                    "enable_discovery_catalogs": False,
+                    "sync_unlisted": True,
+                    "title_language": "english",
+                    "metadata_language": "eng",
+                    "metadata_provider": "kitsu",
+                    "meta_synopsis_provider": "kitsu",
+                    "meta_episodes_provider": "anizp",
+                    "meta_poster_provider": "anilist",
+                    "meta_backdrop_provider": "cinemeta",
+                    "meta_artwork_provider": "anilist",
+                    "meta_airing_provider": "anilist",
+                    # No saved "catalogs" list: like other new accounts, the default rows (Kitsu lists
+                    # included) apply until the user saves a lineup.
+                    "catalogs_order": [*KITSU_CATALOGS],
+                    "kitsu_user_id": kitsu_user_id,
+                    "kitsu_username": profile.get("username", ""),
+                    "kitsu_avatar": profile.get("avatar", ""),
+                    "kitsu_link_id": link_id,
+                    "kitsu_enabled": True,
+                    "kitsu_sync_progress": True,
+                }
+                users_col.insert_one(user)
+                grants().insert_one({
+                    "_id": uid,
+                    "link_id": link_id,
+                    **token_fields(fields),
+                })
 
         finish_tracker_signin(session, uid, "kitsu", kitsu_user_id, created=is_new)
         remember_tracker_authority(uid, user, trusted_link=("kitsu", kitsu_user_id))

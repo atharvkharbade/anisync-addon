@@ -195,7 +195,12 @@ async def prepare_seed_recommendations(
     al_recs = await get_anilist_recommendations_bulk(None, anilist_ids, by_seed=True)
     mal_seeds = [*pinned, *new_seeds, *generic_pool[:5]]
     mal_ids = list(dict.fromkeys(show["mal_id"] for show in mal_seeds if show.get("mal_id")))
-    token = user.get("mal_access_token") if user.get("mal_enabled", True) else None
+    token = None
+    if user.get("mal_access_token") and user.get("mal_enabled", True):
+        from app.services.db.tokens import get_or_refresh_mal_token
+
+        # The history read may just have refreshed it, so the loaded user's token can be stale.
+        token = (await get_or_refresh_mal_token(str(user["uid"])) if user.get("uid") else None) or user["mal_access_token"]
     mal_recs = {mid: await get_mal_recommendations_for_id(token, mid) for mid in mal_ids}
     groups = [
         community_candidates(

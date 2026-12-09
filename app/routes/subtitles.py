@@ -8,7 +8,8 @@ from app.routes.install_access import resolve_install
 from app.routes.utils import is_valid_user_id, rate_limit, respond_with
 from app.services.db.events import enqueue_fallback, utc_now
 from app.services.db.scrobble_debounce import claim_scrobble, release_scrobble
-from app.services.playback_events import video_key
+from app.services.db.write_leases import release_write_lease, wait_for_write_lease
+from app.services.playback_events import _title_id, video_key
 from app.services.progress_sync import (
     TRACKER_TOKENS,
     clean_content_id,
@@ -70,8 +71,20 @@ async def handle_subtitles(user_id: str, content_type: str, content_id: str):
     ids = await resolve_ids(parsed)
     exact = parse_stremio_id(clean_content_id(content_id), strict=True)
     watched_numbering = exact == parsed and parsed.source == "kitsu" and parsed.season is None
-    await sync_episode(
-        user, ids, parsed.episode, content_type=content_type, season=parsed.season,
-        watched_numbering=watched_numbering,
-    )
+    # Same per-title lease as event jobs: two episodes synced at once could otherwise lower progress.
+    lease_key = f"title_sync:{user['uid']}:{_title_id(ids, parsed)}"
+    lease = await wait_for_write_lease(lease_key, 10)
+    if lease is None:
+        logger.debug("Subtitle sync skipped: title sync busy")
+        return await respond_with(empty)
+    try:
+        await sync_episode(
+            user, ids, parsed.episode, content_type=content_type, season=parsed.season,
+            watched_numbering=watched_numbering,
+        )
+    finally:
+        try:
+            release_write_lease(lease_key, lease)
+        except Exception as error:
+            logger.warning("Could not release title sync lease: %s", type(error).__name__)
     return await respond_with(empty)

@@ -522,7 +522,11 @@ async def handle_show_page_catalog(user: dict, user_id: str, catalog_type: str, 
     if hide_nsfw:
         metas = filter_adult_catalog_metas(metas)
     metas = await apply_catalog_dub_filter(metas, user, catalog_id)
-    metas = await apply_content_filters(metas, user, catalog_id, context="catalog")
+    pending = {}
+    metas = await apply_content_filters(metas, user, catalog_id, context="catalog", pending=pending)
+    if pending:
+        # Release dates are still being fetched: a hidden movie may show for now, so don't cache for a day.
+        cache_max_age = 300
 
     deduped = []
     seen_ids = set()

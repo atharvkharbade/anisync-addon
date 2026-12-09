@@ -1,5 +1,6 @@
 """Resume authorized account transfers across single-document Mongo writes."""
 
+import time
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 
@@ -71,7 +72,9 @@ def account_connections(user):
             connections[provider] = [grant.get("link_id"), bool(grant.get("login_enabled"))]
     kitsu = db.get_collection("kitsu_user_grants").find_one({"_id": user["uid"]}, {"link_id": 1})
     if kitsu:
-        connections["kitsu"] = [kitsu.get("link_id"), False]
+        # /signin-kitsu accepts a linked Kitsu account, so it counts as a working login.
+        can_sign_in = bool(user.get("kitsu_user_id")) and kitsu.get("link_id") == user.get("kitsu_link_id")
+        connections["kitsu"] = [kitsu.get("link_id"), can_sign_in]
     return connections
 
 
@@ -97,7 +100,10 @@ def transfer_locks(keys, accounts, kitsu_uid=None):
 def ensure_movable(user, moves):
     for provider in moves:
         until = user.get(f"{provider}_refresh_lock_until")
-        if until and until.replace(tzinfo=UTC) > datetime.now(UTC):
+        # Refresh leases store a Unix timestamp; an expired one (from a stopped worker) doesn't block.
+        if isinstance(until, (int, float)) and until > time.time():
+            raise LinkConflict()
+        if isinstance(until, datetime) and until.replace(tzinfo=UTC) > datetime.now(UTC):
             raise LinkConflict()
 
 

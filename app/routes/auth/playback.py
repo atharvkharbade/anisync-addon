@@ -10,6 +10,7 @@ from app.lib.log import get_logger
 from app.routes.auth.access import CONFIGURE_STARTER, PROOF, SETTINGS_ATTEMPT, session_uid, settings_target
 from app.routes.auth.kitsu import _consume_attempt
 from app.routes.utils import get_remote_ip
+from app.services.db.kitsu_grants import get_kitsu_grant
 from app.services.db.playback_grants import TRACKER_FIELDS, LinkConflict, db, exact_user, has_login, owns_account
 from config import Config
 
@@ -109,7 +110,10 @@ def finish_signin(provider: str, identity: str, uid: str, created: bool, enabled
 
 def after_disconnect(uid: str) -> bool:
     user = exact_user(uid) or {}
-    still_connected = any(user.get(token) for _, token in TRACKER_FIELDS.values()) or has_login(uid)
+    still_connected = (
+        any(user.get(token) for _, token in TRACKER_FIELDS.values()) or has_login(uid)
+        or bool(user and get_kitsu_grant(user, {"_id": 1}))
+    )
     if not still_connected:
         session.pop(PROOF, None)
         session.pop("user", None)

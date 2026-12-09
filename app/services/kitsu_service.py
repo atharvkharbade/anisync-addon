@@ -143,7 +143,7 @@ async def sync_kitsu_result(
         return TrackerResult("skipped", "Kitsu grant unavailable")
     except api.KitsuAPIError as error:
         if error.status == 429:
-            return TrackerResult("skipped", "Kitsu rate limited")
+            return TrackerResult("skipped", "rate limited")
         return TrackerResult("fail", str(error))
     except TimeoutError:
         return TrackerResult("fail", "Kitsu sync timed out")

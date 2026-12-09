@@ -28,6 +28,10 @@ def _resolve_new_status(
     if not current_status:
         return None
 
+    # With rewatches off, a completed entry is never reopened (matches Kitsu).
+    if not allow_rewatch and current_status == "completed" and not is_rewatching:
+        return None
+
     # Start/restart rewatch (ignore movies/single-episodes to prevent infinite loops)
     if allow_rewatch and total_episodes != 1 and (current_status == "completed" or (is_rewatching and watched_episodes == total_episodes)) and current_episode == 1:
         return "watching"

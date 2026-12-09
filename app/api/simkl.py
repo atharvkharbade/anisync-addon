@@ -321,13 +321,17 @@ async def sync_history(
     try:
         resp = await _request("POST", "/sync/history", token=token, json=payload)
         _raise_for_status(resp, token)
-        if episodes is not None:
+        try:
             body = resp.json()
-            if not isinstance(body, dict):
-                return False
-            missing = body.get("not_found") or {}
-            if any(missing.values()):
-                return False
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            # An explicit episode batch needs the per-item result; a single write accepts any 2xx.
+            return episodes is None
+        # Simkl answers 2xx even when it could not match the item; nothing was written then.
+        missing = body.get("not_found") or {}
+        if isinstance(missing, dict) and any(missing.values()):
+            return False
         return True
     except (SimklTokenInvalidError, SimklScopeError):
         raise

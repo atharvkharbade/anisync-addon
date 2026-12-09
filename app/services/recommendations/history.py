@@ -29,6 +29,8 @@ class HistoryShows(dict):
     def __init__(self):
         super().__init__()
         self.complete = True
+        # A source could not be read at all (unlike a capped or partial list).
+        self.failed = False
 
 
 def _date(value) -> datetime | None:
@@ -88,9 +90,13 @@ def _show(title, aliases, ids, status, rating, genres=(), **fields):
 
 
 async def _mal_history(user: dict, shows: HistoryShows):
+    from app.services.db.tokens import get_or_refresh_mal_token
+
+    # A rebuild may be the only MAL call in a while, so refresh an expiring token first.
+    token = (await get_or_refresh_mal_token(str(user["uid"])) if user.get("uid") else None) or user["mal_access_token"]
     seen = set()
     for offset in range(0, MAL_FETCH_CAP, MAL_PAGE_SIZE):
-        response = await mal_api.get_user_anime_list(user["mal_access_token"], limit=MAL_PAGE_SIZE, offset=offset)
+        response = await mal_api.get_user_anime_list(token, limit=MAL_PAGE_SIZE, offset=offset)
         items = response.get("data")
         if not isinstance(items, list):
             shows.complete = False
@@ -335,6 +341,7 @@ async def _fetch_tracker_rows(user: dict, user_id: str, *, for_watched: bool = F
                 add("mal", _mal_show(item, language))
         except Exception as error:
             merged.complete = False
+            merged.failed = True
             logger.warning("MAL recommendation history incomplete: %s", type(error).__name__)
 
     if user.get("anilist_token") and user.get("anilist_enabled", True):
@@ -356,12 +363,14 @@ async def _fetch_tracker_rows(user: dict, user_id: str, *, for_watched: bool = F
             if error.response.status_code == 429:
                 raise anilist_api.AnilistRecommendationDeferred("AniList list rate limited") from error
             merged.complete = False
+            merged.failed = True
             logger.warning("AniList recommendation history incomplete: HTTP %d", error.response.status_code)
         except anilist_api.AnilistTokenInvalidError:
             merged.complete = False
             handle_invalid_anilist_token(user_id)
         except Exception as error:
             merged.complete = False
+            merged.failed = True
             logger.warning("AniList recommendation history incomplete: %s", type(error).__name__)
 
     if user.get("simkl_access_token") and user.get("simkl_enabled", True):
@@ -374,6 +383,7 @@ async def _fetch_tracker_rows(user: dict, user_id: str, *, for_watched: bool = F
                     add("simkl", _simkl_show(item))
         except Exception as error:
             merged.complete = False
+            merged.failed = True
             logger.warning("Simkl recommendation history incomplete: %s", type(error).__name__)
 
     if user.get("kitsu_enabled", True) and user.get("kitsu_link_id") and user.get("kitsu_user_id"):
@@ -396,6 +406,7 @@ async def _fetch_tracker_rows(user: dict, user_id: str, *, for_watched: bool = F
                     merged.complete = False
             except Exception as error:
                 merged.complete = False
+                merged.failed = True
                 logger.warning("Kitsu recommendation history incomplete: %s", type(error).__name__)
 
     return rows, merged

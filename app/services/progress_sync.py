@@ -10,6 +10,7 @@ from app.services.anilist_service import sync_anilist_result as sync_anilist
 from app.services.db.kitsu_grants import get_kitsu_grant
 from app.services.kitsu_service import sync_kitsu_result as sync_kitsu
 from app.services.mal_service import sync_mal_result as sync_mal
+from app.services.simkl_service import rewatch_completed_enabled
 from app.services.simkl_service import sync_simkl_result as sync_simkl
 from app.services.sync_result import TrackerResult
 
@@ -172,6 +173,8 @@ async def sync_episode(
 
     tasks = {}
     sync_unlisted = user.get("sync_unlisted", True)
+    user_rewatch = rewatch_completed_enabled(user)
+    allow_rewatch = allow_rewatch and user_rewatch
     count_options = {"allow_rewatch": allow_rewatch} if not allow_rewatch else {}
     for tracker, enabled, media_id, sync in (
         ("mal", mal_sync, mal_id, sync_mal),
@@ -224,6 +227,9 @@ async def sync_episode(
             simkl_options["before_write"] = partial(before_write, "simkl")
         if simkl_episodes is not None:
             simkl_options["episodes"] = simkl_episodes
+        if not user_rewatch:
+            # Only the user's choice applies here; the event-retry rewatch guard is for the other trackers.
+            simkl_options["allow_rewatch"] = False
         tasks["simkl"] = partial(
             sync_simkl, user,
             kitsu_id,

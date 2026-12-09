@@ -96,6 +96,13 @@ def create_app() -> App:
             run_trending_readd()
         except Exception:
             _http_logger.exception("Failed to re-add Trending")
+        try:
+            from app.services.db import db as _db
+            from app.services.db.account_cleanup import resume_pending_deletions
+
+            resume_pending_deletions(_db)
+        except Exception:
+            _http_logger.exception("Failed to finish interrupted account deletions")
 
         # Ensure Fribb mappings are populated and schema is up-to-date in the background
         from app.lib.id_resolver import ensure_fribb_mappings

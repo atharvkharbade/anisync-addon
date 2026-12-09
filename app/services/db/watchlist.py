@@ -254,6 +254,9 @@ def get_user_anime_meta_status(
                         break
 
             elif tracker == "anilist":
+                # Favourites and custom-list caches hold plain lists without the user's status or progress.
+                if not isinstance(data, dict):
+                    continue
                 lists = data.get("lists") or []
                 item_found = False
                 for lst in lists:
@@ -281,7 +284,8 @@ def get_user_anime_meta_status(
                         break
 
             elif tracker == "kitsu" and kitsu_link_id and doc.get("kitsu_link_id") == kitsu_link_id:
-                if not cached_kitsu:
+                # A favourite is not a library entry: it has no status or progress.
+                if not cached_kitsu and doc.get("status") != "favourites":
                     entry = next((item for item in data if item.get("kitsu_id") == str(kitsu_id)), None)
                     if entry:
                         tracker_entries.append(kitsu_entry_status(entry))
@@ -456,6 +460,8 @@ def update_user_watchlist_cache_progress(
                         break
 
             elif tracker == "anilist":
+                if not isinstance(data, dict):  # favourites / custom lists
+                    continue
                 lists = data.get("lists") or []
                 for lst in lists:
                     entries = lst.get("entries") or []

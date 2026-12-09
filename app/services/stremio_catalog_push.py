@@ -167,8 +167,12 @@ async def _run_replacement(user: dict, now: datetime, field: str = STREMIO_REPLA
                 try:
                     async with asyncio.timeout(24):
                         outcome = await _replace_install(grant, user, job, field)
-                except Exception:
+                except stremio.InvalidKey:
                     expire("stremio", grant)
+                except Exception as error:
+                    # Only a rejected key ends the grant; anything else is retried.
+                    logger.warning("Stremio install-link replacement failed after renewal: %s", type(error).__name__)
+                    outcome = "retry"
             else:
                 expire("stremio", grant)
         except LinkConflict:
@@ -250,10 +254,13 @@ async def _run_claimed(uid: str) -> None:
                 try:
                     async with asyncio.timeout(24):
                         outcome, digest = await _push(grant, user, filter_user_catalogs(user))
-                except Exception:
+                except stremio.InvalidKey:
                     logger.warning("Stremio rejected catalog push after renewal")
                     expire("stremio", grant)
                     outcome = "expired"
+                except Exception as error:
+                    logger.warning("Stremio catalog push failed after renewal: %s", type(error).__name__)
+                    outcome = "failed"
             else:
                 logger.warning("Stremio rejected the catalog push credential")
                 expire("stremio", grant)

@@ -715,12 +715,13 @@ def _resolve_cross_ids(all_entries: list[TrackerEntry]) -> tuple[dict[str, dict[
                     payload = {k: v for k, v in (("mal_id", mal_id), ("anilist_id", al_id)) if v}
                     if not payload:
                         continue
-                    if al_id and al_id not in by_al:
-                        by_al[al_id] = payload
-                    if k_id and k_id not in by_kitsu:
-                        by_kitsu[k_id] = payload
-                    if s_id and s_id not in by_simkl:
-                        by_simkl[s_id] = payload
+                    # A partial row (say Kitsu -> AniList only) must not hide a later, fuller one:
+                    # add the missing ids, keeping any already found.
+                    for target, key in ((by_al, al_id), (by_kitsu, k_id), (by_simkl, s_id)):
+                        if key:
+                            existing = target.setdefault(key, {})
+                            for name, value in payload.items():
+                                existing.setdefault(name, value)
             except Exception as exc:
                 logger.warning("Failed cross-ID lookup during compare: %s", type(exc).__name__)
 

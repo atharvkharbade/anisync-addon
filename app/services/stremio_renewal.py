@@ -7,11 +7,19 @@ from app.services.db.playback_grants import grants
 logger = get_logger("auth")
 
 
+def stored_profile_pin(grant: dict) -> str:
+    """The profile PIN is stored encrypted; older grants may still hold it in plain text."""
+    encrypted = grant.get("encrypted_profile_pin")
+    if encrypted:
+        return decrypt_credential(encrypted)
+    pin = grant.get("profile_pin")
+    return pin if isinstance(pin, str) else ""
+
+
 async def renew_stremio_session(grant: dict) -> str | None:
     """
-    If the grant has an email and encrypted password, decrypt and re-authenticate with Stremio.
-    Updates the grant in the database with the fresh auth_key and returns it.
-    Returns None if renewal is not configured, or if authentication fails.
+    If the grant has an email and encrypted password, re-authenticate with Stremio, verify the new key
+    belongs to the same account and profile, save it and return it. Returns None otherwise.
     """
     if not isinstance(grant, dict):
         return None
@@ -28,22 +36,25 @@ async def renew_stremio_session(grant: dict) -> str | None:
     try:
         new_key = await stremio.login(email, raw_password)
         profile_id = grant.get("profile_id")
-        profile_pin = grant.get("profile_pin") or ""
         if profile_id:
-            try:
-                new_key = await stremio.authenticate_profile(new_key, profile_id, pin=profile_pin)
-            except Exception as pin_err:
-                logger.warning(f"Profile re-authentication during renewal failed: {pin_err}")
+            # A failed profile login must stop here: falling back to the account key would act on the
+            # primary profile's library under this profile's grant.
+            new_key = await stremio.authenticate_profile(new_key, profile_id, pin=stored_profile_pin(grant))
+        account_id, renewed_profile = stremio.account_identity(await stremio.get_user(new_key))
+        if account_id != grant.get("account_id") or renewed_profile != (profile_id or None):
+            logger.warning("Stremio renewal returned a different account or profile; not saved")
+            return None
 
-        # Update grant in database with new active key and clear expired flag
-        grants("stremio").update_one(
+        updated = grants("stremio").update_one(
             {"_id": grant["_id"], "link_id": grant["link_id"]},
             {"$set": {"auth_key": new_key, "expired": False}, "$unset": {"expired_at": ""}},
         )
-        logger.info(f"Successfully renewed Stremio session token for user {grant.get('_id')}")
+        if not updated.matched_count:
+            return None
+        logger.info("Renewed a Stremio session")
         grant["auth_key"] = new_key
         grant["expired"] = False
         return new_key
     except Exception as err:
-        logger.warning(f"Stremio session auto-renewal failed for user {grant.get('_id')}: {err}")
+        logger.warning("Stremio session renewal failed: %s", type(err).__name__)
         return None

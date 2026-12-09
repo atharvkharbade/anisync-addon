@@ -78,9 +78,11 @@ def clear_simkl_grant(user: dict) -> str | None:
 
 def apply_verified_tracker(user, provider, fields, *, preserve_preferences=False):
     """Apply the same verified provider fields in callbacks and in account choices."""
-    user.pop("is_guest", None)
+    was_guest = user.pop("is_guest", None)
     if not preserve_preferences:
-        user["enable_catalogs"] = True
+        # New and former-guest accounts get tracker catalogs; an existing user's choice is kept.
+        if was_guest or "enable_catalogs" not in user:
+            user["enable_catalogs"] = True
         for field in ("enable_recommendations", "enable_discovery_catalogs", "show_filler_tags", "show_recap_tags",
                       "show_airing_in_synopsis", "show_tracking_in_synopsis"):
             user.setdefault(field, False)
