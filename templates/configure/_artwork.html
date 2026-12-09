@@ -1,4 +1,4 @@
-{% from "configure/_macros.html" import setting_select, preference_switch, select_row %}
+{% from "configure/_macros.html" import setting_select, preference_switch, select_row, field_row %}
     <!-- TAB 2: Artwork & Appearance -->
     <div class="anisync-tab-pane as-section" id="tab-artwork" role="region" aria-labelledby="tab-btn-artwork">
 
@@ -10,12 +10,19 @@
                     <h2>Posters</h2>
                     <div id="poster-provider-section" class="as-options-card as-options-flat">
                         {% set current_provider = user.get('poster_provider', 'none') %}
-                        {{ select_row('poster_provider', 'Poster art', 'Custom posters with ratings. Compare them in the preview.', current_provider, [
-                            ('none', 'Default'),
-                            ('rpdb', 'Rating Poster DB (RPDB)'),
-                            ('top_poster', 'TOP Posters'),
-                            ('custom', 'Custom')
-                        ]) }}
+                        {% set custom_poster = current_provider == 'custom' %}
+                        {% call field_row('poster_provider', 'Poster art', 'Custom posters with ratings. Compare them in the preview.') %}
+                        <select class="form-select as-select mb-2" id="poster_provider" name="poster_provider" aria-label="Poster art"{% if custom_poster %} disabled{% endif %}>
+                            {% if current_provider not in ('none', 'rpdb', 'top_poster', 'custom') %}
+                            <option value="{{ current_provider }}" selected hidden>{{ current_provider }}</option>
+                            {% endif %}
+                            {% for value, title in [('none', 'Default'), ('rpdb', 'Rating Poster DB (RPDB)'), ('top_poster', 'TOP Posters')] %}
+                            <option value="{{ value }}"{% if value == current_provider %} selected{% endif %}>{{ title }}</option>
+                            {% endfor %}
+                            <option value="custom" hidden{% if custom_poster %} selected{% endif %}>Your Poster URL</option>
+                        </select>
+                        <span id="poster-provider-custom-note" class="as-row-help d-block{% if not custom_poster %} d-none{% endif %}">Your Poster URL in Custom image URLs is used. Clear it to pick one here.</span>
+                        {% endcall %}
                         {% if not user.get('is_guest') %}
                         {{ preference_switch('enable_new_episodes_badge', 'New-episode badge', 'Mark posters with new episodes you haven’t watched.', new_episode_badge_enabled) }}
                         {{ select_row('badge_style', 'Badge style', 'How the badge looks on posters.', user.get('badge_style', 'modern'), [
@@ -102,35 +109,16 @@
                             </div>
                         </div>
 
-                        <div id="custom-pattern-container"
-                            class="poster-provider-field as-key-field {% if current_provider != 'custom' %}d-none{% endif %}">
-                            <label for="custom_poster_pattern" class="rec-label mb-2 small text-secondary">Custom Poster URL</label>
-                            <div class="gemini-input-wrapper position-relative">
-                                <input type="text" id="custom_poster_pattern" name="custom_poster_pattern"
-                                    class="gemini-input" value="{{ user.get('custom_poster_pattern', '') }}"
-                                    placeholder="https://domain.com/poster/{imdb_id}.jpg">
-                            </div>
-                            <p class="text-secondary small mt-2 mb-0 d-flex flex-wrap align-items-center" style="font-size: 0.74rem; line-height: 1.5; gap: 4px;">
-                                <span class="me-1 text-secondary" style="font-size: var(--as-text-xs);">Tags:</span>
-                                <code class="as-code-chip">{id}</code>
-                                <code class="as-code-chip">{imdb_id}</code>
-                                <code class="as-code-chip">{mal_id}</code> <code class="as-code-chip">{title}</code>
-                                <code class="as-code-chip">{kitsu_id}</code>
-                                <code class="as-code-chip">{anilist_id}</code>
-                                <code class="as-code-chip">{simkl_id}</code>
-                                <code class="as-code-chip">{tmdb_id}</code>
-                                <code class="as-code-chip">{tvdb_id}</code>
-                                <code class="as-code-chip">{shape}</code>
-                                <code class="as-code-chip">{endpoint}</code>
-                            </p>
-                            <p class="text-secondary small mt-2 mb-0" style="font-size: var(--as-text-xs); color: rgba(255, 255, 255, 0.5); line-height: 1.5;">
-                                <i class="fa-solid fa-circle-info me-1 text-info opacity-75"></i>Custom providers (like btttr.cc) supply portrait posters. Landscape catalogs automatically use default backdrop banners.
-                            </p>
-                        </div>
                     </div>
-                    <details class="as-advanced mt-3">
-                        <summary>URL patterns</summary>
-                        <p class="as-row-help mt-2">Use your own image URLs. If a placeholder has no value for a title, normal art is used.</p>
+                    {% set any_pattern = custom_poster or user.get('custom_background_pattern') or user.get('custom_landscape_pattern') or user.get('custom_logo_pattern') or user.get('custom_thumbnail_pattern') %}
+                    <details class="as-advanced mt-3" id="custom-image-urls"{% if any_pattern %} open{% endif %}>
+                        <summary>Custom image URLs</summary>
+                        <p class="as-row-help mt-2">Use your own image URLs. A Poster URL replaces Poster art. If a placeholder has no value for a title, normal art is used.</p>
+                        <div class="mb-3">
+                            <label for="custom_poster_pattern">Poster</label>
+                            <input type="text" inputmode="url" id="custom_poster_pattern" name="custom_poster_pattern" class="form-control as-input"
+                                maxlength="500" value="{{ (user.get('custom_poster_pattern') or '') if custom_poster else '' }}" placeholder="https://example.com/poster/{imdb_id}.jpg">
+                        </div>
                         {% for field, label, example in [
                             ('custom_background_pattern', 'Background', 'https://example.com/background/{kitsu_id}.jpg'),
                             ('custom_landscape_pattern', 'Landscape', 'https://example.com/landscape/{mal_id}.jpg'),
@@ -148,7 +136,8 @@
                         <p class="as-row-help mb-1"><code>{season}</code> is the TVDB season.</p>
                         <p class="as-row-help mb-1"><code>{episode}</code> is the episode within that TVDB season.</p>
                         <p class="as-row-help mb-1"><code>{absolute_episode}</code> is the series-wide episode number.</p>
-                        <p class="as-row-help mb-0"><code>{entry_episode}</code> is the episode within this anime entry. Episode placeholders only work in thumbnail patterns.</p>
+                        <p class="as-row-help mb-1"><code>{entry_episode}</code> is the episode within this anime entry. Episode placeholders only work in thumbnail patterns.</p>
+                        <p class="as-row-help mb-0">Poster only: <code>{id}</code> is the first anime ID available. <code>{shape}</code> is <code>poster</code> or <code>landscape</code>, and <code>{endpoint}</code> is <code>poster-default</code> or <code>backdrop-default</code>. Landscape rows use the Poster URL only if it has one of these; otherwise they use the Landscape URL or the normal banner.</p>
                     </details>
                 </div>
 

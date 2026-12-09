@@ -616,11 +616,18 @@ async def handle_configure_form(loaded_user: dict, form):
         user["dubbed_language"] = normalize_dub_language(form.get("dubbed_language"))
 
     if "poster_provider" in form:
-        user["poster_provider"] = form.get("poster_provider", "none").strip()
+        provider = form.get("poster_provider", "none").strip()
+        keep = provider in ("none", "rpdb", "top_poster") or provider == loaded_user.get("poster_provider")
+        user["poster_provider"] = provider if keep else "none"
     if "badge_style" in form:
         user["badge_style"] = form.get("badge_style", "modern").strip()
     if "custom_poster_pattern" in form:
+        # A Poster URL replaces Poster art; clearing it hands the choice back to the dropdown.
         user["custom_poster_pattern"] = form.get("custom_poster_pattern", "").strip()
+        if user["custom_poster_pattern"]:
+            user["poster_provider"] = "custom"
+        elif user.get("poster_provider") == "custom":
+            user["poster_provider"] = "none"
 
     rpdb_task = None
     gemini_task = None
