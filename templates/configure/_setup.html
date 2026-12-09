@@ -21,6 +21,8 @@
                     <span class="as-setup-option">
                         <input type="radio" name="setup-lineup" value="current">
                         <strong>Keep my current lineup</strong>
+                        <span class="as-setup-badge as-setup-badge--muted" id="setup-keep-count"></span>
+                        <span class="as-setup-check" aria-hidden="true"><i class="fa-solid fa-check"></i></span>
                     </span>
                     <span class="as-row-help">Start with your current catalogs and order.</span>
                 </label>
@@ -29,6 +31,10 @@
                     <span class="as-setup-option">
                         <input type="radio" name="setup-lineup" value="{{ lineup.id }}">
                         <strong>{{ lineup.label }}</strong>
+                        {% if lineup.id == 'balanced' %}
+                        <span class="as-setup-badge">Recommended</span>
+                        {% endif %}
+                        <span class="as-setup-check" aria-hidden="true"><i class="fa-solid fa-check"></i></span>
                     </span>
                     {% set discover_only = lineup.catalogs - lineup.home - 1 %}
                     <span class="as-setup-counts">{{ lineup.home }} home {{ 'row' if lineup.home == 1 else 'rows' }} · Search{% if discover_only %} · {{ discover_only }} Discover only{% endif %}</span>
@@ -45,21 +51,32 @@
         <fieldset>
             <legend>Language</legend>
             <div class="as-setup-language">
-                <div role="group" aria-labelledby="setup-titles-label">
+                <div>
                     <p class="as-setup-language-label" id="setup-titles-label">Anime titles</p>
-                    <div class="as-setup-language-options">
+                    {% set title_samples = {
+                        'english': ('Attack on Titan', 'en'),
+                        'romaji': ('Shingeki no Kyojin', 'ja-Latn'),
+                        'japanese': ('進撃の巨人', 'ja')
+                    } %}
+                    <div class="as-setup-language-options" role="radiogroup" aria-labelledby="setup-titles-label">
                         {% for value, title in catalog_title_languages %}
-                        <label class="as-setup-card as-setup-option">
-                            <input type="radio" name="setup-title-language" value="{{ value }}"
+                        {% set sample_text, sample_lang = title_samples.get(value, ('', 'en')) %}
+                        <label>
+                            <input class="visually-hidden" type="radio" name="setup-title-language" value="{{ value }}"
                                    {% if value == user.get('title_language', 'english') %}checked{% endif %}>
-                            <strong>{{ title }}</strong>
+                            <span class="as-title-tile">
+                                <strong class="as-title-tile-name">{{ title }}</strong>
+                                {% if sample_text %}
+                                <small class="as-title-tile-sample" lang="{{ sample_lang }}">{{ sample_text }}</small>
+                                {% endif %}
+                            </span>
                         </label>
                         {% endfor %}
                     </div>
                 </div>
                 <div>
                     <label class="as-setup-language-label" for="setup-metadata-language">Synopses &amp; episode summaries</label>
-                    <select id="setup-metadata-language" class="form-select as-select" data-menu-placement="top">
+                    <select id="setup-metadata-language" class="form-select as-select">
                         {% for code, language in supported_metadata_languages.items() %}
                         <option value="{{ code }}"{% if code == cur_metadata_language %} selected{% endif %}>{{ language.label }}</option>
                         {% endfor %}
@@ -97,46 +114,65 @@
     </div>
 
     <div id="setup-preview" class="as-setup-content" hidden>
+        <div class="as-setup-recap" id="setup-recap">
+            <div class="as-setup-recap-pills" id="setup-recap-pills"></div>
+            <button type="button" class="as-setup-recap-edit" id="setup-recap-edit">
+                <i class="fa-solid fa-pen" aria-hidden="true"></i>Edit Step 1
+            </button>
+        </div>
         <p class="as-setup-preview-copy" id="setup-preview-total"></p>
         <div id="setup-preview-rows" class="as-setup-groups"></div>
         <fieldset>
             <legend>After saving</legend>
-            <div class="as-setup-next-options">
-                <label class="as-setup-card as-setup-destination">
-                    <span class="as-setup-option">
-                        <input type="radio" name="setup-destination" value="default" checked>
-                        <strong>Go to Catalogs</strong>
-                    </span>
-                    <span class="as-row-help">Review and edit your saved catalogs.</span>
-                </label>
-                <label class="as-setup-card as-setup-destination">
-                    <span class="as-setup-option">
-                        <input type="radio" name="setup-destination" value="install">
-                        <strong>{{ 'Install as guest' if user.get('is_guest') else 'Go to Install' }}</strong>
-                    </span>
-                    <span class="as-row-help">Add AniSync to your app.</span>
-                </label>
-                <label class="as-setup-card as-setup-destination">
-                    <span class="as-setup-option">
-                        <input type="radio" name="setup-destination" value="accounts">
-                        <strong>{{ 'Manage tracker accounts' if connected_trackers else 'Connect a tracker' }}</strong>
-                    </span>
-                    <span class="as-row-help">{{ 'Manage connections and reconnect expired accounts.' if connected_trackers else 'Use your watchlists and sync progress.' }}</span>
-                </label>
-                {% for provider, label in [('stremio', 'Stremio'), ('nuvio', 'Nuvio')] if provider == 'stremio' or nuvio_config %}
-                    {% set grant = playback_grants.get(provider) %}
+            <div class="as-setup-next-stack">
+                <div class="as-setup-next-options">
                     <label class="as-setup-card as-setup-destination">
                         <span class="as-setup-option">
-                            <input type="radio" name="setup-destination" value="{{ provider }}" data-connected="{{ 'true' if grant and not grant.expired else 'false' }}">
-                            <strong>{% if not grant %}Sign in with {{ label }}{% elif grant.expired %}Reconnect {{ label }}{% else %}{{ label }} install options{% endif %}</strong>
+                            <input type="radio" name="setup-destination" value="default" data-cta="Save" checked>
+                            <span class="as-setup-dest-icon" aria-hidden="true"><i class="fa-solid fa-layer-group"></i></span>
+                            <strong>Go to Catalogs</strong>
+                            <span class="as-setup-check" aria-hidden="true"><i class="fa-solid fa-check"></i></span>
                         </span>
-                        <span class="as-row-help">
-                            {% if not grant %}Use your watch history for recommendations.
-                            {% elif grant.expired %}Session expired{% if grant.profile_name %} · {{ grant.profile_name }}{% endif %}
-                            {% else %}Connected{% if grant.profile_name %} · {{ grant.profile_name }}{% endif %}{% endif %}
-                        </span>
+                        <span class="as-row-help">Review and edit your saved catalogs.</span>
                     </label>
-                {% endfor %}
+                    <label class="as-setup-card as-setup-destination">
+                        <span class="as-setup-option">
+                            <input type="radio" name="setup-destination" value="install" data-cta="Install">
+                            <span class="as-setup-dest-icon" aria-hidden="true"><i class="fa-solid fa-download"></i></span>
+                            <strong>{{ 'Install as guest' if user.get('is_guest') else 'Go to Install' }}</strong>
+                            <span class="as-setup-check" aria-hidden="true"><i class="fa-solid fa-check"></i></span>
+                        </span>
+                        <span class="as-row-help">Add AniSync to your app.</span>
+                    </label>
+                </div>
+                <div class="as-setup-next-connect">
+                    <label class="as-setup-card as-setup-destination">
+                        <span class="as-setup-option">
+                            <input type="radio" name="setup-destination" value="accounts" data-cta="Continue">
+                            <span class="as-setup-dest-icon" aria-hidden="true"><i class="fa-solid fa-link"></i></span>
+                            <strong>{{ 'Manage tracker accounts' if connected_trackers else 'Connect a tracker' }}</strong>
+                            <span class="as-setup-check" aria-hidden="true"><i class="fa-solid fa-check"></i></span>
+                        </span>
+                        <span class="as-row-help">{{ 'Manage connections and reconnect expired accounts.' if connected_trackers else 'Use your watchlists and sync progress.' }}</span>
+                    </label>
+                    {% for provider, label in [('stremio', 'Stremio'), ('nuvio', 'Nuvio')] if provider == 'stremio' or nuvio_config %}
+                        {% set grant = playback_grants.get(provider) %}
+                        <label class="as-setup-card as-setup-destination">
+                            <span class="as-setup-option">
+                                <input type="radio" name="setup-destination" value="{{ provider }}" data-connected="{{ 'true' if grant and not grant.expired else 'false' }}"
+                                       data-cta="Continue">
+                                <span class="as-setup-dest-icon" aria-hidden="true"><img src="{{ static_asset('img/' ~ provider ~ '.png') }}" alt=""></span>
+                                <strong>{% if not grant %}Sign in with {{ label }}{% elif grant.expired %}Reconnect {{ label }}{% else %}{{ label }} install options{% endif %}</strong>
+                                <span class="as-setup-check" aria-hidden="true"><i class="fa-solid fa-check"></i></span>
+                            </span>
+                            <span class="as-row-help">
+                                {% if not grant %}Use your watch history for recommendations.
+                                {% elif grant.expired %}Session expired{% if grant.profile_name %} · {{ grant.profile_name }}{% endif %}
+                                {% else %}Connected{% if grant.profile_name %} · {{ grant.profile_name }}{% endif %}{% endif %}
+                            </span>
+                        </label>
+                    {% endfor %}
+                </div>
             </div>
         </fieldset>
     </div>
@@ -146,17 +182,19 @@
         <a id="setup-sign-in" class="as-btn" target="_blank" rel="noopener noreferrer" hidden>Sign in again</a>
         <div class="as-setup-actions">
             <button id="setup-back" type="button" class="as-btn" hidden>Back</button>
-            <button id="setup-next" type="button" class="as-btn as-btn--connect fw-semibold">Review lineup</button>
-            <button id="setup-apply" type="button" class="as-btn as-btn--connect fw-semibold" hidden>Save setup</button>
+            <button id="setup-next" type="button" class="as-btn as-btn--primary fw-semibold">Review lineup</button>
+            <button id="setup-apply" type="button" class="as-btn as-btn--primary fw-semibold" hidden>Save setup</button>
         </div>
     </div>
 </section>
 <dialog id="setup-unsaved" class="as-card as-setup-unsaved" aria-labelledby="setup-unsaved-title">
         <h2 id="setup-unsaved-title">You have unsaved changes</h2>
-        <p>Save or discard your changes before running setup again.</p>
-        <div class="as-setup-actions">
-            <button type="button" id="setup-save-first" class="as-btn as-btn--primary">Save and continue</button>
-            <button type="button" id="setup-discard-first" class="as-btn">Discard and continue</button>
-            <button type="button" id="setup-keep-editing" class="as-btn">Keep editing</button>
+        <p class="as-setup-unsaved-copy">Save or discard your changes before running setup again.</p>
+        <div class="as-setup-unsaved-actions">
+            <button type="button" id="setup-keep-editing" class="as-btn as-setup-unsaved-cancel">Cancel</button>
+            <div class="as-setup-unsaved-primary">
+                <button type="button" id="setup-discard-first" class="as-btn as-setup-unsaved-discard">Discard</button>
+                <button type="button" id="setup-save-first" class="as-btn as-btn--primary">Save</button>
+            </div>
         </div>
 </dialog>

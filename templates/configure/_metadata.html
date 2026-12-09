@@ -34,7 +34,7 @@
             ('anilist', 'AniList'),
             ('mal', 'MyAnimeList'),
             ('kitsu', 'Kitsu'),
-            ('cinemeta', 'Cinemeta (English cast, for shows with an IMDb entry)'),
+            ('cinemeta', 'Cinemeta'),
             ('off', 'Off')
         ]) }}
         {{ preference_switch('show_page_links', 'Clickable genres, studios and people', 'Tap a genre, studio or voice actor on a show\'s page to see their other shows. Also adds a More like this link. Nuvio may not open these yet.', user.get('show_page_links', True)) }}
@@ -73,7 +73,7 @@
         {% if release_time_source_available %}
         {{ select_row('release_time_source', 'Episode release time', 'Exact times for airing shows come from AnimeSchedule.net. Other episodes use their broadcast time when known.', release_time_source, [
             ('broadcast', 'Japanese broadcast'),
-            ('earliest', 'Earliest of Japanese broadcast or English sub')
+            ('earliest', 'Earliest (JP or EN sub)')
         ]) }}
         {% endif %}
         {{ preference_switch('show_filler_tags', 'Label filler episodes', 'Add [Filler] before filler episodes and [Mixed] before episodes that mix canon and filler. Data from animefillerlist.com and MyAnimeList.', user.get('show_filler_tags', false)) }}

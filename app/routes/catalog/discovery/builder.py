@@ -9,7 +9,7 @@ from app.lib.log import get_logger
 from app.routes.catalog.sorting.content_filters import anilist_start_date, anilist_tags
 from app.services.db import db
 
-from .constants import build_anilist_discovery_query
+from .constants import build_anilist_discovery_queries
 from .fetchers import fetch_supplemental_discovery_data
 
 logger = get_logger("catalog")
@@ -144,14 +144,15 @@ async def update_discovery_catalogs_cache() -> dict:
         next_season = "WINTER"
         next_year = year + 1
 
-    query = build_anilist_discovery_query(cur_season, next_season, year, next_year)
+    queries = build_anilist_discovery_queries(cur_season, next_season, year, next_year)
 
     data = {}
-    try:
-        res = await anilist_api._gql(None, query)
-        data = res.get("data") or {}
-    except Exception as e:
-        logger.warning("AniList GraphQL discovery fetch failed (%s), relying on supplemental data...", type(e).__name__)
+    for query in queries:
+        try:
+            res = await anilist_api._gql(None, query)
+            data.update(res.get("data") or {})
+        except Exception as e:
+            logger.warning("AniList GraphQL discovery fetch failed (%s), relying on supplemental data...", type(e).__name__)
 
     # Fetch Jikan and Kitsu discovery lists in parallel
     supp = await fetch_supplemental_discovery_data()

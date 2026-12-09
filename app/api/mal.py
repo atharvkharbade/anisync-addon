@@ -1,3 +1,4 @@
+import asyncio
 import secrets
 from urllib.parse import urlencode
 
@@ -24,6 +25,22 @@ def _raise_for_status(resp):
         if resp.status_code in [400, 401, 403]:
             raise MalTokenInvalidError("MAL token is invalid, expired, or revoked") from e
         raise e
+
+
+async def _request(method: str, url: str, **kwargs) -> dict:
+    client = get_client()
+    for attempt in range(3):
+        try:
+            response = await client.request(method, url, timeout=TIMEOUT, **kwargs)
+        except httpx.RequestError:
+            if attempt == 2:
+                raise
+        else:
+            retryable = response.status_code == 429 or 500 <= response.status_code < 600
+            if not retryable or attempt == 2:
+                _raise_for_status(response)
+                return response.json()
+        await asyncio.sleep(0.5 * (attempt + 1))
 
 
 def _redirect_uri() -> str:
@@ -66,8 +83,8 @@ def get_auth_url(code_challenge: str, state: str) -> str:
 
 
 async def get_access_token(code: str, code_verifier: str) -> dict:
-    client = get_client()
-    resp = await client.post(
+    return await _request(
+        "POST",
         f"{AUTH_URL}/oauth2/token",
         data={
             "client_id": _client_id(),
@@ -77,15 +94,12 @@ async def get_access_token(code: str, code_verifier: str) -> dict:
             "code_verifier": code_verifier,
             "redirect_uri": _redirect_uri(),
         },
-        timeout=TIMEOUT,
     )
-    _raise_for_status(resp)
-    return resp.json()
 
 
 async def refresh_token(refresh_tok: str) -> dict:
-    client = get_client()
-    resp = await client.post(
+    return await _request(
+        "POST",
         f"{AUTH_URL}/oauth2/token",
         data={
             "client_id": _client_id(),
@@ -93,23 +107,17 @@ async def refresh_token(refresh_tok: str) -> dict:
             "grant_type": "refresh_token",
             "refresh_token": refresh_tok,
         },
-        timeout=TIMEOUT,
     )
-    _raise_for_status(resp)
-    return resp.json()
 
 
 async def get_user_details(token: str) -> dict:
-    client = get_client()
-    resp = await client.get(
+    return await _request(
+        "GET",
         f"{BASE_URL}/users/@me",
         headers={"Authorization": f"Bearer {token}"},
         params={"fields": "id,name,picture"},
-        timeout=TIMEOUT,
         follow_redirects=True,
     )
-    _raise_for_status(resp)
-    return resp.json()
 
 
 # ── Anime data ────────────────────────────────────────────────────────────────
@@ -117,16 +125,13 @@ async def get_user_details(token: str) -> dict:
 
 async def get_anime_details(token: str, anime_id: str) -> dict:
     fields = "id,title,alternative_titles,num_episodes,my_list_status{status,num_episodes_watched,start_date,finish_date,is_rewatching,num_times_rewatched}"
-    client = get_client()
-    resp = await client.get(
+    return await _request(
+        "GET",
         f"{BASE_URL}/anime/{anime_id}",
         headers={"Authorization": f"Bearer {token}"},
         params={"fields": fields, "nsfw": "true"},
-        timeout=TIMEOUT,
         follow_redirects=True,
     )
-    _raise_for_status(resp)
-    return resp.json()
 
 
 COMPARE_LIST_FIELDS = (
@@ -147,16 +152,13 @@ async def get_user_anime_list(
     params = {"fields": query_fields, "limit": limit, "offset": offset, "nsfw": "true"}
     if status:
         params["status"] = status
-    client = get_client()
-    resp = await client.get(
+    return await _request(
+        "GET",
         f"{BASE_URL}/users/@me/animelist",
         headers={"Authorization": f"Bearer {token}"},
         params=params,
-        timeout=TIMEOUT,
         follow_redirects=True,
     )
-    _raise_for_status(resp)
-    return resp.json()
 
 
 async def update_watch_status(
@@ -179,16 +181,13 @@ async def update_watch_status(
     if num_times_rewatched is not None:
         body["num_times_rewatched"] = num_times_rewatched
 
-    client = get_client()
-    resp = await client.put(
+    return await _request(
+        "PUT",
         f"{BASE_URL}/anime/{anime_id}/my_list_status",
         headers={"Authorization": f"Bearer {token}"},
         data=body,
-        timeout=TIMEOUT,
         follow_redirects=True,
     )
-    _raise_for_status(resp)
-    return resp.json()
 
 
 # ── Public (Client-ID) helpers ────────────────────────────────────────────────
@@ -200,8 +199,6 @@ PUBLIC_ANIME_FIELDS = (
 
 
 async def _mal_public_get(path: str, params: dict, *, retries: int = 2) -> dict:
-    import asyncio
-
     client_id = _client_id()
     if not client_id:
         raise RuntimeError("MAL_CLIENT_ID not configured")

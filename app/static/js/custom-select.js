@@ -14,6 +14,8 @@
         <path d="M3.204 5.757a.75.75 0 0 1 1.06 0L8 9.493l3.736-3.736a.75.75 0 1 1 1.06 1.06l-4.266 4.267a.75.75 0 0 1-1.06 0L3.204 6.817a.75.75 0 0 1 0-1.06z" fill="currentColor"/>
     </svg>`;
 
+    let activeClose = null;
+
     function enhanceSelect(select) {
         if (!select || select.dataset.asEnhanced === 'true') return;
         select.dataset.asEnhanced = 'true';
@@ -132,54 +134,116 @@
             updateFromSelect();
         }
 
+        // Prevent focus from leaving the trigger (or tripping Bootstrap modal focus traps) when interacting with menu
+        menu.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+        });
+
         function open() {
             if (trigger.disabled || wrap.classList.contains('is-open')) return;
 
             // Close any other open dropdowns
-            document.querySelectorAll('.as-custom-select-wrap.is-open').forEach((other) => {
-                if (other !== wrap) other.classList.remove('is-open');
-                const otherTrigger = other.querySelector('.as-custom-select-trigger');
-                if (otherTrigger) otherTrigger.setAttribute('aria-expanded', 'false');
-            });
+            if (activeClose && activeClose !== close) {
+                activeClose();
+            }
 
-            positionMenu();
+            // Portal menu to <body> (or closest <dialog>) so ancestor transforms/filters
+            // inside modals can never offset position: fixed coordinates.
+            const portalHost = wrap.closest('dialog') || document.body;
+            if (menu.parentNode !== portalHost) {
+                portalHost.appendChild(menu);
+            }
 
+            clearTimeout(menu._closeTimer);
+            menu.classList.remove('is-closing');
             wrap.classList.add('is-open');
+            menu.classList.add('is-open');
+            activeClose = close;
+            positionMenu();
+            window.addEventListener('scroll', onViewportChange, true);
+            window.addEventListener('resize', onViewportChange);
             trigger.setAttribute('aria-expanded', 'true');
             focusedIndex = select.selectedIndex;
             updateFocusedOption();
             scrollOptionIntoView(focusedIndex);
         }
 
-        function positionMenu() {
-            const preferAbove = select.dataset.menuPlacement === 'top';
-            if (preferAbove && trigger.getBoundingClientRect().top < 140) {
-                trigger.scrollIntoView({block: 'center', behavior: 'instant'});
-            }
+        function onViewportChange(e) {
+            if (e && e.type === 'scroll' && (e.target === menu || menu.contains(e.target))) return;
+            if (!wrap.classList.contains('is-open')) return;
             const rect = trigger.getBoundingClientRect();
-            let top = 0;
-            let bottom = window.innerHeight;
-            // Scrollable dialogs and panels can clip a menu before it reaches the viewport edge.
-            for (let parent = wrap.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
-                if (getComputedStyle(parent).overflowY === 'visible') continue;
-                const bounds = parent.getBoundingClientRect();
-                const contentTop = bounds.top + parent.clientTop;
-                top = Math.max(top, contentTop);
-                bottom = Math.min(bottom, contentTop + parent.clientHeight);
+            if (rect.bottom < 0 || rect.top > window.innerHeight) {
+                close();
+                return;
             }
-            const spaceBelow = bottom - rect.bottom;
-            const spaceAbove = rect.top - top;
-            const openUpward = preferAbove || (spaceBelow < 286 && spaceAbove > spaceBelow);
-            wrap.classList.toggle('is-open-upward', openUpward);
-            menu.style.setProperty('--as-select-menu-space', Math.max(0, (openUpward ? spaceAbove : spaceBelow) - 6) + 'px');
+            positionMenu();
+        }
+
+        function positionMenu() {
+            // Anchor the floating menu to the trigger in viewport coordinates so it
+            // never expands its container or the page scroll area.
+            menu.style.removeProperty('--as-select-available');
+            const rect = trigger.getBoundingClientRect();
+            const gap = 6;
+            const margin = 8;
+            const viewportHeight = window.innerHeight;
+            const viewportWidth = window.innerWidth;
+
+            const spaceBelow = Math.floor(viewportHeight - rect.bottom - gap - margin);
+            const spaceAbove = Math.floor(rect.top - gap - margin);
+            const naturalHeight = Math.min(280, Math.floor(viewportHeight * 0.42), menu.scrollHeight + 2);
+            const openUpward = spaceBelow < naturalHeight && spaceAbove > spaceBelow;
+
+            const width = rect.width;
+            const left = Math.max(margin, Math.min(rect.left, viewportWidth - width - margin));
+            menu.style.left = left + 'px';
+            menu.style.width = width + 'px';
+            menu.style.right = 'auto';
+
+            menu.dataset.placement = openUpward ? 'top' : 'bottom';
+            if (openUpward) {
+                menu.style.top = 'auto';
+                menu.style.bottom = (viewportHeight - rect.top + gap) + 'px';
+                menu.style.setProperty('--as-select-available', Math.max(0, spaceAbove) + 'px');
+            } else {
+                menu.style.top = (rect.bottom + gap) + 'px';
+                menu.style.bottom = 'auto';
+                menu.style.setProperty('--as-select-available', Math.max(0, spaceBelow) + 'px');
+            }
         }
 
         function close() {
             if (!wrap.classList.contains('is-open')) return;
             wrap.classList.remove('is-open');
+            if (activeClose === close) activeClose = null;
+            window.removeEventListener('scroll', onViewportChange, true);
+            window.removeEventListener('resize', onViewportChange);
             trigger.setAttribute('aria-expanded', 'false');
             focusedIndex = -1;
             clearFocusedOption();
+
+            const finalizeClose = () => {
+                if (wrap.classList.contains('is-open')) return;
+                menu.classList.remove('is-open', 'is-closing');
+                if (menu.parentNode !== wrap) {
+                    wrap.appendChild(menu);
+                }
+                menu.style.removeProperty('top');
+                menu.style.removeProperty('bottom');
+                menu.style.removeProperty('left');
+                menu.style.removeProperty('right');
+                menu.style.removeProperty('width');
+                menu.style.removeProperty('--as-select-available');
+            };
+
+            const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            if (reducedMotion || !menu.classList.contains('is-open')) {
+                finalizeClose();
+                return;
+            }
+            menu.classList.add('is-closing');
+            clearTimeout(menu._closeTimer);
+            menu._closeTimer = setTimeout(finalizeClose, 140);
         }
 
         function toggle() {
@@ -286,7 +350,7 @@
 
         // Global click outside to dismiss
         document.addEventListener('click', (e) => {
-            if (!wrap.contains(e.target)) {
+            if (!wrap.contains(e.target) && !menu.contains(e.target)) {
                 close();
             }
         });
@@ -387,4 +451,86 @@
 
     window.enhanceSelect = enhanceSelect;
     window.initCustomSelects = initAll;
+
+    // Smooth, consistent height + opacity open/close animation for all <details> accordions
+    const ACCORDION_EASING = 'cubic-bezier(0.16, 1, 0.3, 1)';
+    document.addEventListener('click', (e) => {
+        const summary = e.target.closest('details > summary');
+        if (!summary) return;
+        const details = summary.parentElement;
+        if (!details || details.tagName !== 'DETAILS') return;
+        if (e.target.closest('a, button, input, select, textarea') && e.target.closest('a, button, input, select, textarea') !== summary) {
+            return;
+        }
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || typeof details.animate !== 'function') {
+            return;
+        }
+
+        e.preventDefault();
+        if (details._anim) {
+            details._anim.cancel();
+            details._anim = null;
+        }
+
+        const isClosing = details.open && !details._closing;
+        const cs = getComputedStyle(details);
+        const chromeHeight =
+            summary.getBoundingClientRect().height +
+            parseFloat(cs.paddingTop) +
+            parseFloat(cs.paddingBottom) +
+            parseFloat(cs.borderTopWidth) +
+            parseFloat(cs.borderBottomWidth);
+
+        const contentEls = [...details.children].filter((el) => el !== summary);
+
+        if (isClosing) {
+            details._closing = true;
+            const startHeight = details.offsetHeight;
+            details.style.overflow = 'hidden';
+            contentEls.forEach((el) => {
+                el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: 'ease-out', fill: 'forwards' });
+            });
+            const anim = details.animate(
+                [{ height: startHeight + 'px' }, { height: chromeHeight + 'px' }],
+                { duration: 240, easing: ACCORDION_EASING }
+            );
+            details._anim = anim;
+            anim.onfinish = () => {
+                details.open = false;
+                details._closing = false;
+                details._anim = null;
+                details.style.overflow = '';
+                contentEls.forEach((el) => el.getAnimations().forEach((a) => a.cancel()));
+            };
+            anim.oncancel = () => {
+                details._closing = false;
+                details.style.overflow = '';
+                contentEls.forEach((el) => el.getAnimations().forEach((a) => a.cancel()));
+            };
+        } else {
+            details._closing = false;
+            const startHeight = details.offsetHeight;
+            details.style.overflow = 'hidden';
+            details.open = true;
+            const endHeight = details.offsetHeight;
+            contentEls.forEach((el) => {
+                el.animate(
+                    [{ opacity: 0, transform: 'translateY(-4px)' }, { opacity: 1, transform: 'none' }],
+                    { duration: 220, easing: ACCORDION_EASING }
+                );
+            });
+            const anim = details.animate(
+                [{ height: startHeight + 'px' }, { height: endHeight + 'px' }],
+                { duration: 260, easing: ACCORDION_EASING }
+            );
+            details._anim = anim;
+            anim.onfinish = () => {
+                details._anim = null;
+                details.style.overflow = '';
+            };
+            anim.oncancel = () => {
+                details.style.overflow = '';
+            };
+        }
+    });
 })();

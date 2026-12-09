@@ -100,12 +100,56 @@ document.addEventListener('DOMContentLoaded', () => {
         return count + (count === 1 ? ' catalog' : ' catalogs');
     }
 
+    function updateTitleExample() {
+        const examples = {
+            english: ['Attack on Titan', 'en'],
+            romaji: ['Shingeki no Kyojin', 'ja-Latn'],
+            japanese: ['進撃の巨人', 'ja'],
+        };
+        const [title, language] = examples[radio('setup-title-language')] || examples.english;
+        const example = document.getElementById('setup-title-example');
+        if (!example) return;
+        example.lang = language;
+        example.textContent = title;
+    }
+
+    function updateSaveButton() {
+        const dest = view.querySelector('input[name="setup-destination"]:checked');
+        apply.textContent = dest?.dataset.cta || 'Save setup';
+    }
+
+    function updateRecap() {
+        const container = document.getElementById('setup-recap-pills');
+        if (!container) return;
+        const titleLabels = {english: 'English', romaji: 'Romaji', japanese: 'Japanese'};
+        const selectedTitle = titleLabels[radio('setup-title-language')] || 'English';
+        const selectedMeta = metadata.selectedOptions[0]?.textContent?.trim() || 'English';
+        const items = [
+            ['Lineup', lineup().label],
+            ['Titles', selectedTitle],
+            ['Synopses', selectedMeta],
+        ];
+        container.replaceChildren(...items.map(([k, v]) => {
+            const pill = document.createElement('span');
+            pill.className = 'as-setup-recap-pill';
+            const keyEl = document.createElement('span');
+            keyEl.className = 'as-setup-recap-key';
+            keyEl.textContent = k;
+            const valEl = document.createElement('strong');
+            valEl.textContent = v;
+            pill.append(keyEl, valEl);
+            return pill;
+        }));
+    }
+
     function updateSummary() {
         const count = catalogCount(selection().length);
         summary.textContent = lineup().label + ' · ' + count;
         document.getElementById('setup-preview-total').textContent = lineup().id === 'current'
             ? count + '. Turn catalogs on or off. Your catalog order stays the same.'
             : count + '. Switch off any catalogs you don’t want.';
+        updateSaveButton();
+        updateRecap();
     }
 
     function setFeedback(message, signInUrl) {
@@ -127,17 +171,31 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function showPreview() {
         const sections = new Map();
+        const countBadges = new Map();
         groups.replaceChildren();
         const {id, rows} = lineup();
+        function refreshGroupCount(groupName) {
+            const badge = countBadges.get(groupName);
+            if (!badge) return;
+            const enabled = rows.filter(r => r.group === groupName && rowEnabled(r, id === 'current')).length;
+            const total = rows.filter(r => r.group === groupName).length;
+            badge.textContent = enabled === total ? String(total) : enabled + ' / ' + total;
+        }
         for (const row of rows) {
             if (!sections.has(row.group)) {
                 const section = document.createElement('section');
                 section.className = 'as-card';
                 const heading = document.createElement('h3');
-                heading.textContent = row.group;
+                heading.className = 'as-setup-group-head';
+                const headingText = document.createElement('span');
+                headingText.textContent = row.group;
+                const badge = document.createElement('span');
+                badge.className = 'as-setup-group-count';
+                heading.append(headingText, badge);
                 section.append(heading);
                 groups.append(section);
                 sections.set(row.group, section);
+                countBadges.set(row.group, badge);
             }
             const label = document.createElement('label');
             label.className = 'as-setup-preview-row form-switch';
@@ -152,11 +210,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (id === 'current') currentChoices.set(row.id, toggle.checked);
                 else if (toggle.checked) disabledRows.delete(row.id);
                 else disabledRows.add(row.id);
+                refreshGroupCount(row.group);
                 updateSummary();
             });
             label.append(title, toggle);
             sections.get(row.group).append(label);
         }
+        for (const groupName of countBadges.keys()) refreshGroupCount(groupName);
         setStep(true);
     }
 
@@ -198,6 +258,11 @@ document.addEventListener('DOMContentLoaded', () => {
             ? 'Choose the anime rows you want to see in your app.'
             : 'Keep your current catalogs or review what a preset would change.';
         document.getElementById('setup-keep-lineup').hidden = initial;
+        const keepCount = document.getElementById('setup-keep-count');
+        if (keepCount) {
+            const activeCount = currentRows.filter(row => row.checkbox.checked).length;
+            keepCount.textContent = catalogCount(activeCount) + ' · unchanged';
+        }
         view.querySelector('input[name="setup-destination"][value="default"]').checked = true;
         metadata.value = form.elements.metadata_language.value;
         view.querySelectorAll('input[name="setup-lineup"]').forEach(input => {
@@ -227,6 +292,7 @@ document.addEventListener('DOMContentLoaded', () => {
             });
             disabledRows = new Set(draft.disabledRows);
         }
+        updateTitleExample();
         if (showReview) showPreview();
         else setStep(false, push);
     }
@@ -271,9 +337,14 @@ document.addEventListener('DOMContentLoaded', () => {
             updateSummary();
         });
     });
-    view.addEventListener('change', () => rememberSetup());
+    view.addEventListener('change', event => {
+        if (event.target.name === 'setup-title-language') updateTitleExample();
+        if (event.target.name === 'setup-destination') updateSaveButton();
+        rememberSetup();
+    });
     next.addEventListener('click', showPreview);
     back.addEventListener('click', () => setStep(false));
+    document.getElementById('setup-recap-edit')?.addEventListener('click', () => setStep(false));
     skip.addEventListener('click', () => close('accounts'));
     apply.addEventListener('click', () => {
         if (undoSave || form.dataset.saving === 'true') return;

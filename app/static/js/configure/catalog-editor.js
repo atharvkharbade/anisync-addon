@@ -97,17 +97,68 @@ function initCatalogEditor(list, updateOrder) {
 
 document.addEventListener('DOMContentLoaded', () => {
     for (const picker of document.querySelectorAll('.as-exclusion-picker')) {
+        const trigger = picker.querySelector('.as-exclusion-trigger');
+        const dialog = picker.querySelector('.as-exclusion-dialog');
         const summary = picker.querySelector('.as-exclusion-selection');
         const count = picker.querySelector('.as-exclusion-count');
+        const dialogCount = picker.querySelector('.as-exclusion-dialog-count');
         const options = picker.querySelector('.as-exclusion-options');
         const checkboxes = [...options.querySelectorAll('input[type="checkbox"]')];
         const search = picker.querySelector('.as-exclusion-search');
+        const clearBtn = picker.querySelector('.as-exclusion-clear');
+        const closeBtn = picker.querySelector('.as-exclusion-close');
+        const doneBtn = picker.querySelector('.as-exclusion-done');
 
-        options.addEventListener('change', () => {
+        function syncSelection() {
             const selected = checkboxes.filter(input => input.checked).map(input => input.value);
+            const label = selected.length + ' selected';
             summary.textContent = selected.length ? selected.join(', ') : picker.dataset.emptyLabel;
-            count.textContent = selected.length + ' selected';
+            count.textContent = label;
             count.hidden = selected.length === 0;
+            if (dialogCount) {
+                dialogCount.textContent = label;
+                dialogCount.hidden = selected.length === 0;
+            }
+            if (clearBtn) clearBtn.hidden = selected.length === 0;
+        }
+
+        function openDialog() {
+            if (!dialog || dialog.open) return;
+            dialog.showModal();
+            if (search) {
+                search.value = '';
+                search.dispatchEvent(new Event('input'));
+                requestAnimationFrame(() => search.focus());
+            } else {
+                dialog.querySelector('h2[tabindex="-1"]')?.focus({ preventScroll: true });
+            }
+        }
+
+        function closeDialog() {
+            if (dialog?.open) dialog.close();
+        }
+
+        trigger?.addEventListener('click', openDialog);
+        closeBtn?.addEventListener('click', closeDialog);
+        doneBtn?.addEventListener('click', closeDialog);
+        dialog?.addEventListener('click', (e) => {
+            if (e.target === dialog) closeDialog();
+        });
+
+        options.addEventListener('change', syncSelection);
+
+        clearBtn?.addEventListener('click', () => {
+            let changed = false;
+            for (const input of checkboxes) {
+                if (input.checked) {
+                    input.checked = false;
+                    changed = true;
+                }
+            }
+            if (changed) {
+                syncSelection();
+                options.dispatchEvent(new Event('change', { bubbles: true }));
+            }
         });
 
         if (search) {

@@ -13,12 +13,12 @@
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" rel="stylesheet">
     <style>
-        body { background-color: #0d0d0d; color: #e0e0e0; min-height: 100vh; font-size: var(--as-text-base); line-height: 1.5; }
+        body { background-color: var(--as-bg); color: #e0e0e0; min-height: 100vh; font-size: var(--as-text-base); line-height: 1.5; }
         .navbar-brand { font-weight: 700; letter-spacing: 0.03em; font-size: var(--as-text-lg); }
         .github-link { color: #a1a1aa; transition: color 0.2s ease, background-color 0.2s ease, border-color 0.2s ease; text-decoration: none; font-weight: 500; font-size: var(--as-text-sm); }
         .github-link:hover { color: var(--as-fg); }
-        .card-dark { background: #161616; border: 1px solid #2a2a2a; border-radius: 12px; }
-        .manifest-box, .manifest-box:focus, .manifest-box:active { background: #1a1a1a !important; border: 1px solid #333 !important; color: var(--as-fg) !important; font-family: monospace; font-size: var(--as-text-xs); box-shadow: none !important; z-index: 1 !important; }
+        .card-dark { background: var(--as-card); border: 1px solid #2a2a2a; border-radius: 12px; }
+        .manifest-box, .manifest-box:focus, .manifest-box:active { background: var(--as-muted) !important; border: 1px solid #333 !important; color: var(--as-fg) !important; font-family: monospace; font-size: var(--as-text-xs); box-shadow: none !important; z-index: 1 !important; }
         .input-group > .btn { position: relative; z-index: 2 !important; }
         footer { border-top: 1px solid #1e1e1e; color: #555; font-size: var(--as-text-sm); }
         .flash-wrap { margin-top: 15px; }
@@ -45,7 +45,7 @@
         .custom-toast {
             min-width: 220px;
             max-width: 440px;
-            background: rgba(18, 18, 20, 0.88);
+            background: var(--as-popover);
             border: 1px solid rgba(255, 255, 255, 0.14);
             border-radius: 10px;
             padding: 10px 18px;
@@ -137,7 +137,7 @@
 </head>
 <body>
 {% if session.get('user') %}
-    <nav class="navbar navbar-dark py-2.5 px-3 px-sm-4" style="background:#111;border-bottom:1px solid #222;">
+    <nav class="navbar navbar-dark py-2.5 px-3 px-sm-4" style="border-bottom:1px solid var(--as-hairline);">
         <div class="container-fluid d-flex align-items-center justify-content-between p-0">
             <a class="navbar-brand d-flex align-items-center" href="/">
                 <img src="{{ static_asset('img/logo.png') }}" width="24" height="24" alt="AniSync Logo" class="me-2" style="object-fit: contain;">
@@ -224,7 +224,7 @@
                 </a>
                 <span aria-hidden="true" style="color: var(--as-subtle-fg); font-size: var(--as-text-xs);">•</span>
                 <button type="button" class="kofi-footer-link d-inline-flex align-items-center gap-2" data-bs-toggle="modal" data-bs-target="#supportModal">
-                    <i class="fa-solid fa-mug-hot fs-6" style="color: var(--as-muted-fg);"></i><span>Ko-fi</span>
+                    <i class="fa-solid fa-mug-hot fs-6" style="color: var(--as-muted-fg);"></i><span>Support</span>
                 </button>
                 <span aria-hidden="true" style="color: var(--as-subtle-fg); font-size: var(--as-text-xs);">•</span>
                 <a href="https://github.com/atharvkharbade/anisync-addon/issues" target="_blank" rel="noopener noreferrer" class="github-link d-inline-flex align-items-center gap-2">
@@ -325,8 +325,20 @@
                         out += '<ul class="ps-3 mb-2 d-flex flex-column gap-1.5" style="line-height: 1.6;">';
                         inList = true;
                     }
-                    let itemText = formatMarkdownInline(trimmed.replace(/^[\*\-]\s*/, ''));
-                    out += `<li class="text-secondary small" style="color: #94a3b8 !important;">${itemText}</li>`;
+                    // Strip trailing commit/PR hash citations like ([9d072fe](...), [#30](...)) or (9d072fe, #30)
+                    const cleanBullet = trimmed
+                        .replace(/^[\*\-]\s*/, '')
+                        .replace(/\s*\((?:(?:\[?(?:#\d+|[0-9a-f]{7,40})\]?(?:\([^)]*\))?)(?:,\s*)?)+\)\s*$/i, '');
+                    let itemText = formatMarkdownInline(cleanBullet);
+                    out += `<li class="text-secondary small" style="color: #a1a1aa !important;">${itemText}</li>`;
+                    return;
+                }
+
+                // Blockquotes (> Tip: ...)
+                if (trimmed.startsWith('> ')) {
+                    if (inList) { out += '</ul>'; inList = false; }
+                    let quoteText = formatMarkdownInline(trimmed.replace(/^>\s*/, ''));
+                    out += `<div class="as-release-tip">${quoteText}</div>`;
                     return;
                 }
 

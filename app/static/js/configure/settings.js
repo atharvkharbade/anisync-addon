@@ -73,6 +73,11 @@
             const rpdbContainer = document.getElementById("rpdb-key-container");
             const topContainer = document.getElementById("top-poster-container");
 
+            const customUrls = document.getElementById("custom-image-urls");
+            if (customUrls) {
+                customUrls.hidden = val !== "custom";
+                if (!customUrls.hidden) customUrls.open = true;
+            }
             if (rpdbContainer) rpdbContainer.classList.toggle("d-none", val !== "rpdb");
             if (topContainer) topContainer.classList.toggle("d-none", val !== "top_poster");
             if (typeof updatePosterArtSectionAvailability === "function") updatePosterArtSectionAvailability();
@@ -82,28 +87,6 @@
             }
         }
         syncPosterProviderFields();
-
-        // A Poster URL in Custom image URLs replaces Poster art, so the dropdown follows it.
-        const customPosterInput = document.getElementById("custom_poster_pattern");
-        const posterProviderSelect = document.getElementById("poster_provider");
-        let providerBeforeCustomPoster = posterProviderSelect && posterProviderSelect.value !== "custom"
-            ? posterProviderSelect.value : "none";
-        function syncCustomPosterProvider() {
-            if (!customPosterInput || !posterProviderSelect) return;
-            const hasPattern = customPosterInput.value.trim().length > 0;
-            const isCustom = posterProviderSelect.value === "custom";
-            if (hasPattern === isCustom) return;
-            if (hasPattern) {
-                providerBeforeCustomPoster = posterProviderSelect.value;
-                posterProviderSelect.value = "custom";
-            } else {
-                posterProviderSelect.value = providerBeforeCustomPoster;
-            }
-            posterProviderSelect.disabled = hasPattern;
-            document.getElementById("poster-provider-custom-note")?.classList.toggle("d-none", !hasPattern);
-            syncPosterProviderFields();
-        }
-        customPosterInput?.addEventListener("input", syncCustomPosterProvider);
 
         let posterArtInputDebounceTimer = null;
         ['rpdb_api_key', 'top_poster_key', 'custom_poster_pattern'].forEach(id => {

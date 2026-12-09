@@ -110,39 +110,43 @@
                         </div>
                     </div>
                     {% endif %}
-                    <fieldset id="{{ provider }}-credentials"{% if stremio_web %} class="mt-3" hidden disabled{% endif %}>
-                        <legend class="{{ 'fs-6 fw-semibold' if grant and not grant.expired else 'visually-hidden' }}">
-                            {{ 'Reconnect ' ~ label if grant else label ~ ' credentials' }}
-                        </legend>
-                        {% if not stremio_web %}
-                        <p class="as-row-help mb-3">
-                            {% if provider == 'stremio' %}
-                            Your Stremio password is stored encrypted so your connection can renew automatically.
-                            {% else %}
-                            Your password goes directly to Nuvio. An encrypted refresh token keeps your connection active.
-                            {% endif %}
-                        </p>
-                        {% endif %}
-                        <div id="{{ provider }}-email-login">
-                            <label for="{{ provider }}-email">Email</label>
-                            <input class="form-control as-input mb-3" id="{{ provider }}-email" type="email" autocomplete="username" maxlength="320" required>
-                            <label for="{{ provider }}-password">Password</label>
-                            <div class="as-password-field">
-                                <input class="form-control as-input" id="{{ provider }}-password" type="password" autocomplete="current-password" maxlength="4096" required>
-                                <button type="button" class="as-password-toggle" aria-label="Show password" title="Show password">
-                                    <i class="fa-regular fa-eye" aria-hidden="true"></i>
-                                </button>
-                            </div>
+                    <div class="as-auth-collapse" id="{{ provider }}-credentials-wrap" data-open="{{ 'false' if stremio_web else 'true' }}">
+                        <div class="as-auth-collapse-inner">
+                            <fieldset id="{{ provider }}-credentials"{% if stremio_web %} class="mt-3" disabled{% endif %}>
+                                <legend class="{{ 'fs-6 fw-semibold' if grant and not grant.expired else 'visually-hidden' }}">
+                                    {{ 'Reconnect ' ~ label if grant else label ~ ' credentials' }}
+                                </legend>
+                                {% if not stremio_web %}
+                                <p class="as-row-help mb-3">
+                                    {% if provider == 'stremio' %}
+                                    Your Stremio password is stored encrypted so your connection can renew automatically.
+                                    {% else %}
+                                    Your password goes directly to Nuvio. An encrypted refresh token keeps your connection active.
+                                    {% endif %}
+                                </p>
+                                {% endif %}
+                                <div id="{{ provider }}-email-login">
+                                    <label for="{{ provider }}-email">Email</label>
+                                    <input class="form-control as-input mb-3" id="{{ provider }}-email" type="email" autocomplete="username" maxlength="320" required>
+                                    <label for="{{ provider }}-password">Password</label>
+                                    <div class="as-password-field">
+                                        <input class="form-control as-input" id="{{ provider }}-password" type="password" autocomplete="current-password" maxlength="4096" required>
+                                        <button type="button" class="as-password-toggle" aria-label="Show password" title="Show password">
+                                            <i class="fa-regular fa-eye" aria-hidden="true"></i>
+                                        </button>
+                                    </div>
+                                </div>
+                                <div class="as-auth-actions">
+                                    <button class="as-btn" type="button" data-bs-dismiss="modal">Cancel</button>
+                                    <button class="as-btn as-btn--connect" type="submit">{{ 'Reconnect' if grant else 'Connect' }}</button>
+                                </div>
+                            </fieldset>
                         </div>
-                        <div class="as-auth-actions">
-                            <button class="as-btn" type="button" data-bs-dismiss="modal">Cancel</button>
-                            <button class="as-btn as-btn--connect" type="submit">{{ 'Reconnect' if grant else 'Connect' }}</button>
-                        </div>
-                    </fieldset>
+                    </div>
                     <fieldset id="{{ provider }}-profile-picker" hidden disabled>
                         <legend class="fs-6 fw-semibold">Choose a {{ label }} profile</legend>
                         <label for="{{ provider }}-profile">Profile</label>
-                        <select class="form-control as-input as-auth-profile" id="{{ provider }}-profile" required></select>
+                        <select class="form-select as-select as-auth-profile" id="{{ provider }}-profile" required></select>
                         {% if provider == 'stremio' %}
                         <div id="stremio-pin-row" hidden>
                             <label for="stremio-pin">Profile PIN</label>
@@ -249,6 +253,7 @@
         if (!form) return;
         const report = (value) => { get(provider + '-status').textContent = value; };
         const credentials = get(provider + '-credentials');
+        const credentialsWrap = get(provider + '-credentials-wrap');
         const picker = get(provider + '-profile-picker');
         const profile = get(provider + '-profile');
         const password = get(provider + '-password');
@@ -263,7 +268,12 @@
         let passwordOpen = !passwordToggle;
         function showPicker(show) {
             if (stremioOptions) stremioOptions.hidden = show;
-            credentials.hidden = credentials.disabled = show || !passwordOpen;
+            if (credentialsWrap) {
+                credentialsWrap.hidden = show;
+                credentialsWrap.dataset.open = String(!show && passwordOpen);
+                credentialsWrap.inert = show || !passwordOpen;
+            }
+            credentials.disabled = show || !passwordOpen;
             picker.hidden = picker.disabled = !show;
         }
         function setPasswordOpen(open) {
@@ -271,6 +281,12 @@
             passwordToggle?.setAttribute('aria-expanded', String(open));
             if (!open) credentials.dispatchEvent(new Event('auth:reset-secrets', {bubbles: true}));
             showPicker(false);
+        }
+        function focusProfile() {
+            requestAnimationFrame(() => {
+                const trigger = profile.parentElement.querySelector('.as-custom-select-trigger');
+                (trigger || profile).focus();
+            });
         }
         function setProfiles(rows, makeOption) {
             profile.replaceChildren();
@@ -283,7 +299,7 @@
             if (!firstAvailable) throw new Error('No available profiles.');
             profile.value = firstAvailable.value;
             showPicker(true);
-            profile.focus();
+            focusProfile();
         }
         function updatePin() {
             const ask = profile.selectedOptions[0]?.dataset.pin === 'true';
@@ -350,7 +366,8 @@
 
                 const dialog = bootstrap.Modal.getOrCreateInstance(modal);
                 modal.addEventListener('shown.bs.modal', () => {
-                    (picker.hidden ? (passwordOpen ? get(provider + '-email') : webButton) : profile)?.focus();
+                    if (picker.hidden) (passwordOpen ? get(provider + '-email') : webButton)?.focus();
+                    else focusProfile();
                 }, {once: true});
                 dialog.show();
                 setBusy(form, true);

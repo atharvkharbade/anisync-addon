@@ -23,7 +23,7 @@ async def get_mal_recommendations_for_id(token: str | None, mal_id: str) -> list
         }
         headers = {"Authorization": f"Bearer {token}"}
         try:
-            resp = await client.get(url, params=params, headers=headers, timeout=10)
+            resp = await client.get(url, params=params, headers=headers, timeout=10, follow_redirects=True)
             if resp.status_code == 200:
                 items = resp.json().get("recommendations", [])
                 complete = True
@@ -73,8 +73,8 @@ async def get_anilist_seed_rows(token: str | None, anilist_ids: list[int]) -> di
     ids = list(dict.fromkeys(int(aid) for aid in anilist_ids))
     cached = cached_seed_rows([f"anilist:{aid}" for aid in ids])
     missing = [aid for aid in ids if f"anilist:{aid}" not in cached]
-    for start in range(0, len(missing), 15):
-        fresh = await _fetch_anilist_seed_batch(token, missing[start:start + 15])
+    for start in range(0, len(missing), 8):
+        fresh = await _fetch_anilist_seed_batch(token, missing[start:start + 8])
         by_key = {f"anilist:{aid}": items for aid, items in fresh.items()}
         save_seed_rows(by_key)
         cached.update(by_key)

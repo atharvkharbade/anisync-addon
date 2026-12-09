@@ -12,16 +12,15 @@
                         {% set current_provider = user.get('poster_provider', 'none') %}
                         {% set custom_poster = current_provider == 'custom' %}
                         {% call field_row('poster_provider', 'Poster art', 'Custom posters with ratings. Compare them in the preview.') %}
-                        <select class="form-select as-select mb-2" id="poster_provider" name="poster_provider" aria-label="Poster art"{% if custom_poster %} disabled{% endif %}>
+                        <select class="form-select as-select mb-2" id="poster_provider" name="poster_provider" aria-label="Poster art">
                             {% if current_provider not in ('none', 'rpdb', 'top_poster', 'custom') %}
                             <option value="{{ current_provider }}" selected hidden>{{ current_provider }}</option>
                             {% endif %}
                             {% for value, title in [('none', 'Default'), ('rpdb', 'Rating Poster DB (RPDB)'), ('top_poster', 'TOP Posters')] %}
                             <option value="{{ value }}"{% if value == current_provider %} selected{% endif %}>{{ title }}</option>
                             {% endfor %}
-                            <option value="custom" hidden{% if custom_poster %} selected{% endif %}>Your Poster URL</option>
+                            <option value="custom"{% if custom_poster %} selected{% endif %}>Custom</option>
                         </select>
-                        <span id="poster-provider-custom-note" class="as-row-help d-block{% if not custom_poster %} d-none{% endif %}">Your Poster URL in Custom image URLs is used. Clear it to pick one here.</span>
                         {% endcall %}
                         {% if not user.get('is_guest') %}
                         {{ preference_switch('enable_new_episodes_badge', 'New-episode badge', 'Mark posters with new episodes you haven’t watched.', new_episode_badge_enabled) }}
@@ -110,14 +109,13 @@
                         </div>
 
                     </div>
-                    {% set any_pattern = custom_poster or user.get('custom_background_pattern') or user.get('custom_landscape_pattern') or user.get('custom_logo_pattern') or user.get('custom_thumbnail_pattern') %}
-                    <details class="as-advanced mt-3" id="custom-image-urls"{% if any_pattern %} open{% endif %}>
+                    <details class="as-advanced mt-3" id="custom-image-urls" open{% if not custom_poster %} hidden{% endif %}>
                         <summary>Custom image URLs</summary>
-                        <p class="as-row-help mt-2">Use your own image URLs. A Poster URL replaces Poster art. If a placeholder has no value for a title, normal art is used.</p>
+                        <p class="as-row-help mt-2">Use your own image URLs. If a placeholder has no value for a title, normal art is used.</p>
                         <div class="mb-3">
                             <label for="custom_poster_pattern">Poster</label>
                             <input type="text" inputmode="url" id="custom_poster_pattern" name="custom_poster_pattern" class="form-control as-input"
-                                maxlength="500" value="{{ (user.get('custom_poster_pattern') or '') if custom_poster else '' }}" placeholder="https://example.com/poster/{imdb_id}.jpg">
+                                maxlength="500" value="{{ user.get('custom_poster_pattern') or '' }}" placeholder="https://example.com/poster/{imdb_id}.jpg">
                         </div>
                         {% for field, label, example in [
                             ('custom_background_pattern', 'Background', 'https://example.com/background/{kitsu_id}.jpg'),
@@ -131,13 +129,91 @@
                                 maxlength="500" value="{{ user.get(field, '') or '' }}" placeholder="{{ example }}">
                         </div>
                         {% endfor %}
-                        <p class="as-row-help mb-1"><code>{kitsu_id}</code>, <code>{mal_id}</code>, <code>{anilist_id}</code>, <code>{simkl_id}</code> identify the anime entry.</p>
-                        <p class="as-row-help mb-1"><code>{imdb_id}</code>, <code>{tmdb_id}</code>, <code>{tvdb_id}</code> identify the mapped title.</p>
-                        <p class="as-row-help mb-1"><code>{season}</code> is the TVDB season.</p>
-                        <p class="as-row-help mb-1"><code>{episode}</code> is the episode within that TVDB season.</p>
-                        <p class="as-row-help mb-1"><code>{absolute_episode}</code> is the series-wide episode number.</p>
-                        <p class="as-row-help mb-1"><code>{entry_episode}</code> is the episode within this anime entry. Episode placeholders only work in thumbnail patterns.</p>
-                        <p class="as-row-help mb-0">Poster only: <code>{id}</code> is the first anime ID available. <code>{shape}</code> is <code>poster</code> or <code>landscape</code>, and <code>{endpoint}</code> is <code>poster-default</code> or <code>backdrop-default</code>. Landscape rows use the Poster URL only if it has one of these; otherwise they use the Landscape URL or the normal banner.</p>
+                        <details class="as-placeholder-help">
+                            <summary>
+                                <span>Available placeholders</span>
+                                <span class="as-placeholder-summary-meta">
+                                    <span class="as-placeholder-hint">Tap to copy</span>
+                                    <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+                                </span>
+                            </summary>
+                            <div class="as-placeholder-body">
+                                <div class="as-placeholder-group">
+                                    <p class="as-placeholder-group-title">Anime entry IDs</p>
+                                    <div class="as-token-grid">
+                                        {% for tok in ['{kitsu_id}', '{mal_id}', '{anilist_id}', '{simkl_id}'] %}
+                                        <button type="button" class="as-token-chip" data-copy-token="{{ tok }}">{{ tok }}</button>
+                                        {% endfor %}
+                                    </div>
+                                </div>
+                                <div class="as-placeholder-group">
+                                    <p class="as-placeholder-group-title">Mapped title IDs</p>
+                                    <div class="as-token-grid">
+                                        {% for tok in ['{imdb_id}', '{tmdb_id}', '{tvdb_id}'] %}
+                                        <button type="button" class="as-token-chip" data-copy-token="{{ tok }}">{{ tok }}</button>
+                                        {% endfor %}
+                                    </div>
+                                </div>
+                                <div class="as-placeholder-group">
+                                    <p class="as-placeholder-group-title">Episodes <span class="as-placeholder-tag">Thumbnails only</span></p>
+                                    <div class="as-token-list">
+                                        <div class="as-token-row">
+                                            <button type="button" class="as-token-chip" data-copy-token="{season}">{season}</button>
+                                            <span>TVDB season</span>
+                                        </div>
+                                        <div class="as-token-row">
+                                            <button type="button" class="as-token-chip" data-copy-token="{episode}">{episode}</button>
+                                            <span>Episode in that TVDB season</span>
+                                        </div>
+                                        <div class="as-token-row">
+                                            <button type="button" class="as-token-chip" data-copy-token="{absolute_episode}">{absolute_episode}</button>
+                                            <span>Series-wide episode number</span>
+                                        </div>
+                                        <div class="as-token-row">
+                                            <button type="button" class="as-token-chip" data-copy-token="{entry_episode}">{entry_episode}</button>
+                                            <span>Episode within this anime entry</span>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="as-placeholder-group">
+                                    <p class="as-placeholder-group-title">Poster URL <span class="as-placeholder-tag">Poster only</span></p>
+                                    <div class="as-token-list">
+                                        <div class="as-token-row">
+                                            <button type="button" class="as-token-chip" data-copy-token="{id}">{id}</button>
+                                            <span>First available anime ID</span>
+                                        </div>
+                                        <div class="as-token-row">
+                                            <button type="button" class="as-token-chip" data-copy-token="{shape}">{shape}</button>
+                                            <span><code>poster</code> or <code>landscape</code></span>
+                                        </div>
+                                        <div class="as-token-row">
+                                            <button type="button" class="as-token-chip" data-copy-token="{endpoint}">{endpoint}</button>
+                                            <span><code>poster-default</code> or <code>backdrop-default</code></span>
+                                        </div>
+                                    </div>
+                                    <p class="as-placeholder-note">Landscape rows use the Poster URL only if it contains <code>{shape}</code> or <code>{endpoint}</code>; otherwise they use the Landscape URL or default banner.</p>
+                                </div>
+                            </div>
+                        </details>
+                        <script>
+                            document.addEventListener('click', (e) => {
+                                const btn = e.target.closest('[data-copy-token]');
+                                if (!btn) return;
+                                const token = btn.dataset.copyToken;
+                                navigator.clipboard?.writeText(token).then(() => {
+                                    btn.classList.add('is-copied');
+                                    if (typeof showToast === 'function') showToast('Copied ' + token, 'success', 1600);
+                                    clearTimeout(btn._copyTimer);
+                                    btn._copyTimer = setTimeout(() => btn.classList.remove('is-copied'), 900);
+                                }).catch(() => {});
+                            });
+                            document.getElementById('custom_poster_pattern')?.addEventListener('focus', () => {
+                                if (typeof setArtworkPreviewShape === 'function') setArtworkPreviewShape('portrait');
+                            });
+                            document.getElementById('custom_landscape_pattern')?.addEventListener('focus', () => {
+                                if (typeof setArtworkPreviewShape === 'function') setArtworkPreviewShape('landscape');
+                            });
+                        </script>
                     </details>
                 </div>
 
