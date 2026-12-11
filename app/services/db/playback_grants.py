@@ -131,6 +131,34 @@ def owns_account(user: dict, proof) -> bool:
     return False
 
 
+def fallback_proof(user: dict) -> dict | None:
+    """Return a valid ownership proof for any remaining active provider on this account."""
+    if not isinstance(user, dict) or not user.get("uid") or user.get("is_guest"):
+        return None
+    uid = str(user["uid"])
+    for provider, (id_field, token_field) in TRACKER_FIELDS.items():
+        identity = str(user.get(id_field) or "").strip()
+        if user.get(token_field) and identity:
+            candidate = {"uid": uid, "provider": provider, "identity": identity}
+            if owns_account(user, candidate):
+                return candidate
+    kitsu_id = str(user.get("kitsu_user_id") or "").strip()
+    if kitsu_id:
+        candidate = {"uid": uid, "provider": "kitsu", "identity": kitsu_id}
+        if owns_account(user, candidate):
+            return candidate
+    for provider in PROVIDERS:
+        try:
+            grant = grants(provider).find_one({"_id": uid, "login_enabled": True}, {"identity": 1})
+        except Exception:
+            grant = None
+        if isinstance(grant, dict) and grant.get("identity"):
+            candidate = {"uid": uid, "provider": provider, "identity": grant["identity"]}
+            if owns_account(user, candidate):
+                return candidate
+    return None
+
+
 def _new_user(uid: str) -> dict:
     return {
         "uid": uid, "manifest_token": token_urlsafe(24), "allow_legacy_uid": False,

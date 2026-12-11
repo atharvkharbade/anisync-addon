@@ -5,7 +5,7 @@ from quart import flash, make_response, redirect, render_template, request, sess
 from app.api import mal as mal_api
 from app.lib.log import get_logger
 from app.lib.notices import SIGN_IN_TO_LINK, TRACKER_ACCOUNT_CONFLICT
-from app.routes.auth.access import owning_user
+from app.routes.auth.access import owning_user, refresh_proof_after_disconnect
 from app.routes.auth.blueprint import auth_bp
 from app.routes.auth.helpers import (
     TrackerAccountConflict,
@@ -144,6 +144,7 @@ async def disconnect_mal():
             return redirect(url_for("ui.configure"))
         invalidate_user_watchlist_cache(user["uid"])
         if still_connected:
+            refresh_proof_after_disconnect(session, user)
             await flash("Disconnected from MyAnimeList.", "info")
             return redirect(url_for("ui.configure"))
         session.pop("user", None)

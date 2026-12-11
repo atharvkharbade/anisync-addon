@@ -161,15 +161,15 @@ async def select_stremio_profile():
                 user = await stremio.get_user(key)
             if stremio.account_identity(user)[0] != pending["account_id"]:
                 return response(400)
-            if not collection.find_one_and_delete(where):
-                return response(409)
-            session.pop("stremio_attempt_binding", None)
             email = pending.get("email")
             enc_password = pending.get("encrypted_password")
-            return _connect(
+            res = _connect(
                 key, user, profile, pending["local_key"], where["target_uid"], where["signin_uid"],
                 email=email, enc_password=enc_password, profile_pin=pin if pin else None,
             )
+            collection.find_one_and_delete(where)
+            session.pop("stremio_attempt_binding", None)
+            return res
         finally:
             try:
                 release_write_lease(lease_key, owner)

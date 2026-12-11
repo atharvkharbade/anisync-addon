@@ -7,7 +7,14 @@
 {% endmacro %}
 
 <section class="anisync-tab-pane as-section active" id="tab-accounts" aria-labelledby="tab-btn-accounts">
+    <h2 class="as-accounts-subhead">Anime trackers</h2>
     <div class="as-grid-2 as-tracker-grid">
+    {% set tracker_blurbs = {
+        'mal': 'Sync your MyAnimeList library, episodes, and scores.',
+        'anilist': 'Sync your AniList watchlists, custom lists, and activity.',
+        'simkl': 'Sync your Simkl anime list and watch history.',
+        'kitsu': 'Sync your Kitsu anime library and episode progress.',
+    } %}
     {% for id, label, logo, connected, expired, username in [
         ('mal', 'MyAnimeList', '/assets/mal_logo.png', user.get('mal_access_token'), user.get('mal_token_expired'), user.get('name')),
         ('anilist', 'AniList', '/assets/anilist_logo.png', user.get('anilist_token'), user.get('anilist_token_expired'), user.get('anilist_username')),
@@ -37,6 +44,9 @@
                     {% endif %}
                 </div>
             </header>
+            {% if not connected %}
+            <p class="as-row-help as-account-blurb">{{ tracker_blurbs[id] }}</p>
+            {% endif %}
             {% if reconnect %}
             <p class="as-row-help">
                 {% if simkl_reconnect_reason == 'legacy_login' %}Reconnect to upgrade your Simkl sign-in.

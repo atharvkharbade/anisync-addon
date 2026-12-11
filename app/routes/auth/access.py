@@ -1,7 +1,7 @@
 """Authorization shared by the settings page and account integrations."""
 from datetime import UTC, datetime, timedelta
 
-from app.services.db.playback_grants import exact_user, identity_digest, owns_account
+from app.services.db.playback_grants import exact_user, fallback_proof, identity_digest, owns_account
 
 SETTINGS_ATTEMPT = "settings_signin"
 CONFIGURE_STARTER = "configure_starter_uid"
@@ -46,3 +46,17 @@ def settings_target(session_obj) -> str | None:
     if target and target["expires"] > datetime.now(UTC).timestamp():
         return target["uid"]
     return None
+
+
+def refresh_proof_after_disconnect(session_obj, user: dict | None) -> None:
+    """Keep PROOF valid via another remaining provider when one is disconnected."""
+    try:
+        if isinstance(user, dict) and owns_account(user, session_obj.get(PROOF)):
+            return
+        replacement = fallback_proof(user) if isinstance(user, dict) else None
+    except Exception:
+        replacement = None
+    if replacement:
+        session_obj[PROOF] = replacement
+    else:
+        session_obj.pop(PROOF, None)

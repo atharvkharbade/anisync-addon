@@ -7,7 +7,14 @@ from quart import request, session
 
 from app.api.kitsu import origin
 from app.lib.log import get_logger
-from app.routes.auth.access import CONFIGURE_STARTER, PROOF, SETTINGS_ATTEMPT, session_uid, settings_target
+from app.routes.auth.access import (
+    CONFIGURE_STARTER,
+    PROOF,
+    SETTINGS_ATTEMPT,
+    refresh_proof_after_disconnect,
+    session_uid,
+    settings_target,
+)
 from app.routes.auth.kitsu import _consume_attempt
 from app.routes.utils import get_remote_ip
 from app.services.db.kitsu_grants import get_kitsu_grant
@@ -91,10 +98,19 @@ def connection_target(data: dict) -> tuple[str | None, str | None]:
 
 
 def finish_signin(provider: str, identity: str, uid: str, created: bool, enabled: bool) -> None:
+    keep_existing = False
+    if enabled and not created:
+        existing = session.get(PROOF)
+        if isinstance(existing, dict) and existing.get("uid") == uid:
+            try:
+                current_user = exact_user(uid)
+                keep_existing = bool(current_user and owns_account(current_user, existing))
+            except Exception:
+                keep_existing = False
     if hasattr(session, "rotate"):
         session.rotate()
     session["user"] = {"uid": uid}
-    if enabled:
+    if enabled and not keep_existing:
         session[PROOF] = {"uid": uid, "provider": provider, "identity": identity}
     session.pop("install_link_csrf", None)
     session.pop(SETTINGS_ATTEMPT, None)
@@ -110,16 +126,21 @@ def finish_signin(provider: str, identity: str, uid: str, created: bool, enabled
 
 def after_disconnect(uid: str) -> bool:
     user = exact_user(uid) or {}
-    still_connected = (
-        any(user.get(token) for _, token in TRACKER_FIELDS.values()) or has_login(uid)
-        or bool(user and get_kitsu_grant(user, {"_id": 1}))
+    still_connected = bool(
+        user and not user.get("is_guest") and (
+            any(user.get(token) for _, token in TRACKER_FIELDS.values())
+            or has_login(uid)
+            or bool(get_kitsu_grant(user, {"_id": 1}))
+        )
     )
-    if not still_connected:
-        session.pop(PROOF, None)
-        session.pop("user", None)
-        if hasattr(session, "rotate"):
-            session.rotate()
-    return still_connected
+    if still_connected:
+        refresh_proof_after_disconnect(session, user)
+        return True
+    session.pop(PROOF, None)
+    session.pop("user", None)
+    if hasattr(session, "rotate"):
+        session.rotate()
+    return False
 
 
 def refresh_recommendations(uid: str) -> None:

@@ -8,9 +8,16 @@ from quart import flash, redirect, request, session, url_for
 
 from app.api import kitsu as kitsu_api
 from app.lib.log import get_logger
-from app.routes.auth.access import owning_user, settings_target
+from app.routes.auth.access import PROOF, owning_user, refresh_proof_after_disconnect, settings_target
 from app.routes.utils import get_remote_ip
-from app.services.db.kitsu_grants import get_kitsu_grant, grants, invalidate_kitsu_cache, link_kitsu, unlink_kitsu
+from app.services.db.kitsu_grants import (
+    KITSU_USER_FIELDS,
+    get_kitsu_grant,
+    grants,
+    invalidate_kitsu_cache,
+    link_kitsu,
+    unlink_kitsu,
+)
 from app.services.db.playback_grants import has_login
 from config import Config
 
@@ -276,6 +283,9 @@ async def disconnect_kitsu():
         return redirect(url_for("ui.configure"), code=303)
     await flash("Disconnected from Kitsu.", "info")
     if any(user.get(field) for field in ("mal_access_token", "anilist_token", "simkl_access_token")) or has_login(user["uid"]):
+        remaining_user = {k: v for k, v in user.items() if k not in KITSU_USER_FIELDS}
+        refresh_proof_after_disconnect(session, remaining_user)
         return redirect(url_for("ui.configure"), code=303)
+    session.pop(PROOF, None)
     session.pop("user", None)
     return redirect(url_for("ui.index"), code=303)

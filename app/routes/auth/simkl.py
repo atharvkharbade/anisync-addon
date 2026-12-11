@@ -9,7 +9,7 @@ from app.api import simkl as simkl_api
 from app.lib.log import get_logger
 from app.lib.notices import SIGN_IN_TO_LINK, TRACKER_ACCOUNT_CONFLICT
 from app.lib.simkl_credentials import simkl_credentials
-from app.routes.auth.access import owning_user
+from app.routes.auth.access import owning_user, refresh_proof_after_disconnect
 from app.routes.auth.blueprint import auth_bp
 from app.routes.auth.helpers import (
     TrackerAccountConflict,
@@ -174,6 +174,7 @@ async def disconnect_simkl():
         clear_simkl_membership(str(user.get("uid") or user["uid"]))
         invalidate_user_watchlist_cache(user["uid"])
         if still_connected:
+            refresh_proof_after_disconnect(session, user)
             await flash("Disconnected from Simkl.", "info")
             return redirect(url_for("ui.configure"))
         session.pop("user", None)

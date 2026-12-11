@@ -1,10 +1,14 @@
 {% macro watched_controls(provider, grant) %}
 {% set watched_available = provider == 'stremio' or nuvio_watched_sync_available|default(false) %}
 {% if not grant.login_enabled or playback_owner %}
-<label><input class="form-check-input as-switch" role="switch" type="checkbox" id="{{ provider }}-watched"
-              {% if grant.watched_sync_enabled is sameas true %}checked{% endif %}
-              {% if grant.expired or not watched_available %}disabled{% endif %}>
-    Mark watched episodes from my trackers</label>
+<div class="as-row form-check form-switch as-auth-option">
+    <label class="form-check-label" for="{{ provider }}-watched">
+        <strong>Mark watched episodes from my trackers</strong>
+    </label>
+    <input class="form-check-input as-switch" role="switch" type="checkbox" id="{{ provider }}-watched"
+           {% if grant.watched_sync_enabled is sameas true %}checked{% endif %}
+           {% if grant.expired or not watched_available %}disabled{% endif %}>
+</div>
 <button class="as-btn" type="button" id="{{ provider }}-watched-resync"
         {% if grant.expired or not watched_available or grant.watched_sync_enabled is not sameas true %}disabled{% endif %}>
     Re-sync watched episodes
@@ -32,7 +36,51 @@
 
 {% set media_providers = playback_providers|default([('stremio', 'Stremio'), ('nuvio', 'Nuvio')]) %}
 {% if media_providers and not playback_triggers_rendered %}
-<section id="playback-accounts" class="as-playback mb-3" aria-label="Media apps"{% if playback_split %} data-configure-aux="accounts" hidden{% endif %}>
+{% if playback_split %}
+<div id="playback-accounts" class="as-media-apps" aria-label="Media apps" data-configure-aux="accounts" hidden>
+    <h2 class="as-accounts-subhead">Media apps</h2>
+    <div class="as-grid-2 as-media-grid">
+        {% set media_blurbs = {
+            'stremio': 'Sync watch history and keep catalog names updated in Stremio.',
+            'nuvio': 'Install your personalized addon and sync watch history in Nuvio.',
+        } %}
+        {% for provider, label in media_providers %}
+        {% set grant = (playback_grants|default({})).get(provider) %}
+        <article class="as-card as-account-card{% if not grant %} as-account-disconnected{% endif %}" data-provider="{{ provider }}">
+            <header class="as-account-head">
+                {{ media_icon(provider) }}
+                <div>
+                    <h3>{{ label }}</h3>
+                    {% if grant and grant.expired %}
+                    <span class="as-account-status as-account-status--warn">
+                        <i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>
+                        Reconnect required
+                    </span>
+                    {% elif grant %}
+                    <span class="as-account-status as-account-status--ok">
+                        <i class="fa-solid fa-circle-check" aria-hidden="true"></i>
+                        Connected{% if grant.profile_name %} · {{ grant.profile_name }}{% endif %}
+                    </span>
+                    {% else %}
+                    <span class="as-account-status">Not connected</span>
+                    {% endif %}
+                </div>
+            </header>
+            <p class="as-row-help as-account-blurb">{{ media_blurbs.get(provider, '') }}</p>
+            <div class="as-account-actions">
+                <button type="button"
+                        class="as-btn as-playback-trigger{% if not grant or grant.expired %} as-btn--connect{% else %} as-btn--manage{% endif %}"
+                        data-provider="{{ provider }}"
+                        data-bs-toggle="modal" data-bs-target="#{{ provider }}PlaybackModal" aria-haspopup="dialog">
+                    {{ 'Reconnect' if grant and grant.expired else ('Manage' if grant else 'Connect') }}
+                </button>
+            </div>
+        </article>
+        {% endfor %}
+    </div>
+</div>
+{% else %}
+<section id="playback-accounts" class="as-playback mb-3" aria-label="Media apps">
     {% if playback_guest %}<p>Sign in with Stremio or Nuvio to get recommendations.</p>{% endif %}
     {% for provider, label in media_providers %}
     {% set grant = (playback_grants|default({})).get(provider) %}
@@ -48,13 +96,15 @@
         <i class="fa-solid fa-chevron-right as-playback-chevron" aria-hidden="true"></i>
     </button>
     {% endfor %}
-    {% if not playback_split %}{{ watched_notice() }}{% endif %}
+    {{ watched_notice() }}
 </section>
+{% endif %}
 {% endif %}
 
 {% for provider, label in media_providers %}
 {% set grant = (playback_grants|default({})).get(provider) %}
 {% set stremio_web = provider == 'stremio' and not grant and playback_signin_intent != 'settings' %}
+{% set manage_reconnect = grant and not grant.expired %}
 <div class="modal fade as-auth-dialog" id="{{ provider }}PlaybackModal" tabindex="-1"
      aria-labelledby="{{ provider }}PlaybackTitle" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
@@ -71,21 +121,51 @@
                 <form id="{{ provider }}-signin" autocomplete="off">
                     {% if grant %}
                     <div class="as-auth-management">
-                        <p>
-                            {{ grant.profile_name or 'Connected' }}{% if grant.email_hint %} · {{ grant.email_hint }}{% endif %}
-                            {% if grant.expired %}<strong>Reconnect required</strong>{% endif %}
-                            {% if not grant.login_enabled %} · Integration only{% endif %}
-                        </p>
+                        <div class="as-auth-account-card">
+                            <div class="as-auth-account-meta">
+                                <div class="as-auth-account-badges">
+                                    {% if grant.expired %}
+                                    <span class="as-account-status as-account-status--warn">
+                                        <i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>
+                                        Reconnect required
+                                    </span>
+                                    {% else %}
+                                    <span class="as-account-status as-account-status--ok">
+                                        <i class="fa-solid fa-circle-check" aria-hidden="true"></i>
+                                        Connected
+                                    </span>
+                                    {% endif %}
+                                    {% if not grant.login_enabled %}
+                                    <span class="as-auth-chip">Integration only</span>
+                                    {% endif %}
+                                </div>
+                                <p class="as-auth-account-identity">
+                                    {{ grant.profile_name or 'Connected' }}{% if grant.email_hint %} · {{ grant.email_hint }}{% endif %}
+                                </p>
+                            </div>
+                            {% if not grant.login_enabled or playback_owner %}
+                            <button class="as-btn as-btn--danger as-auth-disconnect" type="button" id="{{ provider }}-disconnect">Disconnect</button>
+                            {% endif %}
+                        </div>
                         {% if grant.login_enabled and not playback_owner %}
-                        <p>Sign out and sign in through a linked provider to manage this login.</p>
-                        {% else %}
-                        <button class="as-btn" type="button" id="{{ provider }}-disconnect">Disconnect</button>
+                        <p class="as-row-help">Sign out and sign in through a linked provider to manage this login.</p>
                         {% endif %}
                         {% if provider == 'stremio' %}
-                        <label><input class="form-check-input as-switch" role="switch" type="checkbox" id="stremio-push" {% if grant.push_enabled is not sameas false %}checked{% endif %}>
-                            Keep row names updated in my Stremio account</label>
+                        <div class="as-row form-check form-switch as-auth-option">
+                            <label class="form-check-label" for="stremio-push">
+                                <strong>Keep catalogs updated</strong>
+                                <span class="as-row-help d-block">Updates catalog names and order automatically without reinstalling.</span>
+                            </label>
+                            <input class="form-check-input as-switch" role="switch" type="checkbox" id="stremio-push"{% if grant.push_enabled is not sameas false %} checked{% endif %}>
+                        </div>
                         {% elif not grant.expired and nuvio_config %}
-                        <button class="as-btn" type="button" id="nuvio-install">Install to this profile</button>
+                        <div class="as-row as-auth-option">
+                            <div class="as-auth-option-copy">
+                                <strong>Install addon</strong>
+                                <span class="as-row-help d-block">Push AniSync directly to this Nuvio profile.</span>
+                            </div>
+                            <button class="as-btn as-auth-option-btn" type="button" id="nuvio-install">Install to this profile</button>
+                        </div>
                         {% endif %}
                         {% if not playback_split %}{{ watched_controls(provider, grant) }}{% endif %}
                     </div>
@@ -109,11 +189,19 @@
                             <p class="as-row-help mb-0" id="stremio-password-help">Your Stremio password is stored encrypted so your connection can renew automatically.</p>
                         </div>
                     </div>
+                    {% elif manage_reconnect %}
+                    <div class="as-auth-alternative" id="{{ provider }}-reconnect-bar">
+                        <button type="button" class="as-btn as-auth-method" id="{{ provider }}-password-toggle"
+                                aria-expanded="false" aria-controls="{{ provider }}-credentials-wrap">
+                            Update {{ label }} credentials
+                            <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+                        </button>
+                    </div>
                     {% endif %}
-                    <div class="as-auth-collapse" id="{{ provider }}-credentials-wrap" data-open="{{ 'false' if stremio_web else 'true' }}">
+                    <div class="as-auth-collapse" id="{{ provider }}-credentials-wrap" data-open="{{ 'false' if (stremio_web or manage_reconnect) else 'true' }}">
                         <div class="as-auth-collapse-inner">
-                            <fieldset id="{{ provider }}-credentials"{% if stremio_web %} class="mt-3" disabled{% endif %}>
-                                <legend class="{{ 'fs-6 fw-semibold' if grant and not grant.expired else 'visually-hidden' }}">
+                            <fieldset id="{{ provider }}-credentials"{% if stremio_web or manage_reconnect %} class="mt-3" disabled{% endif %}>
+                                <legend class="{{ 'fs-6 fw-semibold' if grant and grant.expired else 'visually-hidden' }}">
                                     {{ 'Reconnect ' ~ label if grant else label ~ ' credentials' }}
                                 </legend>
                                 {% if not stremio_web %}
@@ -223,9 +311,11 @@
             body: JSON.stringify(signinIntent ? {...data, intent: signinIntent} : data)
         });
         if (!response.ok) {
-            const message = response.status === 429 && path === '/watched-sync/resync'
-                ? 'Wait 10 minutes between re-sync requests.'
-                : response.status === 429 ? 'Too many attempts. Try again in a minute.' : failed;
+            const message = response.status === 409 && !signinIntent
+                ? 'This profile is already connected to another AniSync account. Pick another profile or disconnect it there first.'
+                : response.status === 429 && path === '/watched-sync/resync'
+                    ? 'Wait 10 minutes between re-sync requests.'
+                    : response.status === 429 ? 'Too many attempts. Try again in a minute.' : failed;
             throw new Error(message);
         }
         return response.json();
@@ -259,7 +349,8 @@
         const password = get(provider + '-password');
         const modal = get(provider + 'PlaybackModal');
         const stremioOptions = provider === 'stremio' ? get('stremio-signin-options') : null;
-        const passwordToggle = stremioOptions?.querySelector('#stremio-password-toggle');
+        const reconnectBar = get(provider + '-reconnect-bar');
+        const passwordToggle = get(provider + '-password-toggle');
         const webButton = stremioOptions?.querySelector('#stremio-web-login-btn');
         // Keep dialogs outside the mobile settings pane, which can be hidden by navigation.
         document.body.appendChild(modal);
@@ -268,6 +359,7 @@
         let passwordOpen = !passwordToggle;
         function showPicker(show) {
             if (stremioOptions) stremioOptions.hidden = show;
+            if (reconnectBar) reconnectBar.hidden = show;
             if (credentialsWrap) {
                 credentialsWrap.hidden = show;
                 credentialsWrap.dataset.open = String(!show && passwordOpen);
@@ -307,6 +399,11 @@
             get('stremio-pin').disabled = !ask;
             get('stremio-pin').required = ask;
         }
+        if (credentials) {
+            passwordToggle?.addEventListener('click', () => {
+                if (form.getAttribute('aria-busy') !== 'true') setPasswordOpen(!passwordOpen);
+            });
+        }
         if (provider === 'stremio' && credentials) {
             webButton?.addEventListener('click', async () => {
                 if (form.getAttribute('aria-busy') === 'true') return;
@@ -319,9 +416,6 @@
                 const callback = window.location.origin + '/stremio-callback';
                 const url = 'https://www.stremio.com/login?appName=AniSync&appCallback=' + encodeURIComponent(callback);
                 window.location.href = url;
-            });
-            passwordToggle?.addEventListener('click', () => {
-                if (form.getAttribute('aria-busy') !== 'true') setPasswordOpen(!passwordOpen);
             });
             profile.addEventListener('change', updatePin);
         }
