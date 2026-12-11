@@ -162,8 +162,31 @@ document.addEventListener('DOMContentLoaded', () => {
         new ResizeObserver(updateBarHeight).observe(bottomBar);
     }
 
-    document.getElementById('disconnect-kitsu-form')?.addEventListener('submit', event => {
-        if (!window.confirm('Disconnect Kitsu? Progress sync with this tracker will pause.')) event.preventDefault();
+    const kitsuDisconnectForm = document.getElementById('disconnect-kitsu-form');
+    kitsuDisconnectForm?.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (kitsuDisconnectForm.dataset.submitting === 'true') return;
+        if (!window.confirm('Disconnect Kitsu? Progress sync with this tracker will pause.')) return;
+        kitsuDisconnectForm.dataset.submitting = 'true';
+        const btn = document.querySelector('button[form="disconnect-kitsu-form"]');
+        if (btn) btn.disabled = true;
+        try {
+            const res = await fetch(kitsuDisconnectForm.action, {
+                method: 'POST',
+                credentials: 'same-origin',
+                redirect: 'manual',
+            });
+            if (res.type === 'opaqueredirect' || res.ok) {
+                window.location.reload();
+                return;
+            }
+            if (typeof showToast === 'function') showToast('Could not disconnect Kitsu. Please refresh and try again.', 'danger');
+        } catch (err) {
+            if (typeof showToast === 'function') showToast('Could not disconnect Kitsu. Please try again.', 'danger');
+        } finally {
+            delete kitsuDisconnectForm.dataset.submitting;
+            if (btn) btn.disabled = false;
+        }
     });
     const buttons = sectionButtons();
     const hash = sectionFromHash();

@@ -6,6 +6,8 @@ from app.services.db import db
 from app.services.db.playback_grants import account_lock, exact_user, transfer_in_progress
 
 THEME_IDS = ("anisync_theme_1", "anisync_theme_2", "anisync_theme_3")
+LEGACY_THEME_ID = "anisync_theme"
+LEGACY_THEME_NAME = "Theme Picks for You"
 ADULT_THEME_GENRES = frozenset({"Ecchi", "Hentai"})
 THEME_COLLECTION = "recommendation_themes"
 theme_collection = db.get_collection(THEME_COLLECTION)
@@ -20,12 +22,63 @@ def theme_count(value) -> int:
         return 0
 
 
+def collapse_theme_ids(catalogs: list[str]) -> list[str]:
+    """Show the theme rows as the single fixed-name row, where the first theme sat."""
+    collapsed = []
+    for catalog in catalogs:
+        if catalog in THEME_IDS or catalog == LEGACY_THEME_ID:
+            catalog = LEGACY_THEME_ID
+        if catalog not in collapsed:
+            collapsed.append(catalog)
+    return collapsed
+
+
+def expand_theme_ids(catalogs: list[str], themes: tuple[str, ...]) -> list[str]:
+    expanded = []
+    seen = set()
+    explicit_themes = set(catalogs).intersection(THEME_IDS)
+    for catalog in catalogs:
+        if catalog == LEGACY_THEME_ID:
+            for theme in themes:
+                if theme not in explicit_themes and theme not in seen:
+                    expanded.append(theme)
+                    seen.add(theme)
+        elif catalog not in seen:
+            expanded.append(catalog)
+            seen.add(catalog)
+    return expanded
+
+
+def normalize_theme_settings(user: dict, *, for_configure: bool = False) -> dict:
+    user = dict(user)
+    user["rec_theme_rows"] = theme_count(user.get("rec_theme_rows"))
+    active = THEME_IDS if for_configure else THEME_IDS[: user["rec_theme_rows"]]
+    if user.get("catalogs") is not None:
+        user["catalogs"] = expand_theme_ids(user["catalogs"], active)
+    if user.get("catalogs_order") is not None:
+        user["catalogs_order"] = expand_theme_ids(user["catalogs_order"], THEME_IDS)
+
+    configs = dict(user.get("catalog_configs") or {})
+    legacy = dict(configs.get(LEGACY_THEME_ID) or {})
+    for theme in THEME_IDS:
+        config = dict(legacy)
+        config.update(configs.get(theme) or {})
+        config.pop("title", None)
+        if config or theme in configs:
+            configs[theme] = config
+    user["catalog_configs"] = configs
+    return user
+
+
 def visible_theme_ids(user: dict) -> tuple[str, ...]:
     if user.get("is_guest") or not user.get("enable_recommendations"):
         return ()
     ids = THEME_IDS[: theme_count(user.get("rec_theme_rows"))]
     catalogs = user.get("catalogs")
-    return ids if catalogs is None else tuple(catalog for catalog in ids if catalog in catalogs)
+    if catalogs is None:
+        return ids
+    expanded = expand_theme_ids(catalogs, ids)
+    return tuple(catalog for catalog in ids if catalog in expanded)
 
 
 def theme_allowed(row: dict, user: dict) -> bool:

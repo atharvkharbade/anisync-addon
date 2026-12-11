@@ -3,42 +3,112 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <title>Privacy &amp; logging | AniSync</title>
+    <title>Privacy | AniSync</title>
+    <link rel="icon" href="/favicon.ico?v={{ config['APP_VERSION'] }}" sizes="any">
+    <link rel="icon" type="image/svg+xml" href="{{ static_asset('img/logo.svg') }}">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v={{ config['APP_VERSION'] }}">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="{{ static_asset('css/configure.css') }}">
     <style>
-        .as-privacy h1 { font-size: 2rem; }
-        .as-privacy h2 { font-size: 1.5rem; }
+        .as-privacy-hero h1 { font-size: 2.25rem; }
+        .as-privacy .as-card h2 { font-size: 1.125rem; }
     </style>
 </head>
 <body>
-    <main class="container as-privacy py-4">
-        <p><a href="/">AniSync</a> · <a href="{{ url_for('ui.privacy_json') }}">JSON</a></p>
-        <h1>Privacy &amp; logging</h1>
-        <p>This instance is configured to use the following logging settings.</p>
-        <dl>
-            <dt>Log level and format</dt>
-            <dd>{{ policy.log_level }} · {{ policy.log_format }}</dd>
-            <dt>Routine request summaries</dt>
-            <dd>{{ policy.log_access }}. Slow requests and errors are also eligible for logging.</dd>
-            <dt>Outbound HTTP calls</dt>
-            <dd>{{ policy.log_http_calls }} · {{ policy.log_slow_ms }} ms slow threshold</dd>
-            <dt>Log retention</dt>
-            <dd>{% if policy.retention_days is not none %}{{ policy.retention_days }} days · {% endif %}{{ policy.retention_note }}</dd>
-        </dl>
-        <h2>Log redaction</h2>
-        <ul>
-            {% for rule in policy.redaction %}<li>{{ rule }}</li>{% endfor %}
-        </ul>
-        <h2>Example log lines</h2>
-        <pre class="as-card as-log-sample">{{ policy.examples.sync }}
+    <nav class="navbar navbar-dark py-2.5 px-3 px-sm-4" style="border-bottom:1px solid var(--as-hairline);">
+        <div class="container-fluid d-flex align-items-center justify-content-between p-0">
+            <a class="navbar-brand d-flex align-items-center" href="/">
+                <img src="{{ static_asset('img/logo.png') }}" width="24" height="24" alt="AniSync Logo" class="me-2" style="object-fit: contain;">
+                <span>AniSync</span>
+            </a>
+            <div class="d-flex gap-2 align-items-center">
+                <a href="{{ url_for('ui.privacy_json') }}" class="as-btn as-btn--compact">
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <path d="M5.5 4L2.5 8L5.5 12M10.5 4L13.5 8L10.5 12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                    <span>JSON</span>
+                </a>
+                <a href="/" class="as-btn as-btn--compact">Back</a>
+            </div>
+        </div>
+    </nav>
+
+    <main class="container as-privacy">
+        <header class="as-privacy-hero">
+            <h1>Privacy</h1>
+            <p>This instance is configured to use the following logging and data settings.</p>
+        </header>
+
+        <section class="as-card">
+            <h2>Logging configuration</h2>
+            <div class="as-privacy-rows">
+                <div class="as-row">
+                    <div>
+                        <strong>Log level and format</strong>
+                        <p class="as-row-help">Minimum severity and output format.</p>
+                    </div>
+                    <span class="as-privacy-val">{{ policy.log_level }} · {{ 'JSON' if policy.log_format == 'json' else (policy.log_format | capitalize) }}</span>
+                </div>
+                <div class="as-row">
+                    <div>
+                        <strong>Routine request summaries</strong>
+                        <p class="as-row-help">Slow requests and errors are also eligible for logging.</p>
+                    </div>
+                    <span class="as-privacy-val">{{ 'Enabled' if policy.log_access == 'on' else 'Disabled' }}</span>
+                </div>
+                <div class="as-row">
+                    <div>
+                        <strong>Outbound HTTP calls</strong>
+                        <p class="as-row-help">Logs third-party API requests above the slow threshold.</p>
+                    </div>
+                    <span class="as-privacy-val">
+                        {%- if policy.log_http_calls == 'slow' -%}Slow only (&gt; {{ policy.log_slow_ms }} ms)
+                        {%- elif policy.log_http_calls == 'all' -%}All requests
+                        {%- else -%}Off{%- endif -%}
+                    </span>
+                </div>
+                <div class="as-row">
+                    <div>
+                        <strong>Log retention</strong>
+                        <p class="as-row-help">{{ policy.retention_note }}.</p>
+                    </div>
+                    <span class="as-privacy-val">
+                        {% if policy.retention_days is not none %}
+                            {% if policy.retention_days == 365 %}1 year (365 days){% else %}{{ policy.retention_days }} days{% endif %}
+                        {% else %}
+                            Not stated
+                        {% endif %}
+                    </span>
+                </div>
+            </div>
+        </section>
+
+        <section class="as-card">
+            <h2>Log redaction</h2>
+            <ul class="as-privacy-redaction">
+                {% for rule in policy.redaction %}
+                <li>{{ rule }}</li>
+                {% endfor %}
+            </ul>
+        </section>
+
+        <section class="as-card">
+            <h2>Example log lines</h2>
+            <pre class="as-log-sample as-privacy-code">{{ policy.examples.sync }}
 {{ policy.examples.request }}</pre>
-        <h2>What AniSync stores about you</h2>
-        <ul>
-            {% for item in policy.user_data %}<li>{{ item }}</li>{% endfor %}
-        </ul>
-        <p>{{ policy.deletion }}</p>
-        <footer>{{ policy.note }}</footer>
+        </section>
+
+        <section class="as-card">
+            <h2>What AniSync stores about you</h2>
+            <ul class="as-privacy-list">
+                {% for item in policy.user_data %}
+                <li>{{ item }}</li>
+                {% endfor %}
+            </ul>
+            <p class="as-privacy-deletion">{{ policy.deletion }}</p>
+        </section>
+
+        <footer class="as-privacy-footer">{{ policy.note }}</footer>
     </main>
 </body>
 </html>

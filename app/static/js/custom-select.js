@@ -485,6 +485,7 @@
 
         if (isClosing) {
             details._closing = true;
+            details.classList.add('is-closing');
             const startHeight = details.offsetHeight;
             details.style.overflow = 'hidden';
             contentEls.forEach((el) => {
@@ -497,18 +498,21 @@
             details._anim = anim;
             anim.onfinish = () => {
                 details.open = false;
+                details.classList.remove('is-closing');
                 details._closing = false;
                 details._anim = null;
                 details.style.overflow = '';
                 contentEls.forEach((el) => el.getAnimations().forEach((a) => a.cancel()));
             };
             anim.oncancel = () => {
+                details.classList.remove('is-closing');
                 details._closing = false;
                 details.style.overflow = '';
                 contentEls.forEach((el) => el.getAnimations().forEach((a) => a.cancel()));
             };
         } else {
             details._closing = false;
+            details.classList.remove('is-closing');
             const startHeight = details.offsetHeight;
             details.style.overflow = 'hidden';
             details.open = true;

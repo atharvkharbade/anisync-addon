@@ -1,6 +1,7 @@
 document.addEventListener('DOMContentLoaded', () => {
     for (const input of document.querySelectorAll('#rec_item_slots, #rec_theme_rows')) {
         const stepper = input.closest('.as-stepper');
+        if (!stepper) continue;
         const decrease = stepper.querySelector('[data-rec-step="-1"]');
         const increase = stepper.querySelector('[data-rec-step="1"]');
         const syncStepper = () => {
@@ -20,34 +21,81 @@ document.addEventListener('DOMContentLoaded', () => {
         syncStepper();
     }
 
-    const themes = document.getElementById('rec_theme_rows');
     const enableRecs = document.getElementById('enable_recommendations');
-    if (themes) {
-        const rows = [...document.querySelectorAll('[data-theme-number]')];
-        let highestCount = themes.valueAsNumber;
-        function syncThemeRows(enableNew = false) {
-            const count = themes.valueAsNumber || 0;
+
+    function bindCountedRows({inputId, rowAttr, dataKey, fallbackCount, toggleId, legacyId}) {
+        const input = document.getElementById(inputId);
+        if (!input) return;
+        const rows = [...document.querySelectorAll(`[${rowAttr}]`)];
+        const toggle = toggleId ? document.getElementById(toggleId) : null;
+        const legacyRow = legacyId ? document.querySelector(`.catalog-order-item[data-id="${legacyId}"]`) : null;
+        const legacyCb = legacyRow?.querySelector('.catalog-checkbox');
+        let highestCount = Number(input.value) || fallbackCount;
+        let rememberedCount = highestCount > 0 ? highestCount : (fallbackCount || 2);
+
+        function sync(enableNew = false) {
+            const count = Number(input.value) || 0;
+            if (count > 0) rememberedCount = count;
             for (const row of rows) {
-                const number = Number(row.dataset.themeNumber);
+                const number = Number(row.dataset[dataKey]);
                 row.classList.toggle('d-none', !enableRecs.checked || number > count);
                 if (enableNew && number > highestCount && number <= count) {
                     row.querySelector('.catalog-checkbox').checked = true;
                 }
             }
+            if (legacyRow) {
+                legacyRow.classList.toggle('d-none', !enableRecs.checked || count <= 0);
+                if (enableNew && highestCount <= 0 && count > 0 && legacyCb) {
+                    legacyCb.checked = true;
+                }
+            }
+            if (toggle) {
+                toggle.checked = count > 0 && (!legacyCb || legacyCb.checked);
+            }
             if (enableNew) highestCount = Math.max(highestCount, count);
         }
-        themes.addEventListener('input', () => {
-            syncThemeRows(true);
+
+        if (toggle) {
+            toggle.addEventListener('change', () => {
+                const on = toggle.checked;
+                input.value = on ? String(rememberedCount) : '0';
+                if (legacyCb) legacyCb.checked = on;
+                sync(on);
+                document.dispatchEvent(new Event('configure:changed'));
+            });
+            legacyCb?.addEventListener('change', () => {
+                toggle.checked = (Number(input.value) || 0) > 0 && legacyCb.checked;
+            });
+        }
+
+        input.addEventListener('input', () => {
+            sync(true);
             document.dispatchEvent(new Event('configure:changed'));
         });
-        themes.addEventListener('change', () => syncThemeRows());
-        enableRecs.addEventListener('change', () => syncThemeRows());
-        document.addEventListener('configure:changed', () => syncThemeRows());
+        input.addEventListener('change', () => sync());
+        enableRecs?.addEventListener('change', () => sync());
+        document.addEventListener('configure:changed', () => sync());
         document.addEventListener('configure:saved', event => {
-            highestCount = Number(event.detail.get('rec_theme_rows'));
+            highestCount = Number(event.detail.get(inputId)) || fallbackCount;
+            if (highestCount > 0) rememberedCount = highestCount;
         });
-        syncThemeRows();
+        sync();
     }
+
+    bindCountedRows({
+        inputId: 'rec_item_slots',
+        rowAttr: 'data-slot-number',
+        dataKey: 'slotNumber',
+        fallbackCount: 2,
+    });
+    bindCountedRows({
+        inputId: 'rec_theme_rows',
+        rowAttr: 'data-theme-number',
+        dataKey: 'themeNumber',
+        fallbackCount: 0,
+        toggleId: 'enable_theme_row',
+        legacyId: 'anisync_theme',
+    });
 
     const catalogRow = document.getElementById('cat_anisync_rec');
     const topPicks = document.getElementById('recommend-top-picks');

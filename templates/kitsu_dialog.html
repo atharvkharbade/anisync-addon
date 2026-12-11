@@ -17,9 +17,9 @@
                         {% if playback_guest %}Connect Kitsu to open or create a linked account. Your guest settings stay separate.{% endif %}
                         Your Kitsu credentials are used to request a sign-in token. If you signed up with Facebook, set a Kitsu password first.
                     </p>
-                    <label for="kitsu_login_username">Email or username</label>
+                    <label for="kitsu_login_username">Email</label>
                     <input class="form-control as-input mb-3" id="kitsu_login_username" name="username"
-                           autocomplete="username" maxlength="320" required>
+                           type="email" autocomplete="username" maxlength="320" required>
                     <label for="kitsu_login_password">Password</label>
                     <div class="as-password-field">
                         <input class="form-control as-input" type="password" id="kitsu_login_password" name="password"

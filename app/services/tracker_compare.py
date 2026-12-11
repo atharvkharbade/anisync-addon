@@ -26,8 +26,22 @@ TRACKER_LABELS = {
     "simkl": "Simkl",
     "kitsu": "Kitsu",
 }
+COMPARE_SHORT_LABELS = {
+    "mal": "MAL",
+    "anilist": "AniList",
+    "simkl": "Simkl",
+    "kitsu": "Kitsu",
+}
+COMPARE_VIEWS = ("diff", "missing", "in_sync", "all")
 COMPARE_CACHE_TTL_MINUTES = 10
 COMPARE_PAGE_SIZE = 50
+COMPARE_TITLE_LANGUAGES = (
+    ("english", "English"),
+    ("romaji", "Romaji"),
+    ("japanese", "Japanese"),
+)
+_VALID_TITLE_LANGS = {k for k, _ in COMPARE_TITLE_LANGUAGES}
+_COMPARE_CACHE_SCHEMA_VERSION = 2
 _MAX_MAL_PAGES = 50
 _MAX_AL_CHUNKS = 40
 
@@ -117,6 +131,11 @@ class TrackerEntry:
     progress: int
     score_10: float | None
     score_display: str
+    title_en: str | None = None
+    title_romaji: str | None = None
+    title_ja: str | None = None
+    episodes: int | None = None
+    media_format: str | None = None
 
 
 @dataclass
@@ -150,6 +169,54 @@ def _clean_id(val) -> str | None:
         return None
     s = str(val).strip()
     return s if s.isascii() and s.isdigit() and int(s) > 0 else None
+
+
+def _clean_title(val) -> str | None:
+    if not isinstance(val, str):
+        return None
+    s = val.strip()
+    return s or None
+
+
+def _clean_pos_int(val) -> int | None:
+    if val in (None, "", 0, False):
+        return None
+    try:
+        n = int(val)
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
+
+
+_FORMAT_LABELS = {
+    "tv": "TV",
+    "tv_short": "TV Short",
+    "movie": "Movie",
+    "special": "Special",
+    "tv_special": "TV Special",
+    "ova": "OVA",
+    "ona": "ONA",
+    "music": "Music",
+    "cm": "CM",
+    "pv": "PV",
+}
+
+
+def _fmt_media_type(val) -> str | None:
+    if not isinstance(val, str):
+        return None
+    key = val.strip().lower().replace(" ", "_")
+    if not key or key == "unknown":
+        return None
+    return _FORMAT_LABELS.get(key) or key.replace("_", " ").title()
+
+
+def normalize_title_lang(val: str | None) -> str:
+    """Normalize a requested title language to english, romaji, or japanese."""
+    if not isinstance(val, str):
+        return "english"
+    cleaned = val.strip().lower()
+    return cleaned if cleaned in _VALID_TITLE_LANGS else "english"
 
 
 def _account_key(user: dict, tracker: str, kitsu_grant: dict | None = None) -> str:
@@ -279,7 +346,10 @@ def _normalize_mal_row(row: dict) -> TrackerEntry | None:
     if not mal_id:
         return None
     alt = node.get("alternative_titles") if isinstance(node.get("alternative_titles"), dict) else {}
-    title = str(alt.get("en") or node.get("title") or f"MAL #{mal_id}")
+    title_en = _clean_title(alt.get("en"))
+    title_romaji = _clean_title(node.get("title"))
+    title_ja = _clean_title(alt.get("ja"))
+    title = title_en or title_romaji or title_ja or f"MAL #{mal_id}"
     st = row.get("list_status") or row.get("my_list_status") or {}
     if not isinstance(st, dict):
         st = {}
@@ -302,6 +372,11 @@ def _normalize_mal_row(row: dict) -> TrackerEntry | None:
         progress=progress,
         score_10=score_10,
         score_display=score_display,
+        title_en=title_en,
+        title_romaji=title_romaji,
+        title_ja=title_ja,
+        episodes=_clean_pos_int(node.get("num_episodes")),
+        media_format=_fmt_media_type(node.get("media_type")),
     )
 
 
@@ -314,9 +389,11 @@ def _normalize_anilist_entry(entry: dict, score_format: str) -> TrackerEntry | N
         return None
     mal_id = _clean_id(media.get("idMal"))
     title_obj = media.get("title") if isinstance(media.get("title"), dict) else {}
-    title = str(
-        title_obj.get("english") or title_obj.get("userPreferred") or title_obj.get("romaji") or title_obj.get("native") or f"AniList #{al_id}"
-    )
+    title_en = _clean_title(title_obj.get("english"))
+    title_pref = _clean_title(title_obj.get("userPreferred"))
+    title_romaji = _clean_title(title_obj.get("romaji")) or title_pref
+    title_ja = _clean_title(title_obj.get("native"))
+    title = title_en or title_pref or title_romaji or title_ja or f"AniList #{al_id}"
     raw_st = str(entry.get("status") or "PLANNING").upper()
     is_rewatch = raw_st == "REPEATING"
     raw_display = "rewatching" if is_rewatch else raw_st
@@ -336,6 +413,11 @@ def _normalize_anilist_entry(entry: dict, score_format: str) -> TrackerEntry | N
         progress=progress,
         score_10=score_10,
         score_display=score_display,
+        title_en=title_en,
+        title_romaji=title_romaji,
+        title_ja=title_ja,
+        episodes=_clean_pos_int(media.get("episodes")),
+        media_format=_fmt_media_type(media.get("format")),
     )
 
 
@@ -345,7 +427,11 @@ def _normalize_kitsu_entry(entry: dict) -> TrackerEntry | None:
         return None
     anime = entry.get("anime") if isinstance(entry.get("anime"), dict) else {}
     titles = anime.get("titles") if isinstance(anime.get("titles"), dict) else {}
-    title = str(titles.get("en") or anime.get("canonicalTitle") or titles.get("en_jp") or f"Kitsu #{kitsu_id}")
+    title_en = _clean_title(titles.get("en")) or _clean_title(titles.get("en_us"))
+    canonical_title = _clean_title(anime.get("canonicalTitle"))
+    title_romaji = _clean_title(titles.get("en_jp")) or canonical_title
+    title_ja = _clean_title(titles.get("ja_jp"))
+    title = title_en or canonical_title or title_romaji or title_ja or f"Kitsu #{kitsu_id}"
     is_rewatch = bool(entry.get("reconsuming"))
     raw_st = str(entry.get("status") or "planned").lower()
     raw_display = "rewatching" if is_rewatch else raw_st
@@ -365,6 +451,11 @@ def _normalize_kitsu_entry(entry: dict) -> TrackerEntry | None:
         progress=progress,
         score_10=score_10,
         score_display=score_display,
+        title_en=title_en,
+        title_romaji=title_romaji,
+        title_ja=title_ja,
+        episodes=_clean_pos_int(anime.get("episodeCount")),
+        media_format=_fmt_media_type(anime.get("subtype")),
     )
 
 
@@ -379,7 +470,9 @@ def _normalize_simkl_entry(item: dict) -> TrackerEntry | None:
     kitsu_id = _clean_id(ids.get("kitsu"))
     if not any((simkl_id, mal_id, al_id, kitsu_id)):
         return None
-    title = str(show.get("title") or f"Simkl #{simkl_id or mal_id or al_id or kitsu_id}")
+    show_title = _clean_title(show.get("title"))
+    title_en = _clean_title(show.get("en_title")) or show_title
+    title = show_title or title_en or f"Simkl #{simkl_id or mal_id or al_id or kitsu_id}"
     raw_st = simkl_api.normalize_simkl_status(str(item.get("status") or item.get("list") or "plantowatch").lower())
     canonical = _CANONICAL_STATUS_MAPS["simkl"].get(raw_st, raw_st)
     progress = int(item.get("watched_episodes_count") or item.get("episodes_watched") or item.get("progress") or 0)
@@ -398,6 +491,11 @@ def _normalize_simkl_entry(item: dict) -> TrackerEntry | None:
         progress=progress,
         score_10=score_10,
         score_display=score_display,
+        title_en=title_en,
+        title_romaji=show_title,
+        title_ja=None,
+        episodes=_clean_pos_int(show.get("total_episodes")),
+        media_format=_fmt_media_type(show.get("anime_type")),
     )
 
 
@@ -594,6 +692,11 @@ def _deserialize_entry(raw: dict) -> TrackerEntry:
         progress=int(raw.get("progress") or 0),
         score_10=raw.get("score_10"),
         score_display=raw.get("score_display") or "Unrated",
+        title_en=raw.get("title_en"),
+        title_romaji=raw.get("title_romaji"),
+        title_ja=raw.get("title_ja"),
+        episodes=raw.get("episodes"),
+        media_format=raw.get("media_format"),
     )
 
 
@@ -611,23 +714,42 @@ def _serialize_entry(entry: TrackerEntry) -> dict:
         "progress": entry.progress,
         "score_10": entry.score_10,
         "score_display": entry.score_display,
+        "title_en": entry.title_en,
+        "title_romaji": entry.title_romaji,
+        "title_ja": entry.title_ja,
+        "episodes": entry.episodes,
+        "media_format": entry.media_format,
     }
 
 
-async def _read_tracker_with_cache(user: dict, tracker: str, account_key: str, kitsu_grant: dict | None) -> TrackerReadResult:
+async def _read_tracker_with_cache(
+    user: dict,
+    tracker: str,
+    account_key: str,
+    kitsu_grant: dict | None,
+    *,
+    bypass_cache: bool = False,
+) -> TrackerReadResult:
     uid = str(user["uid"])
     cache_key = f"{uid}:{tracker}:{account_key}"
     now = _now_naive_utc()
     col = db.get_collection("tracker_compare_cache")
-    try:
-        cached = col.find_one({"key": cache_key, "uid": uid, "tracker": tracker, "account_key": account_key})
-        expiry = _as_naive_utc(cached.get("expires_at")) if cached else None
-        if cached and expiry and expiry > now and isinstance(cached.get("entries"), list):
-            if not _account_still_matches(uid, tracker, account_key):
-                return TrackerReadResult(tracker, [], complete=False)
-            return TrackerReadResult(tracker, [_deserialize_entry(item) for item in cached["entries"]], complete=True)
-    except Exception as exc:
-        logger.warning("Failed to read tracker_compare_cache: %s", type(exc).__name__)
+    if not bypass_cache:
+        try:
+            cached = col.find_one({"key": cache_key, "uid": uid, "tracker": tracker, "account_key": account_key})
+            expiry = _as_naive_utc(cached.get("expires_at")) if cached else None
+            if (
+                cached
+                and cached.get("schema_version") == _COMPARE_CACHE_SCHEMA_VERSION
+                and expiry
+                and expiry > now
+                and isinstance(cached.get("entries"), list)
+            ):
+                if not _account_still_matches(uid, tracker, account_key):
+                    return TrackerReadResult(tracker, [], complete=False)
+                return TrackerReadResult(tracker, [_deserialize_entry(item) for item in cached["entries"]], complete=True)
+        except Exception as exc:
+            logger.warning("Failed to read tracker_compare_cache: %s", type(exc).__name__)
 
     if tracker == "mal":
         from app.services.db import get_or_refresh_mal_token
@@ -660,6 +782,7 @@ async def _read_tracker_with_cache(user: dict, tracker: str, account_key: str, k
                         "uid": uid,
                         "tracker": tracker,
                         "account_key": account_key,
+                        "schema_version": _COMPARE_CACHE_SCHEMA_VERSION,
                         "entries": [_serialize_entry(item) for item in res.entries],
                         "fetched_at": now,
                         "expires_at": now + timedelta(minutes=COMPARE_CACHE_TTL_MINUTES),
@@ -769,9 +892,41 @@ def _entries_disagree(a: TrackerEntry, b: TrackerEntry) -> bool:
     return a.canonical_status != b.canonical_status or a.progress != b.progress
 
 
+def _row_diff_flags(row_entries: dict[str, TrackerEntry], complete_trackers: set[str]) -> dict[str, bool]:
+    missing = any(t not in row_entries for t in complete_trackers)
+    status_diff = False
+    progress_diff = False
+    score_diff = False
+    present = list(row_entries.values())
+    for idx in range(len(present)):
+        a = present[idx]
+        for jdx in range(idx + 1, len(present)):
+            b = present[jdx]
+            if (a.score_10 is None) != (b.score_10 is None):
+                score_diff = True
+            elif a.score_10 is not None and b.score_10 is not None and round(a.score_10, 1) != round(b.score_10, 1):
+                score_diff = True
+
+            if (a.tracker == "simkl" and b.is_rewatching) or (b.tracker == "simkl" and a.is_rewatching):
+                eff_a = "completed" if a.is_rewatching else a.canonical_status
+                eff_b = "completed" if b.is_rewatching else b.canonical_status
+                if eff_a != eff_b:
+                    status_diff = True
+            else:
+                if a.canonical_status != b.canonical_status:
+                    status_diff = True
+                if a.progress != b.progress:
+                    progress_diff = True
+    return {
+        "status": status_diff,
+        "progress": progress_diff,
+        "score": score_diff,
+        "missing": missing,
+    }
+
+
 def _row_has_difference(row_entries: dict[str, TrackerEntry], complete_trackers: set[str]) -> bool:
-    if any(t not in row_entries for t in complete_trackers):
-        return True
+    """Return True if 2+ present entries disagree on status, progress, or score."""
     present = list(row_entries.values())
     for idx in range(len(present)):
         for jdx in range(idx + 1, len(present)):
@@ -780,21 +935,119 @@ def _row_has_difference(row_entries: dict[str, TrackerEntry], complete_trackers:
     return False
 
 
+def _pick_row_title(row_entries: dict[str, TrackerEntry], title_lang: str) -> str:
+    """Select display title in the requested language across connected trackers."""
+    if title_lang == "romaji":
+        attrs = ("title_romaji", "title_en", "title_ja", "title")
+    elif title_lang == "japanese":
+        attrs = ("title_ja", "title_romaji", "title_en", "title")
+    else:
+        attrs = ("title_en", "title_romaji", "title_ja", "title")
+    for attr in attrs:
+        for t in TRACKER_ORDER:
+            entry = row_entries.get(t)
+            if entry:
+                val = getattr(entry, attr, None)
+                if val:
+                    return val
+    return ""
+
+
+def _pick_row_meta(row_entries: dict[str, TrackerEntry]) -> tuple[int | None, str | None]:
+    """Return representative episode total and format for the row."""
+    episodes = None
+    media_format = None
+    for t in ("anilist", "mal", "kitsu", "simkl"):
+        entry = row_entries.get(t)
+        if not entry:
+            continue
+        if episodes is None and entry.episodes:
+            episodes = entry.episodes
+        if media_format is None and entry.media_format:
+            media_format = entry.media_format
+        if episodes is not None and media_format is not None:
+            break
+    return episodes, media_format
+
+
+def _row_search_text(row_entries: dict[str, TrackerEntry]) -> str:
+    """Collect lowercase variants across all trackers/languages so search works in any language."""
+    variants: list[str] = []
+    seen: set[str] = set()
+    for t in TRACKER_ORDER:
+        entry = row_entries.get(t)
+        if not entry:
+            continue
+        for candidate in (entry.title, entry.title_en, entry.title_romaji, entry.title_ja):
+            if candidate:
+                low = candidate.casefold()
+                if low not in seen:
+                    seen.add(low)
+                    variants.append(low)
+    return " | ".join(variants)
+
+
+def _parse_compare_trackers(compare: str, active_trackers: list[str]) -> tuple[list[str], str]:
+    """Resolve requested tracker subset (at least 2 connected trackers) or return all."""
+    raw = (compare or "").strip().lower()
+    if raw:
+        chosen_set = {part.strip() for part in raw.split(",") if part.strip() in active_trackers}
+        selected = [t for t in active_trackers if t in chosen_set]
+        if 2 <= len(selected) < len(active_trackers):
+            return selected, ",".join(selected)
+    return list(active_trackers), ""
+
+
+def _build_compare_options(active_trackers: list[str]) -> list[tuple[str, str]]:
+    """Build meaningful tracker comparison scopes when 3+ trackers are connected."""
+    if len(active_trackers) < 3:
+        return []
+    options = [("", "All trackers")]
+    for idx in range(len(active_trackers)):
+        a = active_trackers[idx]
+        for jdx in range(idx + 1, len(active_trackers)):
+            b = active_trackers[jdx]
+            options.append((f"{a},{b}", f"{COMPARE_SHORT_LABELS[a]} vs {COMPARE_SHORT_LABELS[b]}"))
+    return options
+
+
+def _resolve_view(view: str | None, only_diff: bool) -> str:
+    if isinstance(view, str):
+        cleaned = view.strip().lower()
+        if cleaned in COMPARE_VIEWS:
+            return cleaned
+    return "diff" if only_diff else "all"
+
+
 async def build_tracker_comparison(
     user: dict,
     *,
     only_diff: bool = True,
     tracker_filter: str = "",
+    compare: str = "",
+    view: str | None = None,
     page: int = 1,
+    title_lang: str | None = None,
+    search_query: str = "",
+    refresh: bool = False,
 ) -> dict:
     """Build the read-only tracker comparison view model."""
     kitsu_grant = get_kitsu_grant(user, {"link_id": 1, "token_expired": 1})
     connected_map = _connected_trackers(user, kitsu_grant)
     active_trackers = [t for t in TRACKER_ORDER if t in connected_map]
+    selected_trackers, compare_value = _parse_compare_trackers(compare, active_trackers)
+    compare_options = _build_compare_options(active_trackers)
+    resolved_view = _resolve_view(view, only_diff)
+    resolved_lang = normalize_title_lang(title_lang if title_lang is not None else user.get("title_language"))
+    cleaned_query = search_query.strip()
+    query_cf = cleaned_query.casefold()
 
-    results = await asyncio.gather(
-        *(_read_tracker_with_cache(user, t, connected_map[t], kitsu_grant) for t in active_trackers)
-    )
+    async def _read_one(t: str):
+        if refresh:
+            return await _read_tracker_with_cache(user, t, connected_map[t], kitsu_grant, bypass_cache=True)
+        return await _read_tracker_with_cache(user, t, connected_map[t], kitsu_grant)
+
+    results = await asyncio.gather(*(_read_one(t) for t in active_trackers))
     # A tracker can be relinked while the slower reads finish; drop any result whose
     # account changed since it was read, so the page never shows the old account's list.
     uid = str(user["uid"])
@@ -815,24 +1068,58 @@ async def build_tracker_comparison(
             rk = _canonical_row_key(entry, maps)
             rows_by_key.setdefault(rk, {}).setdefault(entry.tracker, entry)
 
+    selected_set = set(selected_trackers)
+    selected_complete = complete_trackers & selected_set
+    valid_tracker_filter = tracker_filter if tracker_filter in selected_set else ""
+
+    total_all_rows = 0
+    diff_count = 0
+    missing_count = 0
+    in_sync_count = 0
     all_rows = []
     for rk, row_entries in rows_by_key.items():
-        if tracker_filter in active_trackers and tracker_filter not in row_entries:
+        scoped_entries = {t: row_entries[t] for t in selected_trackers if t in row_entries}
+        if not scoped_entries:
             continue
-        diff = _row_has_difference(row_entries, complete_trackers)
-        if only_diff and not diff:
+        if valid_tracker_filter and valid_tracker_filter not in scoped_entries:
             continue
-        title = ""
-        for t in TRACKER_ORDER:
-            if t in row_entries and row_entries[t].title:
-                title = row_entries[t].title
-                break
+        diff_flags = _row_diff_flags(scoped_entries, selected_complete)
+        has_conflict = diff_flags["status"] or diff_flags["progress"] or diff_flags["score"]
+        has_missing_only = diff_flags["missing"] and not has_conflict
+        is_in_sync = not has_conflict and not diff_flags["missing"]
+
+        total_all_rows += 1
+        if has_conflict:
+            diff_count += 1
+        elif has_missing_only:
+            missing_count += 1
+        else:
+            in_sync_count += 1
+
+        if resolved_view == "diff" and not has_conflict:
+            continue
+        if resolved_view == "missing" and not has_missing_only:
+            continue
+        if resolved_view == "in_sync" and not is_in_sync:
+            continue
+
+        title = _pick_row_title(scoped_entries, resolved_lang)
+        search_text = _row_search_text(scoped_entries)
+        if query_cf and query_cf not in search_text:
+            continue
+        episodes, media_format = _pick_row_meta(scoped_entries)
         all_rows.append(
             {
                 "key": rk,
                 "title": title,
-                "entries": row_entries,
-                "has_difference": diff,
+                "search_text": search_text,
+                "episodes": episodes,
+                "media_format": media_format,
+                "entries": scoped_entries,
+                "has_difference": has_conflict,
+                "has_missing_only": has_missing_only,
+                "is_in_sync": is_in_sync,
+                "diff_flags": diff_flags,
             }
         )
 
@@ -844,14 +1131,25 @@ async def build_tracker_comparison(
     paged_rows = all_rows[start : start + COMPARE_PAGE_SIZE]
 
     return {
-        "trackers": active_trackers,
+        "trackers": selected_trackers,
+        "all_trackers": active_trackers,
         "tracker_labels": TRACKER_LABELS,
         "complete_trackers": complete_trackers,
         "incomplete_trackers": incomplete_trackers,
         "rows": paged_rows,
         "total_rows": total_rows,
+        "total_all_rows": total_all_rows,
+        "diff_count": diff_count,
+        "missing_count": missing_count,
+        "in_sync_count": in_sync_count,
         "page": current_page,
         "total_pages": total_pages,
-        "only_diff": only_diff,
-        "tracker_filter": tracker_filter if tracker_filter in active_trackers else "",
+        "view": resolved_view,
+        "only_diff": resolved_view == "diff",
+        "compare": compare_value,
+        "compare_options": compare_options,
+        "tracker_filter": valid_tracker_filter,
+        "title_lang": resolved_lang,
+        "title_languages": COMPARE_TITLE_LANGUAGES,
+        "search_query": cleaned_query,
     }

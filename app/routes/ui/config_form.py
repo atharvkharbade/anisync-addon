@@ -27,7 +27,14 @@ from app.services.recommendations.slots import (
     normalize_slot_settings,
     slot_count,
 )
-from app.services.recommendations.themes import THEME_IDS, prune_theme_map, theme_count
+from app.services.recommendations.themes import (
+    LEGACY_THEME_ID,
+    THEME_IDS,
+    expand_theme_ids,
+    normalize_theme_settings,
+    prune_theme_map,
+    theme_count,
+)
 from app.services.show_details import normalize_cast_source
 from app.services.spoiler_protection import normalize_spoiler_protection
 from app.services.tmdb import normalize_content_region
@@ -132,7 +139,7 @@ _CATALOG_FIELDS = (
 def _apply_catalog_config(catalog_id, config, posted):
     if posted.get("shape") in ("poster", "landscape"):
         config["shape"] = posted["shape"]
-    if catalog_id in (*SLOT_IDS, *THEME_IDS):
+    if catalog_id in (*SLOT_IDS, *THEME_IDS, LEGACY_LIKED_ID, LEGACY_THEME_ID):
         config.pop("title", None)
     elif "title" in posted and isinstance(posted["title"], str):
         title = posted["title"].strip()
@@ -171,14 +178,18 @@ def _apply_catalog_config(catalog_id, config, posted):
 
 
 def _catalog_form_changes(user, form, edit_kitsu, *, new_themes=()):
-    normalized = normalize_slot_settings(user, for_configure=True)
+    normalized = normalize_theme_settings(normalize_slot_settings(user, for_configure=True), for_configure=True)
     raw_order = [part.strip() for part in (form.get("sorted_catalogs") or "").split(",") if part.strip()]
     possible = [cat for cat in possible_cats_for_user(user) if edit_kitsu or cat not in KITSU_CATALOGS]
-    submitted = [cat for cat in expand_slot_ids(raw_order, SLOT_IDS) if cat in possible]
+    submitted = [
+        cat for cat in expand_theme_ids(expand_slot_ids(raw_order, SLOT_IDS), THEME_IDS)
+        if cat in possible
+    ]
     submitted.extend(cat for cat in possible if cat not in submitted and f"cat_{cat}" in form)
     enabled = [
         cat for cat in submitted
         if (cat in SLOT_IDS and LEGACY_LIKED_ID in raw_order and cat not in raw_order and form.get("cat_anisync_liked"))
+        or (cat in THEME_IDS and LEGACY_THEME_ID in raw_order and cat not in raw_order and form.get("cat_anisync_theme"))
         or form.get(f"cat_{cat}")
     ]
     # An unchecked row in the submitted order is an explicit choice.
@@ -200,6 +211,10 @@ def _catalog_form_changes(user, form, edit_kitsu, *, new_themes=()):
         # The fixed-name row stands in for every slot, so its settings are theirs.
         for slot in SLOT_IDS:
             posted.setdefault(slot, posted[LEGACY_LIKED_ID])
+    if isinstance(posted, dict) and isinstance(posted.get(LEGACY_THEME_ID), dict):
+        # The fixed-name row stands in for every theme slot, so its settings are theirs.
+        for theme in THEME_IDS:
+            posted.setdefault(theme, posted[LEGACY_THEME_ID])
     if isinstance(posted, dict):
         for catalog_id, prefs in posted.items():
             if catalog_id in possible and isinstance(prefs, dict):
@@ -310,8 +325,8 @@ def _save_preferences(original, draft, form, edit_kitsu, migrated):
             else:
                 catalog_values = _catalog_form_changes({**current, **set_fields}, form, edit_kitsu, new_themes=new_themes)
                 if original.get("catalogs") is not None and current.get("catalogs") is not None:
-                    prior = set(expand_slot_ids(original["catalogs"], SLOT_IDS))
-                    latest = expand_slot_ids(current["catalogs"], SLOT_IDS)
+                    prior = set(expand_theme_ids(expand_slot_ids(original["catalogs"], SLOT_IDS), THEME_IDS))
+                    latest = expand_theme_ids(expand_slot_ids(current["catalogs"], SLOT_IDS), THEME_IDS)
                     submitted = set(catalog_change["catalogs"])
                     selected = (set(latest) - (prior - submitted)) | (submitted - prior)
                     catalog_values["catalogs"] = [

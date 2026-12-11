@@ -51,7 +51,7 @@ from app.routes.utils import is_valid_user_id, rate_limit, respond_with
 # CRITICAL: Expose get_user and store_user for mock patches in tests (e.g. test_dubbed_catalogs)
 from app.services.db import get_user, store_user
 from app.services.recommendations.slots import REC_ROUTE_IDS
-from app.services.recommendations.themes import THEME_IDS
+from app.services.recommendations.themes import LEGACY_THEME_ID, THEME_IDS
 
 logger = get_logger("catalog")
 
@@ -60,7 +60,7 @@ catalog_bp = Blueprint("catalog", __name__)
 
 
 async def _empty_catalog(catalog_id: str):
-    if catalog_id in THEME_IDS:
+    if catalog_id in (*THEME_IDS, LEGACY_THEME_ID):
         return await respond_private_recommendations([])
     return await respond_with({"metas": []})
 

@@ -184,28 +184,26 @@
     </div>
 
     <!-- Support AniSync Modal (Global) -->
-    <div class="modal fade" id="supportModal" tabindex="-1" aria-labelledby="supportModalLabel" aria-hidden="true">
+    <div class="modal fade as-auth-dialog as-support-dialog" id="supportModal" tabindex="-1" aria-labelledby="supportModalLabel" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content text-start">
-                <div class="modal-header border-bottom border-white border-opacity-10 px-4 py-3">
-                    <div class="d-flex align-items-center gap-2">
-                        <i class="fa-solid fa-heart fs-5" style="color: #ef4444;"></i>
-                        <h5 class="modal-title fw-bold text-white mb-0" id="supportModalLabel">Support AniSync</h5>
-                    </div>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                <div class="modal-header">
+                    <h2 class="modal-title" id="supportModalLabel">
+                        <span class="as-support-badge" aria-hidden="true"><i class="fa-solid fa-heart"></i></span>
+                        <span>Support AniSync</span>
+                    </h2>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
-                <div class="modal-body px-4 py-4">
-                    <p class="text-secondary mb-4" style="font-size: var(--as-text-sm); line-height: 1.65; text-align: left;">
+                <div class="modal-body">
+                    <p class="as-support-copy">
                         AniSync is a solo passion project that I build, use, and maintain daily for the community. If you enjoy using it and want to support the time and effort that goes into it, buying a coffee is always appreciated!
                     </p>
-                    <div class="text-center pt-1 mb-2">
+                    <div class="as-auth-actions">
+                        <button type="button" class="as-btn" data-bs-dismiss="modal">Close</button>
                         <a href="https://ko-fi.com/atharvkharbade" target="_blank" rel="noopener noreferrer" class="as-btn as-btn--primary">
-                            <i class="fa-solid fa-mug-hot me-2"></i>Buy Me a Coffee
+                            <i class="fa-solid fa-mug-hot" aria-hidden="true"></i>Buy Me a Coffee
                         </a>
                     </div>
-                </div>
-                <div class="modal-footer border-top border-white border-opacity-10 px-4 py-2.5 d-flex justify-content-end">
-                    <button type="button" class="as-btn as-btn--compact" data-bs-dismiss="modal">Close</button>
                 </div>
             </div>
         </div>
@@ -217,7 +215,6 @@
 
     <footer class="text-center py-3 mt-2" style="border-top: 1px solid rgba(255, 255, 255, 0.08); color: #94a3b8;">
         <div class="container d-flex flex-column align-items-center justify-content-center text-center">
-            <p class="mb-2.5 text-secondary fw-medium w-100 text-center" style="font-size: var(--as-text-sm); letter-spacing: 0.01em;">Elevating your tracking experience.</p>
             <div class="d-flex justify-content-center align-items-center flex-wrap gap-3 w-100 text-center">
                 <a href="https://github.com/atharvkharbade/anisync-addon" target="_blank" rel="noopener noreferrer" class="github-link d-inline-flex align-items-center gap-2">
                     <i class="fa-brands fa-github fs-6"></i> GitHub

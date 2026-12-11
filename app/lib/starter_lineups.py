@@ -2,7 +2,7 @@
 
 from app.lib.simkl_credentials import simkl_version_for_token
 from app.services.recommendations.slots import LEGACY_LIKED_ID, LEGACY_LIKED_NAME, SLOT_IDS, slot_count
-from app.services.recommendations.themes import THEME_IDS, theme_count
+from app.services.recommendations.themes import LEGACY_THEME_ID, LEGACY_THEME_NAME, THEME_IDS, theme_count
 
 CATALOG_EDITOR_ROWS = (
     ('anisync_search', 'Search', 'search'),
@@ -36,9 +36,9 @@ CATALOG_EDITOR_ROWS = (
     ('comb_dropped', 'Dropped', 'combined'),
     ('anisync_rec', 'Top Picks', 'rec'),
     ('anisync_loved', 'Inspired by your Favorites', 'rec'),
-    ('anisync_item_1', 'Because you watched (Slot 1)', 'rec'),
-    ('anisync_item_2', 'Because you watched (Slot 2)', 'rec'),
-    ('anisync_item_3', 'Because you watched (Slot 3)', 'rec'),
+    ('anisync_item_1', 'Because you watched', 'rec'),
+    ('anisync_item_2', 'Because you watched', 'rec'),
+    ('anisync_item_3', 'Because you watched', 'rec'),
     *((catalog, "A theme picked for you", "rec") for catalog in THEME_IDS),
     ('anisync_spotlight', 'Spotlight', 'discovery'),
     ('anisync_schedule', 'Weekly Release Calendar', 'discovery'),
@@ -126,17 +126,48 @@ def build_starter_lineups(
         }
 
     if live_slots:
-        slots = list(SLOT_IDS[:slot_count(user.get("rec_item_slots"))])
+        slot_ids = list(SLOT_IDS[:slot_count(user.get("rec_item_slots"))])
+        slots = [slot_ids[0]]
+        rows[slot_ids[0]] = {
+            "id": slot_ids[0],
+            "ids": slot_ids,
+            "label": "Because You Watched",
+            "group": _GROUPS["rec"],
+            "gate": "enable_recommendations",
+            "home": any(rows[slot]["home"] for slot in slot_ids),
+            "conditional": False,
+        }
     else:
         # Without a Stremio/Nuvio link the editor shows the slots as one fixed-name row.
         slots = [LEGACY_LIKED_ID]
-        rows[LEGACY_LIKED_ID] = rows[SLOT_IDS[0]] | {"id": LEGACY_LIKED_ID, "label": LEGACY_LIKED_NAME}
+        rows[LEGACY_LIKED_ID] = rows[SLOT_IDS[0]] | {
+            "id": LEGACY_LIKED_ID, "label": LEGACY_LIKED_NAME, "conditional": False,
+        }
 
     lists = [catalog_id for catalog_id, _, source in CATALOG_EDITOR_ROWS if source in list_sources]
     discovery = [catalog_id for catalog_id, _, source in CATALOG_EDITOR_ROWS if source == "discovery"]
     recs = [] if user.get("is_guest") else ["anisync_rec", "anisync_loved"]
     count = 2 if first_run and "rec_theme_rows" not in user else theme_count(user.get("rec_theme_rows"))
-    themes = list(THEME_IDS[:count]) if recs else []
+    if recs and count > 0:
+        if live_slots:
+            theme_ids = list(THEME_IDS[:count])
+            themes = [theme_ids[0]]
+            rows[theme_ids[0]] = {
+                "id": theme_ids[0],
+                "ids": theme_ids,
+                "label": "Theme Picked for You",
+                "group": _GROUPS["rec"],
+                "gate": "enable_recommendations",
+                "home": any(rows[theme]["home"] for theme in theme_ids),
+                "conditional": False,
+            }
+        else:
+            themes = [LEGACY_THEME_ID]
+            rows[LEGACY_THEME_ID] = rows[THEME_IDS[0]] | {
+                "id": LEGACY_THEME_ID, "label": LEGACY_THEME_NAME, "conditional": False,
+            }
+    else:
+        themes = []
     search = ["anisync_search"]
     if not lists:
         # Guests and Stremio/Nuvio-only accounts: Discover rows carry the home screen.

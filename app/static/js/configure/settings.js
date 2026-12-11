@@ -130,7 +130,7 @@
             if (catId === 'anisync_search') {
                 return ['default', 'score', 'release_date'];
             }
-            if ((['anisync_rec', 'anisync_loved', 'anisync_liked'].includes(catId) || catId.startsWith('anisync_item_'))) {
+            if ((['anisync_rec', 'anisync_loved', 'anisync_liked', 'anisync_theme'].includes(catId) || catId.startsWith('anisync_item_') || catId.startsWith('anisync_theme_'))) {
                 return ['default', 'score', 'release_date', 'episodes', 'title'];
             }
             if (['anisync_top_airing', 'anisync_seasonal', 'anisync_schedule'].includes(catId)) {
@@ -242,7 +242,7 @@
         };
 
         function hasGeneratedCatalogName(catId) {
-            return catId.startsWith('anisync_item_') || catId.startsWith('anisync_theme_') || catId === 'anisync_liked';
+            return catId.startsWith('anisync_item_') || catId.startsWith('anisync_theme') || catId === 'anisync_liked';
         }
 
         function updateCatalogRowBadge(catId) {
@@ -1532,7 +1532,10 @@
         const kitsuEnabledCheckbox = document.getElementById("kitsu_enabled");
         const kitsuSyncCheckbox = document.getElementById("kitsu_sync_progress");
 
-        function syncCatalogManagement(isInitialLoad = false) {
+        function syncCatalogManagement(isInitialLoad = false, anchorEl = null) {
+            const anchorRect = !isInitialLoad && anchorEl && anchorEl.getClientRects().length
+                ? anchorEl.getBoundingClientRect()
+                : null;
             const malToken = configureInit.trackerConnections?.mal;
             const alToken = configureInit.trackerConnections?.anilist;
             const simklToken = configureInit.trackerConnections?.simkl;
@@ -1612,7 +1615,7 @@
 
             const recItems = document.querySelectorAll('.catalog-order-item[data-source="rec"]');
             recItems.forEach(item => {
-                if (item.dataset.themeNumber) return;
+                if (item.dataset.themeNumber || item.dataset.slotNumber || item.dataset.id === 'anisync_theme') return;
                 const cb = item.querySelector('.catalog-checkbox');
                 const isSlot = item.dataset.id.startsWith('anisync_item_') || item.dataset.id === 'anisync_liked';
                 if (!enableRecs) {
@@ -1677,16 +1680,23 @@
                     catalogManagementCard.style.display = "none";
                 }
             }
+
+            if (anchorRect) {
+                const delta = anchorEl.getBoundingClientRect().top - anchorRect.top;
+                if (Math.abs(delta) > 0.5) {
+                    window.scrollBy({ top: delta, behavior: "instant" });
+                }
+            }
         }
 
         list?.addEventListener('configure:lineup-gates', () => syncCatalogManagement(true));
 
         if (enableCatalogsCheckbox) {
-            enableCatalogsCheckbox.addEventListener("change", () => syncCatalogManagement(false));
+            enableCatalogsCheckbox.addEventListener("change", () => syncCatalogManagement(false, enableCatalogsCheckbox));
         }
 
         if (enableDiscoveryCheckbox) {
-            enableDiscoveryCheckbox.addEventListener("change", () => syncCatalogManagement(false));
+            enableDiscoveryCheckbox.addEventListener("change", () => syncCatalogManagement(false, enableDiscoveryCheckbox));
         }
 
 
@@ -1703,14 +1713,14 @@
             enableSearchCheckbox.addEventListener("change", function() {
                 const searchCatCb = document.getElementById("cat_anisync_search");
                 if (searchCatCb) searchCatCb.checked = this.checked;
-                syncCatalogManagement(false);
+                syncCatalogManagement(false, enableSearchCheckbox);
             });
         }
         const searchCatCb = document.getElementById("cat_anisync_search");
         if (searchCatCb) {
             searchCatCb.addEventListener("change", function() {
                 if (enableSearchCheckbox) enableSearchCheckbox.checked = this.checked;
-                syncCatalogManagement(false);
+                syncCatalogManagement(false, searchCatCb);
             });
         }
 
@@ -1843,7 +1853,7 @@
         syncTrackerProgressSwitches();
 
         if (combineCheckbox) {
-            combineCheckbox.addEventListener("change", () => syncCatalogManagement(false));
+            combineCheckbox.addEventListener("change", () => syncCatalogManagement(false, combineCheckbox));
 
             const malEnabledCheckbox = document.getElementById("mal_enabled");
             const alEnabledCheckbox = document.getElementById("anilist_enabled");
@@ -1861,7 +1871,7 @@
 
         // Recommendations UI Logic
         if (enableRecsCheckbox) {
-            enableRecsCheckbox.addEventListener("change", () => syncCatalogManagement(false));
+            enableRecsCheckbox.addEventListener("change", () => syncCatalogManagement(false, enableRecsCheckbox));
         }
 
         const keyInput = document.getElementById("gemini_api_key");

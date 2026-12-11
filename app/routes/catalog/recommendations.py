@@ -28,7 +28,14 @@ from app.services.recommendations.slots import (
     union_slot_items,
     visible_slot_ids,
 )
-from app.services.recommendations.themes import THEME_IDS, read_theme_map, theme_allowed, visible_theme_ids
+from app.services.recommendations.themes import (
+    LEGACY_THEME_ID,
+    THEME_IDS,
+    normalize_theme_settings,
+    read_theme_map,
+    theme_allowed,
+    visible_theme_ids,
+)
 
 
 async def respond_private_recommendations(metas):
@@ -38,7 +45,7 @@ async def respond_private_recommendations(metas):
 
 
 async def handle_recommendations_catalog(user, user_id, catalog_type, catalog_id, filters, extras=""):
-    is_theme = catalog_id in THEME_IDS
+    is_theme = catalog_id in (*THEME_IDS, LEGACY_THEME_ID)
     private = is_theme or catalog_id in (*SLOT_IDS, LEGACY_LIKED_ID)
     is_preview = bool(request.args.get("preview") or request.args.get("limit"))
     enabled = user.get("enable_recommendations", False) and not user.get("is_guest")
@@ -58,7 +65,7 @@ async def handle_recommendations_catalog(user, user_id, catalog_type, catalog_id
         return await respond([])
     if catalog_id in SLOT_IDS and catalog_id not in SLOT_IDS[:slot_count(user.get("rec_item_slots"))]:
         return await respond([])
-    if is_theme and catalog_id not in visible_theme_ids(user):
+    if catalog_id in THEME_IDS and catalog_id not in visible_theme_ids(user):
         return await respond([])
 
     cache = {} if is_theme else get_cached_recommendations(user_id) or {}
@@ -66,7 +73,25 @@ async def handle_recommendations_catalog(user, user_id, catalog_type, catalog_id
     if enabled:
         trigger_recommendation_update_background(user_id)
 
-    if is_theme:
+    if catalog_id == LEGACY_THEME_ID:
+        user = normalize_theme_settings(user)
+        active_themes = visible_theme_ids(user)
+        if not active_themes:
+            return await respond([])
+        configs = dict(user.get("catalog_configs") or {})
+        configs[LEGACY_THEME_ID] = configs.get(active_themes[0]) or {}
+        user = {**user, "catalog_configs": configs}
+        theme_map = read_theme_map(user_id)
+        alias_union = True
+        rows = []
+        for theme in active_themes:
+            row = theme_map.get(theme) or {}
+            if not row or not theme_allowed(row, user):
+                continue
+            items = [item for item in row.get("items") or () if matches_filters(item, user, strict_metadata=True)]
+            rows.append(await apply_catalog_dub_filter(items, user, theme))
+        metas = union_slot_items(rows)
+    elif catalog_id in THEME_IDS:
         row = read_theme_map(user_id).get(catalog_id) or {}
         if not theme_allowed(row, user):
             return await respond([])

@@ -200,13 +200,14 @@
     .catalog-source-badge {
         font-size: 0.68rem;
         letter-spacing: 0.03em;
-        width: auto;
-        min-width: 86px;
+        width: 116px;
+        min-width: 116px;
         display: inline-flex;
         align-items: center;
         justify-content: center;
         padding: 3px 8px;
         text-align: center;
+        white-space: nowrap;
         flex-shrink: 0;
         order: 3;
     }

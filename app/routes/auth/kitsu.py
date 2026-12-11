@@ -17,7 +17,7 @@ from config import Config
 from .blueprint import auth_bp
 
 logger = get_logger("auth")
-SIGN_IN_FAILED = "Kitsu sign-in failed. Check your email/username and password."
+SIGN_IN_FAILED = "Kitsu sign-in failed. Check your email and password."
 LINKED_ELSEWHERE = (
     "This Kitsu account is already connected to another AniSync account. "
     "Sign in with Kitsu to open those settings, or disconnect Kitsu there first."

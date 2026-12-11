@@ -14,7 +14,16 @@ from app.services.recommendations.slots import (
     slot_title,
     visible_slot_ids,
 )
-from app.services.recommendations.themes import THEME_IDS, read_theme_map, theme_allowed, visible_theme_ids
+from app.services.recommendations.themes import (
+    LEGACY_THEME_ID,
+    LEGACY_THEME_NAME,
+    THEME_IDS,
+    collapse_theme_ids,
+    normalize_theme_settings,
+    read_theme_map,
+    theme_allowed,
+    visible_theme_ids,
+)
 
 CATALOGS = [
     {
@@ -181,6 +190,12 @@ CATALOGS = [
         {"type": "anime", "id": slot, "name": f"Recommendation Slot {index}", "extra": [{"name": "skip"}]}
         for index, slot in enumerate(SLOT_IDS, 1)
     ],
+    {
+        "type": "anime",
+        "id": LEGACY_THEME_ID,
+        "name": LEGACY_THEME_NAME,
+        "extra": [{"name": "skip"}],
+    },
     *(
         {"type": "anime", "id": theme, "name": f"Theme Row {index}", "extra": [{"name": "skip"}]}
         for index, theme in enumerate(THEME_IDS, 1)
@@ -250,7 +265,7 @@ CATALOGS = [
     },
 ]
 
-REC_CATALOG_IDS = (*STATIC_REC_IDS, LEGACY_LIKED_ID, *SLOT_IDS, *THEME_IDS)
+REC_CATALOG_IDS = (*STATIC_REC_IDS, LEGACY_LIKED_ID, *SLOT_IDS, LEGACY_THEME_ID, *THEME_IDS)
 
 SHOW_PAGE_CATALOGS = [
     {
@@ -310,7 +325,7 @@ def get_configured_catalog(cat: dict, catalog_configs: dict, catalog_shapes: dic
 
     # Custom title override
     title = cat_cfg.get("title") or catalog_titles.get(cat_id)
-    if cat_id not in (*SLOT_IDS, *THEME_IDS) and title and str(title).strip():
+    if cat_id not in (*SLOT_IDS, *THEME_IDS, LEGACY_LIKED_ID, LEGACY_THEME_ID) and title and str(title).strip():
         c["name"] = str(title).strip()
 
     # Placement: "discover_only" hides row from Home board while keeping in Discover (Nuvio & Stremio)
@@ -423,17 +438,19 @@ def filter_user_catalogs(user: dict) -> list[dict]:
     live_names = False
     if enable_recommendations:
         user = normalize_slot_settings(user)
+        user = normalize_theme_settings(user)
         active_slots = visible_slot_ids(user)
         slot_map = read_or_assign_slots(user)
         live_names = live_row_names(user.get("uid") or user.get("user_id"))
     active_themes = visible_theme_ids(user)
-    theme_map = read_theme_map(user.get("uid") or user.get("user_id")) if active_themes else {}
+    theme_map = read_theme_map(user.get("uid") or user.get("user_id")) if active_themes and live_names else {}
     user_catalogs = user.get("catalogs")
     if user_catalogs is not None:
         user_catalogs = [c if c != "anime_tracker_search" else "anisync_search" for c in user_catalogs]
         if not live_names:
             # Only the slots this user shows feed the fixed-name row; hidden ones must not switch it on.
             user_catalogs = collapse_slot_ids([c for c in user_catalogs if c not in SLOT_IDS or c in active_slots])
+            user_catalogs = collapse_theme_ids([c for c in user_catalogs if c not in THEME_IDS or c in active_themes])
 
     catalog_shapes = user.get("catalog_shapes", {}) or {}
     catalog_configs = user.get("catalog_configs", {}) or {}
@@ -442,7 +459,15 @@ def filter_user_catalogs(user: dict) -> list[dict]:
 
     def _configure(cat):
         cat_id = cat["id"]
+        if cat_id == LEGACY_THEME_ID:
+            if live_names or not active_themes:
+                return None
+            # The fixed-name row stands in for the themes, so it wears the first active theme's row settings.
+            configs = {**catalog_configs, cat_id: catalog_configs.get(active_themes[0]) or {}}
+            return get_configured_catalog(cat, configs, catalog_shapes, catalog_titles, catalog_placements)
         if cat_id in THEME_IDS:
+            if not live_names:
+                return None
             row = theme_map.get(cat_id) or {}
             if cat_id not in active_themes or not row.get("title") or not row.get("items") or not theme_allowed(row, user):
                 return None

@@ -22,6 +22,7 @@
                 <span class="as-row-help d-block">Picks based on shows you recently loved or finished, refreshed every day. Link Stremio or Nuvio under Accounts to split it into rows named after each show, like “Because you watched Frieren”.</span></div>
             </div>
             {% endif %}
+            {% if rec_live_names %}
             {% call field_row('rec_theme_rows', 'Theme rows', 'Extra rows built around themes you like, such as “Time-Bending Mystery”. A row shows up once it has enough titles.') %}
             <div class="as-stepper">
                 <button type="button" class="as-btn as-icon-btn" data-rec-step="-1" aria-label="Fewer theme rows">−</button>
@@ -30,6 +31,11 @@
                 <button type="button" class="as-btn as-icon-btn" data-rec-step="1" aria-label="More theme rows">+</button>
             </div>
             {% endcall %}
+            {% else %}
+            {% set theme_row_enabled = user.get('rec_theme_rows', 0) > 0 and (user.get('catalogs') is none or 'anisync_theme' in user.get('catalogs', [])) %}
+            {{ preference_switch('enable_theme_row', '“Theme Picks for You”', 'Extra row built around themes you like, blending picks from your taste. Link Stremio or Nuvio under Accounts to split it into rows named after each theme, like “Time-Bending Mystery”.', theme_row_enabled) }}
+            <input type="hidden" id="rec_theme_rows" name="rec_theme_rows" value="{{ user.get('rec_theme_rows', 0) }}">
+            {% endif %}
             {{ preference_switch('recommend-top-picks', 'Top Picks for You', 'Show the row of anime ranked for you.', false) }}
 
             {{ preference_switch('recommendations_filter_watched', 'Hide shows already on my lists', 'Keep titles from your tracker lists out of your recommendations.', user.get('recommendations_filter_watched', true)) }}

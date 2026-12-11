@@ -73,7 +73,7 @@ def discovery_poster_strips(discover_source: str = "blend") -> dict[str, list[st
 
 
 # Shown until the first rebuild names a slot after one of the user's shows.
-UNNAMED_SLOT = "Because you watched a recent show"
+UNNAMED_SLOT = "Because you watched"
 
 
 def recommendation_editor_rows(user: dict, *, include_inactive_themes: bool = False) -> tuple[bool, tuple]:
@@ -89,12 +89,20 @@ def recommendation_editor_rows(user: dict, *, include_inactive_themes: bool = Fa
         live_row_names,
         slot_title,
     )
-    from app.services.recommendations.themes import THEME_IDS, read_theme_map, theme_allowed, theme_count
+    from app.services.recommendations.themes import (
+        LEGACY_THEME_ID,
+        LEGACY_THEME_NAME,
+        THEME_IDS,
+        read_theme_map,
+        theme_allowed,
+        theme_count,
+    )
 
     if user.get("is_guest"):
         return False, tuple(row for row in CATALOG_EDITOR_ROWS if row[0] not in THEME_IDS)
     live = live_row_names(user.get("uid"))
     labels = {}
+    active_themes = THEME_IDS[:theme_count(user.get("rec_theme_rows"))] if live else ()
     if live:
         try:
             from app.services.recommendations.cache import recommendations_cache_collection
@@ -107,16 +115,15 @@ def recommendation_editor_rows(user: dict, *, include_inactive_themes: bool = Fa
                     labels[slot] = f"Because you {row.get('verb') or 'watched'} {title}"
         except Exception as error:
             logger.warning("Could not read recommendation row names: %s", type(error).__name__)
-    active_themes = THEME_IDS[:theme_count(user.get("rec_theme_rows"))]
-    if active_themes:
-        try:
-            themes = read_theme_map(user.get("uid"))
-            for catalog in active_themes:
-                row = themes.get(catalog) or {}
-                if row.get("title") and theme_allowed(row, user):
-                    labels[catalog] = row["title"]
-        except Exception as error:
-            logger.warning("Could not read theme row names: %s", type(error).__name__)
+        if active_themes:
+            try:
+                themes = read_theme_map(user.get("uid"))
+                for catalog in active_themes:
+                    row = themes.get(catalog) or {}
+                    if row.get("title") and theme_allowed(row, user):
+                        labels[catalog] = row["title"]
+            except Exception as error:
+                logger.warning("Could not read theme row names: %s", type(error).__name__)
     rows = []
     for item_id, name, source in CATALOG_EDITOR_ROWS:
         if item_id in SLOT_IDS:
@@ -125,23 +132,35 @@ def recommendation_editor_rows(user: dict, *, include_inactive_themes: bool = Fa
             elif item_id == SLOT_IDS[0]:
                 rows.append((LEGACY_LIKED_ID, LEGACY_LIKED_NAME, source))
             continue
-        if item_id not in THEME_IDS or include_inactive_themes or item_id in active_themes:
-            rows.append((item_id, labels.get(item_id, name), source))
+        if item_id in THEME_IDS:
+            if live:
+                if include_inactive_themes or item_id in active_themes:
+                    rows.append((item_id, labels.get(item_id, name), source))
+            elif item_id == THEME_IDS[0]:
+                rows.append((LEGACY_THEME_ID, LEGACY_THEME_NAME, source))
+            continue
+        rows.append((item_id, labels.get(item_id, name), source))
     return live, tuple(rows)
 
 
 def collapse_editor_slots(user: dict) -> dict:
-    """Saved slot choices, folded into the single fixed-name row the editor shows."""
+    """Saved slot and theme choices, folded into the single fixed-name rows the editor shows."""
     from app.services.recommendations.slots import LEGACY_LIKED_ID, SLOT_IDS, collapse_slot_ids
+    from app.services.recommendations.themes import LEGACY_THEME_ID, THEME_IDS, collapse_theme_ids, theme_count
 
     user = dict(user)
     configs = dict(user.get("catalog_configs") or {})
     if SLOT_IDS[0] in configs:
         configs[LEGACY_LIKED_ID] = configs[SLOT_IDS[0]]
+    shown_themes = THEME_IDS[: theme_count(user.get("rec_theme_rows"))]
+    first_theme = next((t for t in shown_themes if t in configs), THEME_IDS[0])
+    if first_theme in configs:
+        configs[LEGACY_THEME_ID] = configs[first_theme]
     user["catalog_configs"] = configs
     shown = SLOT_IDS[: user.get("rec_item_slots") or 2]
     if user.get("catalogs") is not None:
         user["catalogs"] = collapse_slot_ids([c for c in user["catalogs"] if c not in SLOT_IDS or c in shown])
+        user["catalogs"] = collapse_theme_ids([c for c in user["catalogs"] if c not in THEME_IDS or c in shown_themes])
     if user.get("catalogs_order") is not None:
-        user["catalogs_order"] = collapse_slot_ids(user["catalogs_order"])
+        user["catalogs_order"] = collapse_theme_ids(collapse_slot_ids(user["catalogs_order"]))
     return user

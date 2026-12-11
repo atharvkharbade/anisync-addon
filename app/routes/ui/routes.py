@@ -276,14 +276,14 @@ async def configure(user_id: str = ""):
         simkl_reconnect_reason = "legacy_login"
 
     from app.services.recommendations.slots import normalize_slot_settings
-    from app.services.recommendations.themes import theme_count
+    from app.services.recommendations.themes import normalize_theme_settings, theme_count
 
     kitsu_grant = get_kitsu_grant(user, {"token_expired": 1})
     kitsu_connected = kitsu_grant is not None
     kitsu_expired = bool(kitsu_grant and kitsu_grant.get("token_expired"))
     simkl_reconnect_needed = bool(user.get("simkl_needs_reconnect") or simkl_reconnect_reason)
     starter_eligible = session.pop(CONFIGURE_STARTER, None) == str(uid)
-    configure_user = normalize_slot_settings(user, for_configure=True)
+    configure_user = normalize_theme_settings(normalize_slot_settings(user, for_configure=True), for_configure=True)
     catalog_editor_visible = has_catalog_editor(user, kitsu_connected)
     anilist_custom_lists = list(user.get("anilist_custom_lists") or [])
     snapshot_id = user.get("anilist_custom_lists_user_id")
@@ -512,8 +512,13 @@ async def compare_trackers():
         response.headers["Cache-Control"] = "no-store"
         return response
 
+    view = (request.args.get("view") or "").strip().lower() or None
     only_diff = "1" in request.args.getlist("only_diff") if "only_diff" in request.args else True
+    compare = (request.args.get("compare") or "").strip().lower()
     tracker_filter = (request.args.get("tracker") or "").strip().lower()
+    title_lang = (request.args.get("lang") or "").strip().lower() or None
+    search_query = (request.args.get("q") or "").strip()
+    refresh = request.args.get("refresh") == "1"
     try:
         page = max(1, int(request.args.get("page", "1")))
     except (TypeError, ValueError):
@@ -525,7 +530,12 @@ async def compare_trackers():
         user,
         only_diff=only_diff,
         tracker_filter=tracker_filter,
+        compare=compare,
+        view=view,
         page=page,
+        title_lang=title_lang,
+        search_query=search_query,
+        refresh=refresh,
     )
     resp = await make_response(await _render("configure/compare.html", user=user, comparison=comparison))
     resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"

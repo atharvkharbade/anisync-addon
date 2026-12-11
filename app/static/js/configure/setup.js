@@ -1,4 +1,5 @@
 document.addEventListener('DOMContentLoaded', () => {
+    const SETUP_DRAFT_VERSION = 2;
     const view = document.getElementById('configure-setup');
     if (!view) return;
 
@@ -51,6 +52,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function rememberSetup(push = false) {
         if (view.hidden) return;
         const draft = {
+            v: SETUP_DRAFT_VERSION,
             userId,
             review: view.dataset.step === 'preview',
             lineup: radio('setup-lineup'),
@@ -73,8 +75,15 @@ document.addEventListener('DOMContentLoaded', () => {
         return {...preset, rows: [...preset.rows, ...currentRows.filter(row => row.imported && row.checkbox.checked)]};
     }
 
+    function rowCheckboxes(row) {
+        return row.checkboxes || [row.checkbox];
+    }
+
     function rowEnabled(row, current) {
-        return current ? (currentChoices.get(row.id) ?? row.checkbox.checked) : !disabledRows.has(row.id);
+        if (current) {
+            return currentChoices.get(row.id) ?? rowCheckboxes(row).some(cb => cb.checked);
+        }
+        return !disabledRows.has(row.id);
     }
 
     function selection() {
@@ -84,10 +93,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function applyCurrentLineup() {
         const previous = new Map();
-        for (const {id, checkbox} of currentRows) {
-            if (!currentChoices.has(id) || currentChoices.get(id) === checkbox.checked) continue;
-            previous.set(checkbox, checkbox.checked);
-            checkbox.checked = currentChoices.get(id);
+        for (const row of currentRows) {
+            if (!currentChoices.has(row.id)) continue;
+            const target = currentChoices.get(row.id);
+            for (const checkbox of rowCheckboxes(row)) {
+                if (checkbox.checked === target) continue;
+                previous.set(checkbox, checkbox.checked);
+                checkbox.checked = target;
+            }
         }
         if (previous.size) document.dispatchEvent(new Event('configure:changed'));
         return () => {
@@ -130,15 +143,16 @@ document.addEventListener('DOMContentLoaded', () => {
             ['Synopses', selectedMeta],
         ];
         container.replaceChildren(...items.map(([k, v]) => {
-            const pill = document.createElement('span');
-            pill.className = 'as-setup-recap-pill';
+            const cell = document.createElement('div');
+            cell.className = 'as-setup-recap-item';
             const keyEl = document.createElement('span');
             keyEl.className = 'as-setup-recap-key';
             keyEl.textContent = k;
             const valEl = document.createElement('strong');
+            valEl.className = 'as-setup-recap-val';
             valEl.textContent = v;
-            pill.append(keyEl, valEl);
-            return pill;
+            cell.append(keyEl, valEl);
+            return cell;
         }));
     }
 
@@ -171,36 +185,23 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function showPreview() {
         const sections = new Map();
-        const countBadges = new Map();
         groups.replaceChildren();
         const {id, rows} = lineup();
-        function refreshGroupCount(groupName) {
-            const badge = countBadges.get(groupName);
-            if (!badge) return;
-            const enabled = rows.filter(r => r.group === groupName && rowEnabled(r, id === 'current')).length;
-            const total = rows.filter(r => r.group === groupName).length;
-            badge.textContent = enabled === total ? String(total) : enabled + ' / ' + total;
-        }
         for (const row of rows) {
             if (!sections.has(row.group)) {
                 const section = document.createElement('section');
                 section.className = 'as-card';
                 const heading = document.createElement('h3');
                 heading.className = 'as-setup-group-head';
-                const headingText = document.createElement('span');
-                headingText.textContent = row.group;
-                const badge = document.createElement('span');
-                badge.className = 'as-setup-group-count';
-                heading.append(headingText, badge);
+                heading.textContent = row.group;
                 section.append(heading);
                 groups.append(section);
                 sections.set(row.group, section);
-                countBadges.set(row.group, badge);
             }
             const label = document.createElement('label');
             label.className = 'as-setup-preview-row form-switch';
             const title = document.createElement('span');
-            title.textContent = row.label + (row.conditional ? ' (when available)' : '');
+            title.textContent = row.label;
             const toggle = document.createElement('input');
             toggle.type = 'checkbox';
             toggle.className = 'form-check-input as-switch';
@@ -210,13 +211,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (id === 'current') currentChoices.set(row.id, toggle.checked);
                 else if (toggle.checked) disabledRows.delete(row.id);
                 else disabledRows.add(row.id);
-                refreshGroupCount(row.group);
                 updateSummary();
             });
             label.append(title, toggle);
             sections.get(row.group).append(label);
         }
-        for (const groupName of countBadges.keys()) refreshGroupCount(groupName);
         setStep(true);
     }
 
@@ -244,13 +243,38 @@ document.addEventListener('DOMContentLoaded', () => {
         firstRun = initial;
         presetOptions = initial && draft?.starter ? draft.starter : starter;
         const groupsBySource = {search: 'Search', rec: 'Recommendations', discovery: 'Discover', custom: 'Imported catalogs'};
-        currentRows = [...editor.querySelectorAll('.catalog-order-item:not(.d-none)')]
-            .map(row => {
-                const {id, source} = row.dataset;
-                return {id, checkbox: row.querySelector('.catalog-checkbox'),
+        currentRows = [];
+        const groupedCurrent = new Map();
+        for (const row of editor.querySelectorAll('.catalog-order-item:not(.d-none)')) {
+            const {id, source} = row.dataset;
+            const checkbox = row.querySelector('.catalog-checkbox');
+            const group = groupsBySource[source] || 'Your lists';
+            const groupKey = id.startsWith('anisync_item_') ? 'group:slots'
+                : id.startsWith('anisync_theme_') ? 'group:themes' : null;
+            if (groupKey) {
+                let entry = groupedCurrent.get(groupKey);
+                if (!entry) {
+                    entry = {
+                        id: groupKey,
+                        checkboxes: [],
+                        label: groupKey === 'group:slots' ? 'Because You Watched' : 'Theme Picked for You',
+                        group,
+                        imported: false,
+                    };
+                    groupedCurrent.set(groupKey, entry);
+                    currentRows.push(entry);
+                }
+                entry.checkboxes.push(checkbox);
+            } else {
+                currentRows.push({
+                    id,
+                    checkbox,
                     label: row.querySelector('.catalog-item-title').textContent.trim(),
-                    group: groupsBySource[source] || 'Your lists', imported: source === 'custom'};
-            });
+                    group,
+                    imported: source === 'custom',
+                });
+            }
+        }
         disabledRows = new Set();
         currentChoices = new Map(draft?.currentChoices);
         document.getElementById('setup-title').textContent = initial ? 'Let’s set up AniSync' : 'Set up your lineup';
@@ -260,7 +284,7 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('setup-keep-lineup').hidden = initial;
         const keepCount = document.getElementById('setup-keep-count');
         if (keepCount) {
-            const activeCount = currentRows.filter(row => row.checkbox.checked).length;
+            const activeCount = currentRows.filter(row => rowCheckboxes(row).some(cb => cb.checked)).length;
             keepCount.textContent = catalogCount(activeCount) + ' · unchanged';
         }
         view.querySelector('input[name="setup-destination"][value="default"]').checked = true;
@@ -318,7 +342,18 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         set(form.elements.metadata_language, 'value', metadata.value);
-        if (firstRun) set(form.elements.rec_theme_rows, 'value', String(presetOptions.themeRows));
+        const chosenLineup = lineup();
+        const themeOffered = chosenLineup.rows.some(
+            r => r.id === 'group:themes' || r.id === 'anisync_theme' || r.id.startsWith('anisync_theme_')
+        );
+        const themeOn = selection().some(
+            r => r.id === 'group:themes' || r.id === 'anisync_theme' || r.id.startsWith('anisync_theme_')
+        );
+        if (firstRun) {
+            set(form.elements.rec_theme_rows, 'value', String(themeOn ? (presetOptions.themeRows || 2) : 0));
+        } else if (themeOffered && !themeOn) {
+            set(form.elements.rec_theme_rows, 'value', '0');
+        }
         const title = radio('setup-title-language');
         if (title) set(form.elements.title_language, 'value', title);
         for (const {tracker, setting, choice} of syncInputs) {
@@ -448,7 +483,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const match = setupLocation();
         if (!match) return false;
         const draft = window.history.state?.anisyncSetup;
-        const ownDraft = draft?.userId === userId ? draft : null;
+        const ownDraft = draft?.userId === userId && draft?.v === SETUP_DRAFT_VERSION ? draft : null;
         const initial = Boolean(ownDraft?.starter || view.dataset.firstRun === 'true');
         start(initial, ownDraft, ownDraft?.review ?? Boolean(match[2]));
         return true;

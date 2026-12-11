@@ -4,8 +4,10 @@ function applyCatalogLineup(list, lineup) {
     )];
     const rows = [...list.querySelectorAll('.catalog-order-item')];
     const byId = new Map(rows.map(row => [row.dataset.id, row]));
-    const selected = new Set(lineup.map(row => row.id));
-    if (lineup.some(row => !byId.has(row.id))) return;
+    const expandRowIds = row => (Array.isArray(row.ids) && row.ids.length ? row.ids : [row.id]);
+    const selectedIds = lineup.flatMap(expandRowIds);
+    const selected = new Set(selectedIds);
+    if (selectedIds.some(id => !byId.has(id))) return;
 
     const beforeGates = new Set(gates.filter(gate => gate.checked).map(gate => gate.id));
     const beforeRows = new Set(rows.filter(row => row.querySelector('.catalog-checkbox').checked)
@@ -20,7 +22,7 @@ function applyCatalogLineup(list, lineup) {
         document.dispatchEvent(new Event('configure:changed'));
     }
 
-    const order = [...lineup.map(row => byId.get(row.id)), ...rows.filter(row => !selected.has(row.dataset.id))];
+    const order = [...selectedIds.map(id => byId.get(id)), ...rows.filter(row => !selected.has(row.dataset.id))];
     update(new Set(lineup.map(row => row.gate).filter(Boolean)), order, selected);
     return () => update(beforeGates, rows, beforeRows);
 }
