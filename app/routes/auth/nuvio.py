@@ -24,6 +24,7 @@ from app.services.db.write_leases import claim_write_lease, release_write_lease
 
 from .blueprint import auth_bp
 from .playback import (
+    FAILURE,
     PROOF,
     after_disconnect,
     connect_error,
@@ -31,6 +32,7 @@ from .playback import (
     field,
     finish_signin,
     limit_attempt,
+    maybe_playback_claim,
     payload,
     refresh_recommendations,
     response,
@@ -106,11 +108,20 @@ async def connect_nuvio():
 
         issuer = config["base"]
         identity = identity_digest(issuer, account_id, profile.id)
-        uid, created, enabled = bind(PROVIDER, identity, {
+        nuvio_fields = {
             "account_id": account_id, "profile_id": profile.id, "profile_index": index, "profile_name": profile.name,
             "email_hint": private_hint(email), "session_id": auth_session, "issuer": issuer,
             "refresh_token": encrypt_credential(rotated.refresh_token), "refresh_revision": token_hex(16),
-        }, target, session.get(PROOF), expected_signin_uid=signin_uid)
+        }
+        try:
+            uid, created, enabled = bind(
+                PROVIDER, identity, nuvio_fields, target, session.get(PROOF), expected_signin_uid=signin_uid,
+            )
+        except LinkConflict:
+            claim_url = maybe_playback_claim(PROVIDER, identity, nuvio_fields, target, signin_uid)
+            if claim_url:
+                return {"ok": False, "error": FAILURE, "claim_url": claim_url}, 409, {"Cache-Control": "no-store"}
+            raise
         current = grants(PROVIDER).find_one({
             "_id": uid, "identity": identity, "session_id": auth_session,
         }, {"link_id": 1})

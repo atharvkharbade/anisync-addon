@@ -10,6 +10,8 @@ from app.lib.notices import TRACKER_ACCOUNT_CONFLICT
 from app.routes.auth.access import owning_user
 from app.routes.auth.blueprint import auth_bp
 from app.routes.auth.helpers import (
+    _PREFIXES,
+    CLAIM_LABELS,
     CLAIM_SESSION_KEY,
     CLAIMS,
     TRACKER_LABELS,
@@ -20,6 +22,7 @@ from app.routes.auth.helpers import (
     save_tracker_connection,
     tracker_credentials_digest,
 )
+from app.routes.auth.playback import finish_signin, refresh_recommendations
 from app.routes.auth.tracker_transfers import (
     account_connections,
     complete_transfer,
@@ -34,11 +37,22 @@ from app.routes.auth.tracker_transfers import (
 )
 from app.routes.utils import rate_limit
 from app.services.db import db
-from app.services.db.playback_grants import LinkConflict, identity_digest, remember_tracker_authority
+from app.services.db.kitsu_grants import _link_kitsu, get_kitsu_grant
+from app.services.db.playback_grants import (
+    PROVIDERS,
+    TRACKER_FIELDS,
+    LinkConflict,
+    bind,
+    exact_user,
+    grants,
+    identity_digest,
+    remember_tracker_authority,
+)
 from app.services.simkl_auth import schedule_simkl_revocation
+from app.services.stremio_catalog_push import request_push
 
 logger = get_logger("auth")
-ACTIONS = ("switch", "delete-current", "keep", "cancel")
+ACTIONS = ("switch", "delete-current", "keep", "move", "cancel")
 
 
 def _claim_selector(browser, uid, claim_id):
@@ -53,7 +67,16 @@ def _accounts(claim, current):
     users = db.get_collection("users")
     if current["_id"] != claim["current_document"]:
         raise TrackerAccountConflict()
-    matches = list(users.find(_identity_query(provider, identity)).limit(2))
+    if provider in TRACKER_FIELDS:
+        matches = list(users.find(_identity_query(provider, identity)).limit(2))
+    elif provider == "kitsu":
+        matches = list(users.find({"kitsu_user_id": identity, "is_guest": {"$ne": True}}).limit(2))
+    elif provider in PROVIDERS:
+        grant = grants(provider).find_one({"identity": identity, "login_enabled": True}, {"_id": 1})
+        doc = users.find_one({"uid": grant["_id"], "is_guest": {"$ne": True}}) if grant else None
+        matches = [doc] if doc else []
+    else:
+        raise TrackerAccountConflict()
     if len(matches) != 1 or matches[0]["_id"] != claim["old_document"] or matches[0]["uid"] != claim["old_uid"]:
         raise TrackerAccountConflict()
     if tracker_credentials_digest(provider, matches[0]) != claim["old_credentials"]:
@@ -71,7 +94,7 @@ def _plan(claim, other, current, browser):
     other_slots, current_slots = tracker_slots(other), tracker_slots(current)
     other_grants, current_grants = account_connections(other), account_connections(current)
     other_logins = [TRACKER_LABELS[key] for key in other_slots if key != provider]
-    other_logins.extend(key.capitalize() for key, (_, login) in other_grants.items() if login)
+    other_logins.extend(key.capitalize() for key, (_, login) in other_grants.items() if login and key != provider)
     moves = {
         key: identity for key, identity in current_slots.items()
         if key != provider and key not in other_slots and identity
@@ -86,12 +109,24 @@ def _plan(claim, other, current, browser):
     snapshot = identity_digest(
         other_slots, current_slots, other_grants, current_grants, other.get("manifest_token"), current.get("manifest_token"),
     )
+    if provider in TRACKER_FIELDS:
+        replaces_current = provider in current_slots and current_slots[provider] != claim["tracker_id"]
+    elif provider == "kitsu":
+        replaces_current = "kitsu" in current_grants and str(current.get("kitsu_user_id") or "") != claim["tracker_id"]
+    elif provider in PROVIDERS:
+        cur_grant = grants(provider).find_one({"_id": current["uid"]}, {"identity": 1})
+        replaces_current = bool(cur_grant and cur_grant.get("identity") != claim["tracker_id"])
+    else:
+        replaces_current = False
+    can_move = bool(other_logins) and not (
+        provider in _PREFIXES and other["uid"] == f"{_PREFIXES[provider]}{claim['tracker_id']}"
+    )
     return {
-        "id": claim["_id"], "label": TRACKER_LABELS[provider], "other_logins": other_logins,
+        "id": claim["_id"], "label": CLAIM_LABELS[provider], "other_logins": other_logins, "can_move": can_move,
         "move_labels": [TRACKER_LABELS[key] for key in moves], "dropped": dropped,
         "current_connections": [key.capitalize() for key in current_grants],
-        "other_connections": [key.capitalize() for key in other_grants],
-        "replaces_current_tracker": provider in current_slots and current_slots[provider] != claim["tracker_id"],
+        "other_connections": [key.capitalize() for key in other_grants if key != provider],
+        "replaces_current_tracker": replaces_current,
         "moves": moves, "keys": keys,
         "confirmation": identity_digest(browser["tracker_attempt_binding"], snapshot),
         "csrf": {action: _csrf(browser, claim["_id"], action) for action in ACTIONS},
@@ -118,6 +153,14 @@ def pending_tracker_claim(browser, user):
 
 def _switch_to_other(claim, other):
     provider, tracker_id = claim["provider"], claim["tracker_id"]
+    if provider == "kitsu":
+        payload = claim["fields"]
+        if not _link_kitsu(other, payload["profile"], payload["fields"], get_kitsu_grant(other)):
+            raise TrackerAccountConflict()
+        return exact_user(other["uid"]) or other
+    if provider in PROVIDERS:
+        bind(provider, tracker_id, claim["fields"], None, None, expected_signin_uid=other["uid"], locked=True)
+        return exact_user(other["uid"]) or other
     updated = other.copy()
     previous_refresh = apply_verified_tracker(updated, provider, claim["fields"], preserve_preferences=True)
     if not save_tracker_connection(provider, other, updated):
@@ -156,8 +199,12 @@ async def tracker_account_choice():
             return redirect(accounts_url, code=303)
         other = _accounts(claim, owner)
         plan = _plan(claim, other, owner, session)
-        loser_uid = {"keep": other["uid"], "delete-current": owner["uid"]}.get(action)
-        with transfer_locks(plan["keys"], (owner["uid"], other["uid"]), loser_uid):
+        loser_uid = {"keep": other["uid"], "move": other["uid"], "delete-current": owner["uid"]}.get(action)
+        kitsu_targets = (
+            (owner["uid"], other["uid"]) if claim["provider"] == "kitsu" and action in ("switch", "keep", "move")
+            else loser_uid
+        )
+        with transfer_locks(plan["keys"], (owner["uid"], other["uid"]), kitsu_targets):
             current = owning_user(session)
             if not current or current["uid"] != owner["uid"]:
                 return "Sign in to open these settings.", 403, {"Cache-Control": "no-store"}
@@ -167,12 +214,13 @@ async def tracker_account_choice():
                 not latest["keys"] <= plan["keys"]
                 or loser_uid and form.get("confirmation") != latest["confirmation"]
                 or action == "keep" and latest["other_logins"]
+                or action == "move" and not latest["can_move"]
             ):
                 raise TrackerAccountConflict()
             if transfer_in_progress(current["uid"], other["uid"]):
                 raise LinkConflict()
             ensure_movable(other, (claim["provider"],))
-            if action == "keep":
+            if action in ("keep", "move"):
                 ensure_movable(current, (claim["provider"],))
             if action == "delete-current":
                 ensure_movable(current, latest["moves"])
@@ -180,7 +228,7 @@ async def tracker_account_choice():
             if claim is None:
                 raise TrackerAccountConflict()
             session.pop(CLAIM_SESSION_KEY, None)
-            if action == "keep":
+            if action in ("keep", "move"):
                 job = prepare_transfer(claim, current, other, action, {}, latest["keys"])
                 winner = complete_transfer(job)
             else:
@@ -191,7 +239,20 @@ async def tracker_account_choice():
                 else:
                     invalidate_transfer_caches(winner)
 
-        finish_tracker_signin(session, winner["uid"], claim["provider"], claim["tracker_id"])
+        if claim["provider"] in PROVIDERS:
+            finish_signin(claim["provider"], claim["tracker_id"], winner["uid"], False, True)
+            if claim["provider"] == "stremio":
+                request_push(winner["uid"])
+            refresh_recommendations(winner["uid"])
+            if action == "move":
+                refresh_recommendations(other["uid"])
+            if binding := session.pop("stremio_attempt_binding", None):
+                db.get_collection("stremio_signin_attempts").delete_many({"binding": binding})
+        else:
+            finish_tracker_signin(session, winner["uid"], claim["provider"], claim["tracker_id"])
+        if action == "move":
+            await flash(f"Moved {CLAIM_LABELS[claim['provider']]} to this account.", "success")
+            return redirect(accounts_url, code=303)
         await flash("Reinstall AniSync from here so your app uses these settings.", "info")
         return redirect(url_for("ui.configure", _anchor="install"), code=303)
     except LinkConflict:

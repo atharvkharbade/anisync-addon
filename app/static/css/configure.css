@@ -151,8 +151,23 @@ body :is(.as-btn--primary, .btn-primary) {
     text-decoration: none;
 }
 
-.as-tracker-claim {
+body .as-tracker-claim {
     margin-bottom: 1rem;
+    border-color: var(--as-warn-border) !important;
+    box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.14);
+}
+
+.as-claim-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: .35rem;
+    padding: .18rem .6rem;
+    margin-bottom: .55rem;
+    border-radius: 999px;
+    background: var(--as-warn-bg);
+    color: var(--as-warn-fg);
+    font-size: var(--as-text-xs);
+    font-weight: 650;
 }
 
 .as-tracker-claim h2 {
@@ -4632,6 +4647,32 @@ body .form-switch .form-check-input:not(:checked) {
 .as-options-card details > summary + .as-row { border-top: 0; margin-top: .25rem; }
 .as-options-card > .as-btn { margin-top: .25rem; }
 
+#search-options-container[hidden] {
+    display: none;
+}
+
+.as-search-subrow {
+    border-top: 1px dashed var(--as-hairline);
+    margin-top: .35rem;
+    padding-top: .75rem;
+}
+
+.as-search-subrow-control {
+    display: flex;
+    justify-content: flex-end;
+}
+
+body .as-switch-action-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: .45rem;
+    min-height: 38px;
+    padding: .35rem .9rem;
+    border-radius: 10px;
+    font-size: var(--as-text-sm);
+    white-space: nowrap;
+}
+
 /* Poster thumbnails on Discover catalog rows. */
 .as-catalog-strip {
     display: flex;
@@ -4709,6 +4750,7 @@ body .as-number-unit .as-input::-webkit-outer-spin-button {
 @container (max-width: 34rem) {
     .as-field-row { flex-direction: column; align-items: stretch; gap: .5rem; }
     .as-field-control { width: 100%; }
+    .as-search-subrow-control { justify-content: flex-start; }
     .as-field-control .as-stepper, .as-number-unit { justify-content: flex-start; }
 }
 

@@ -28,6 +28,7 @@ _ATTEMPTS = "tracker_signin_attempts"
 CLAIMS = "tracker_account_claims"
 CLAIM_SESSION_KEY = "tracker_account_claim_id"
 TRACKER_LABELS = {"mal": "MyAnimeList", "anilist": "AniList", "simkl": "Simkl"}
+CLAIM_LABELS = {**TRACKER_LABELS, "kitsu": "Kitsu", "stremio": "Stremio", "nuvio": "Nuvio"}
 _GRANT_FIELDS = {
     "mal": ("mal_access_token", "mal_refresh_token", "mal_expires_at", "mal_refresh_lock_owner"),
     "anilist": ("anilist_token",),
@@ -53,8 +54,9 @@ class TrackerLinkCollision(Exception):
 def store_tracker_claim(session_obj, collision, provider, tracker_id, fields):
     now = datetime.now(UTC)
     claim_id = secrets.token_urlsafe(32)
+    binding = session_obj.setdefault("tracker_attempt_binding", secrets.token_urlsafe(24))
     db.get_collection(CLAIMS).insert_one({
-        "_id": claim_id, "binding": session_obj["tracker_attempt_binding"],
+        "_id": claim_id, "binding": binding,
         "provider": provider, "tracker_id": tracker_id, "fields": fields,
         "old_uid": collision.other["uid"], "old_document": collision.other["_id"],
         "old_credentials": tracker_credentials_digest(provider, collision.other),
@@ -65,6 +67,11 @@ def store_tracker_claim(session_obj, collision, provider, tracker_id, fields):
 
 
 def tracker_credentials_digest(provider, user):
+    if provider == "kitsu":
+        return identity_digest(user.get("kitsu_link_id") or "")
+    if provider in ("stremio", "nuvio"):
+        grant = db.get_collection(f"{provider}_user_grants").find_one({"_id": user["uid"]}, {"link_id": 1})
+        return identity_digest((grant or {}).get("link_id") or "")
     return identity_digest(*(user.get(field) for field in _GRANT_FIELDS[provider] if field.endswith("_token")))
 
 

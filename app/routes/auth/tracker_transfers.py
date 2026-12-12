@@ -14,19 +14,33 @@ from app.routes.auth.helpers import (
 )
 from app.services.db import db
 from app.services.db.account_cleanup import account_cache_keys, clear_deleted_account, retire_prefixed_install_key
-from app.services.db.kitsu_grants import claim_kitsu_lease, release_kitsu_lease
+from app.services.db.kitsu_grants import (
+    KITSU_USER_FIELDS,
+    _link_kitsu,
+    claim_kitsu_lease,
+    get_kitsu_grant,
+    invalidate_kitsu_cache,
+    release_kitsu_lease,
+)
 from app.services.db.playback_grants import (
     PROVIDERS,
     TRACKER_FIELDS,
     TRACKER_TRANSFERS,
     LinkConflict,
+    _invalidate_history,
     account_lock,
+    bind,
     exact_user,
+    fallback_proof,
+    forget_tracker_authority,
     grants,
     identity_digest,
     lock_accounts,
     remember_tracker_authority,
     tracker_authorities,
+)
+from app.services.db.playback_grants import (
+    selector as grant_selector,
 )
 from app.services.db.playback_grants import (
     transfer_in_progress as _transfer_in_progress,
@@ -41,6 +55,29 @@ _PROFILE_FIELDS = {
     "anilist": ("anilist_username", "anilist_picture"),
     "simkl": ("simkl_username", "simkl_avatar", *SIMKL_V2_GRANT_FIELDS, "simkl_refresh_lock_owner"),
 }
+_TRACKER_CLEAR_FIELDS = {
+    "mal": (
+        *TRACKER_FIELDS["mal"], *_PROFILE_FIELDS["mal"],
+        "mal_refresh_lock_until", "mal_token_expired", "mal_expired_at", "mal_enabled", "mal_sync_progress",
+    ),
+    "anilist": (
+        *TRACKER_FIELDS["anilist"], *_PROFILE_FIELDS["anilist"],
+        "anilist_token_expired", "anilist_expired_at", "anilist_consecutive_auth_errors",
+        "anilist_last_auth_error_at", "anilist_enabled", "anilist_sync_progress",
+    ),
+    "simkl": (
+        *TRACKER_FIELDS["simkl"], *_PROFILE_FIELDS["simkl"],
+        "simkl_token_expired", "simkl_expired_at", "simkl_refresh_lock_until",
+        "simkl_refresh_lock_owner", "simkl_last_auth_error_at", "simkl_consecutive_auth_errors",
+        "simkl_enabled", "simkl_sync_progress",
+    ),
+}
+_PICTURE_FIELDS = (
+    ("mal", "mal_picture"),
+    ("anilist", "anilist_picture"),
+    ("simkl", "simkl_avatar"),
+    ("kitsu", "kitsu_avatar"),
+)
 
 
 def tracker_identity_key(provider, identity):
@@ -88,8 +125,9 @@ def transfer_locks(keys, accounts, kitsu_uid=None):
         for key in sorted(keys):
             stack.enter_context(account_lock(key))
         lock_accounts(stack, set(accounts), db)
-        if kitsu_uid:
-            key = f"link:{kitsu_uid}"
+        kitsu_targets = (kitsu_uid,) if isinstance(kitsu_uid, str) else tuple(kitsu_uid or ())
+        for uid in sorted({target for target in kitsu_targets if target}):
+            key = f"link:{uid}"
             owner = claim_kitsu_lease(key)
             if not owner:
                 raise LinkConflict()
@@ -130,7 +168,7 @@ def prepare_transfer(claim, winner, loser, action, moves, keys):
         "provider": provider, "tracker_id": claim["tracker_id"],
         "moves": {tracker: _move_fields(loser, tracker, identity) for tracker, identity in moves.items()},
     }
-    if action == "keep":
+    if action in ("keep", "move"):
         job["fields"] = claim["fields"]
         job["replaced_simkl_refresh"] = winner.get("simkl_refresh_token") if provider == "simkl" else None
     db.get_collection(TRANSFERS).insert_one(job)
@@ -201,6 +239,96 @@ def _can_attach_moves(job, winner, users):
     return True
 
 
+def _attach_kitsu(winner, tracker_id, payload):
+    if str(winner.get("kitsu_user_id") or "") == tracker_id and get_kitsu_grant(winner):
+        return winner
+    previous = get_kitsu_grant(winner)
+    if not _link_kitsu(winner, payload["profile"], payload["fields"], previous):
+        raise TrackerAccountConflict()
+    return exact_user(winner["uid"]) or winner
+
+
+def _attach_playback(winner, provider, identity, fields):
+    proof = fallback_proof(winner)
+    if not proof:
+        raise TrackerAccountConflict()
+    bind(provider, identity, fields, str(winner["uid"]), proof, locked=True)
+    return exact_user(winner["uid"]) or winner
+
+
+def _remaining_picture(user: dict, exclude: str | None = None) -> str:
+    for key, field in _PICTURE_FIELDS:
+        if key != exclude and user.get(field):
+            return user[field]
+    return ""
+
+
+def _detach_kitsu(source, tracker_id, users):
+    grant = db.get_collection("kitsu_user_grants").find_one({"_id": source["uid"]})
+    if str(source.get("kitsu_user_id") or "") != tracker_id and not grant:
+        return
+    removed = db.get_collection("kitsu_user_grants").find_one_and_delete({"_id": source["uid"]})
+    updates = {"$unset": dict.fromkeys((*KITSU_USER_FIELDS, "last_sync.kitsu"), "")}
+    if source.get("picture") and source.get("picture") == source.get("kitsu_avatar"):
+        fallback = _remaining_picture(source, exclude="kitsu")
+        if fallback:
+            updates["$set"] = {"picture": fallback}
+        else:
+            updates["$unset"]["picture"] = ""
+    users.update_one({"_id": source["_id"], "uid": source["uid"]}, updates)
+    link_id = (removed or {}).get("link_id") or source.get("kitsu_link_id")
+    if link_id:
+        invalidate_kitsu_cache(str(source["uid"]), link_id, tracker_id)
+
+
+def _detach_playback(source, provider, tracker_id):
+    grant = grants(provider).find_one({"_id": source["uid"]})
+    if not grant or grant.get("identity") != tracker_id:
+        return
+    removed = grants(provider).find_one_and_delete(grant_selector(grant))
+    if removed:
+        _invalidate_history(source["uid"], provider, removed, discard=True)
+
+
+def _detach_tracker(source, provider, tracker_id, users):
+    if tracker_slots(source).get(provider) == tracker_id:
+        original = source.copy()
+        updated = source.copy()
+        for field in _TRACKER_CLEAR_FIELDS[provider]:
+            updated.pop(field, None)
+        fallback = _remaining_picture(updated, exclude=provider)
+        if fallback:
+            updated["picture"] = fallback
+        else:
+            updated.pop("picture", None)
+        if not save_tracker_connection(provider, original, updated):
+            raise TrackerAccountConflict()
+        users.update_one({"_id": source["_id"], "uid": source["uid"]}, {"$unset": {f"last_sync.{provider}": ""}})
+    if tracker_authorities(str(source["uid"])).get(provider) == tracker_id:
+        forget_tracker_authority(str(source["uid"]), provider)
+
+
+def _detach_source(job, users, transfers):
+    selector = job["loser"]
+    source = users.find_one(selector)
+    if source is None:
+        transfers.delete_one({"_id": job["_id"]})
+        raise TrackerAccountConflict()
+    if not job.get("detaching"):
+        if job["loser_slots"] != tracker_slots(source) or job["loser_connections"] != account_connections(source):
+            transfers.delete_one({"_id": job["_id"]})
+            raise TrackerAccountConflict()
+        transfers.update_one({"_id": job["_id"]}, {"$set": {"detaching": True}})
+    provider, tracker_id = job["provider"], job["tracker_id"]
+    if provider == "kitsu":
+        _detach_kitsu(source, tracker_id, users)
+    elif provider in PROVIDERS:
+        _detach_playback(source, provider, tracker_id)
+    else:
+        _detach_tracker(source, provider, tracker_id, users)
+    invalidate_transfer_caches(source)
+
+
 def complete_transfer(job):
     """Run while holding the identity and account locks. Every write can be retried."""
     users = db.get_collection("users")
@@ -209,16 +337,26 @@ def complete_transfer(job):
     if winner is None:
         transfers.delete_one({"_id": job["_id"]})
         raise TrackerAccountConflict()
-    _delete_loser(job, winner, users, transfers)
-    clear_deleted_account(db, job["loser"]["uid"], job["cache_keys"])
+    if job["action"] == "move":
+        _detach_source(job, users, transfers)
+    else:
+        _delete_loser(job, winner, users, transfers)
+        clear_deleted_account(db, job["loser"]["uid"], job["cache_keys"])
 
-    if job["action"] == "keep":
-        winner = _attach_tracker(winner, job["provider"], job["fields"], moving=False)
+    if job["action"] in ("keep", "move"):
+        if job["provider"] == "kitsu":
+            winner = _attach_kitsu(winner, job["tracker_id"], job["fields"])
+        elif job["provider"] in PROVIDERS:
+            winner = _attach_playback(winner, job["provider"], job["tracker_id"], job["fields"])
+        else:
+            winner = _attach_tracker(winner, job["provider"], job["fields"], moving=False)
     for provider, fields in job["moves"].items():
         winner = _attach_tracker(winner, provider, fields, moving=True)
     invalidate_transfer_caches(winner)
 
-    discarded = {job["loser_fields"].get("simkl_refresh_token"), job.get("replaced_simkl_refresh")}
+    discarded = {job.get("replaced_simkl_refresh")}
+    if job["action"] != "move" or job["provider"] == "simkl":
+        discarded.add(job["loser_fields"].get("simkl_refresh_token"))
     discarded.discard(winner.get("simkl_refresh_token"))
     discarded.discard(None)
     if discarded:
@@ -241,7 +379,8 @@ def tracker_signin_lock(key, lock):
         if not job:
             continue
         loser = job["loser"]["uid"]
-        with transfer_locks(job["keys"], (job["winner"]["uid"], loser), loser):
+        kitsu_targets = (job["winner"]["uid"], loser) if job.get("provider") == "kitsu" else loser
+        with transfer_locks(job["keys"], (job["winner"]["uid"], loser), kitsu_targets):
             current = transfers.find_one({"_id": job["_id"]})
             if current:
                 try:

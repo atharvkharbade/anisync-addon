@@ -6,12 +6,13 @@ from quart import session
 
 from app.api import stremio
 from app.lib.log import get_logger
-from app.services.db.playback_grants import account_lock, bind, db, exact_user, grants, identity_digest, private_hint, unlink
+from app.services.db.playback_grants import LinkConflict, account_lock, bind, db, exact_user, grants, identity_digest, private_hint, unlink
 from app.services.db.write_leases import claim_write_lease, release_write_lease
 from app.services.stremio_catalog_push import install_to_collection, request_push, set_push_enabled
 
 from .blueprint import auth_bp
 from .playback import (
+    FAILURE,
     PROOF,
     after_disconnect,
     connect_error,
@@ -19,6 +20,7 @@ from .playback import (
     field,
     finish_signin,
     limit_attempt,
+    maybe_playback_claim,
     payload,
     refresh_recommendations,
     response,
@@ -52,7 +54,13 @@ def _connect(
     if profile_pin:
         from app.services.crypto import encrypt_credential
         fields["encrypted_profile_pin"] = encrypt_credential(profile_pin)
-    uid, created, enabled = bind(PROVIDER, identity, fields, target, session.get(PROOF), expected_signin_uid=signin_uid)
+    try:
+        uid, created, enabled = bind(PROVIDER, identity, fields, target, session.get(PROOF), expected_signin_uid=signin_uid)
+    except LinkConflict:
+        claim_url = maybe_playback_claim(PROVIDER, identity, fields, target, signin_uid)
+        if claim_url:
+            return {"ok": False, "error": FAILURE, "claim_url": claim_url}, 409, {"Cache-Control": "no-store"}
+        raise
     finish_signin(PROVIDER, identity, uid, created, enabled)
     request_push(uid)
     refresh_recommendations(uid)
@@ -167,6 +175,8 @@ async def select_stremio_profile():
                 key, user, profile, pending["local_key"], where["target_uid"], where["signin_uid"],
                 email=email, enc_password=enc_password, profile_pin=pin if pin else None,
             )
+            if isinstance(res, tuple) and len(res) >= 2 and res[1] >= 400:
+                return res
             collection.find_one_and_delete(where)
             session.pop("stremio_attempt_binding", None)
             return res
@@ -221,7 +231,9 @@ async def stremio_callback():
         user = await stremio.get_user(key)
         profiles = stremio.profiles(user)
         if len(profiles) == 1:
-            _connect(key, user, profiles[0], local_key=False, target=target, signin_uid=signin_uid)
+            res = _connect(key, user, profiles[0], local_key=False, target=target, signin_uid=signin_uid)
+            if isinstance(res, tuple) and len(res) >= 2 and res[1] == 409 and isinstance(res[0], dict) and res[0].get("claim_url"):
+                return redirect(res[0]["claim_url"], code=303)
             await flash(f"Connected to Stremio ({profiles[0].name})", "success")
             return redirect(url_for("ui.configure") if session.get("user") else "/")
 

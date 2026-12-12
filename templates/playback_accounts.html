@@ -387,8 +387,24 @@
             body: JSON.stringify(signinIntent ? {...data, intent: signinIntent} : data)
         });
         if (!response.ok) {
+            let payload = null;
+            try { payload = await response.json(); } catch {}
+            if (payload?.claim_url) {
+                const target = new URL(payload.claim_url, window.location.origin);
+                if (window.location.pathname === target.pathname) {
+                    window.history.replaceState(window.history.state, '', target.href);
+                    window.location.reload();
+                } else {
+                    window.location.assign(target.href);
+                }
+                const err = new Error('');
+                err.redirecting = true;
+                throw err;
+            }
             const message = response.status === 409 && !signinIntent
-                ? 'This profile is already connected to another AniSync account. Pick another profile or disconnect it there first.'
+                ? (payload?.error && payload.error !== failed
+                    ? payload.error
+                    : 'This profile is already connected to another AniSync account. Pick another profile or disconnect it there first.')
                 : response.status === 429 && path === '/watched-sync/resync'
                     ? 'Wait 10 minutes between re-sync requests.'
                     : response.status === 429 ? 'Too many attempts. Try again in a minute.' : failed;
@@ -606,6 +622,7 @@
                 }
                 window.location.assign(configured);
             } catch (error) {
+                if (error.redirecting) return;
                 report(error instanceof TypeError ? failed : error.message || failed);
             } finally {
                 setBusy(form, false);
@@ -948,8 +965,9 @@
                 await aniSync(kitsu.action, data);
                 window.location.assign(configured);
             } catch (error) {
+                if (error.redirecting) return;
                 status.textContent = error.message === failed ? 'Check your Kitsu credentials and try again.'
-                    : error.message === 'Too many attempts. Try again in a minute.' ? error.message : 'Could not connect to Kitsu. Try again.';
+                    : (error.message && error.message !== 'Load failed' ? error.message : 'Could not connect to Kitsu. Try again.');
             } finally {
                 setBusy(kitsu, false);
             }

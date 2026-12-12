@@ -1,5 +1,5 @@
 """Provider credentials, account binding, and lifecycle serialization."""
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import UTC, datetime
 from hashlib import sha256
 from json import dumps
@@ -107,6 +107,10 @@ def tracker_authorities(uid: str) -> dict:
     return document.get("ids") or {}
 
 
+def forget_tracker_authority(uid: str, provider: str) -> None:
+    db.get_collection(AUTHORITY).update_one({"_id": uid}, {"$unset": {f"ids.{provider}": ""}})
+
+
 def owns_account(user: dict, proof) -> bool:
     uid = str(user["uid"])
     if not isinstance(proof, dict) or proof.get("uid") != uid:
@@ -195,7 +199,8 @@ def _invalidate_history(uid: str, provider: str, old: dict | None, *, discard: b
 
 
 def bind(
-    provider: str, identity: str, fields: dict, target: str | None, proof, *, expected_signin_uid: str | None = None,
+    provider: str, identity: str, fields: dict, target: str | None, proof,
+    *, expected_signin_uid: str | None = None, locked: bool = False,
 ) -> tuple[str, bool, bool]:
     """Return canonical UID, whether it was provisioned, and whether this connection is a sign-in."""
     collection = grants(provider)
@@ -209,7 +214,7 @@ def bind(
         # The identity's derived account exists but no longer has this login (it was disconnected).
         # Signing in again must not re-enter it without proof; start a separate account instead.
         uid = f"{provider}_{identity[:24]}{token_hex(8)}"
-    with account_lock(uid):
+    with (nullcontext() if locked else account_lock(uid)):
         user = exact_user(uid)
         if not user and transfer_in_progress(uid):
             raise LinkConflict()

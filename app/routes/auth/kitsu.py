@@ -125,11 +125,28 @@ async def connect_kitsu():
             del password, data
         fields = kitsu_api.grant_fields(token_data)
         profile = await kitsu_api.get_self(fields["access_token"])
-        from app.services.db.playback_grants import account_lock
+        from app.routes.auth.helpers import TrackerLinkCollision, store_tracker_claim
+        from app.services.db.playback_grants import account_lock, exact_user, transfer_in_progress
 
         # Serialized per Kitsu identity with sign-in, so two accounts can't claim it at once.
         with account_lock(f"kitsu-identity:{profile['id']}"):
-            if _kitsu_owners(str(profile["id"]), excluding=str(user["uid"])):
+            owners = _kitsu_owners(str(profile["id"]), excluding=str(user["uid"]))
+            if owners:
+                other = exact_user(owners[0]) if len(owners) == 1 else None
+                if (
+                    other and not other.get("is_guest")
+                    and not transfer_in_progress(str(user["uid"]), str(other["uid"]))
+                ):
+                    store_tracker_claim(
+                        session, TrackerLinkCollision(other, user), "kitsu", str(profile["id"]),
+                        {"profile": profile, "fields": fields},
+                    )
+                    if request.is_json:
+                        return {
+                            "ok": False, "error": LINKED_ELSEWHERE,
+                            "claim_url": url_for("ui.configure", _anchor="accounts"),
+                        }, 409, {"Cache-Control": "no-store"}
+                    return redirect(url_for("ui.configure", _anchor="accounts"), code=303)
                 # One Kitsu identity belongs to one AniSync account, so Kitsu sign-in stays unambiguous.
                 return await _connect_response(False, 409, LINKED_ELSEWHERE)
             current = _session_user()

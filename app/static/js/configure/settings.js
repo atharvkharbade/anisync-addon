@@ -124,6 +124,9 @@
                 defaultCatalogNames[id] = defName;
             }
         });
+        if (!defaultCatalogNames.anisync_search) {
+            defaultCatalogNames.anisync_search = 'Search';
+        }
 
         function getAllowedSortsForCatalog(catId) {
             if (!catId) return ['default', 'score', 'release_date', 'episodes', 'title'];
@@ -271,10 +274,52 @@
                     placementBadge.textContent = 'DISCOVER ONLY';
                 }
             }
+            if (catId === 'anisync_search') {
+                updateSearchCustomizeSummary();
+            }
+        }
+
+        const SEARCH_SORT_LABELS = {
+            score: 'Score',
+            release_date: 'Release date',
+        };
+        const SEARCH_SHAPE_LABELS = {
+            landscape: 'Landscape',
+            square: 'Square',
+        };
+
+        function updateSearchCustomizeSummary() {
+            const summaryEl = document.getElementById('search-customize-summary');
+            if (!summaryEl) return;
+            const cfg = catalogConfigs.anisync_search || {};
+            const parts = [];
+            const customTitle = (cfg.title || '').trim();
+            if (customTitle && customTitle !== (defaultCatalogNames.anisync_search || 'Search')) {
+                parts.push(`Title: ${customTitle}`);
+            }
+            if (cfg.sort_by && cfg.sort_by !== 'default') {
+                parts.push(`Sort: ${SEARCH_SORT_LABELS[cfg.sort_by] || cfg.sort_by}`);
+            }
+            if (cfg.shape && cfg.shape !== 'poster') {
+                parts.push(SEARCH_SHAPE_LABELS[cfg.shape] || cfg.shape);
+            }
+            if (cfg.audio === 'dubbed' || cfg.dubbed) {
+                const lang = (cfg.dub_language || 'english').toLowerCase();
+                const code = DUB_LANG_CODES[lang] || lang.substring(0, 2).toUpperCase();
+                parts.push(`Dubbed (${code})`);
+            }
+            if (cfg.poster_art === false) {
+                parts.push('Textless posters');
+            }
+            if (cfg.shuffle) {
+                parts.push('Shuffled');
+            }
+            summaryEl.textContent = parts.length ? parts.join(' · ') : 'Sort, title, dub filter, and poster layout.';
         }
 
         // Initialize all badges on load
         Object.keys(defaultCatalogNames).forEach(updateCatalogRowBadge);
+        updateSearchCustomizeSummary();
 
         let catalogModalDraftBackup = null;
         let applyCatalogModalDraft = false;
@@ -305,8 +350,8 @@
             if (!applyCatalogModalDraft) {
                 if (catalogModalDraftBackup === null) delete catalogConfigs[activeModalCatalogId];
                 else catalogConfigs[activeModalCatalogId] = catalogModalDraftBackup;
-                updateCatalogRowBadge(activeModalCatalogId);
             }
+            updateCatalogRowBadge(activeModalCatalogId);
             updateFormValues();
             document.dispatchEvent(new Event('configure:changed'));
             activeModalCatalogId = null;
@@ -1708,11 +1753,17 @@
             });
         }
 
+        const searchOptionsContainer = document.getElementById("search-options-container");
+        const syncSearchCustomizeRow = (enabled) => {
+            if (searchOptionsContainer) searchOptionsContainer.hidden = !enabled;
+        };
         const enableSearchCheckbox = document.getElementById("enable_search");
         if (enableSearchCheckbox) {
+            syncSearchCustomizeRow(enableSearchCheckbox.checked);
             enableSearchCheckbox.addEventListener("change", function() {
                 const searchCatCb = document.getElementById("cat_anisync_search");
                 if (searchCatCb) searchCatCb.checked = this.checked;
+                syncSearchCustomizeRow(this.checked);
                 syncCatalogManagement(false, enableSearchCheckbox);
             });
         }
@@ -1720,6 +1771,7 @@
         if (searchCatCb) {
             searchCatCb.addEventListener("change", function() {
                 if (enableSearchCheckbox) enableSearchCheckbox.checked = this.checked;
+                syncSearchCustomizeRow(this.checked);
                 syncCatalogManagement(false, searchCatCb);
             });
         }

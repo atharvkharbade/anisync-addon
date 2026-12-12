@@ -3,7 +3,7 @@ from hashlib import sha256
 from hmac import new as hmac_digest
 from urllib.parse import urlsplit
 
-from quart import request, session
+from quart import request, session, url_for
 
 from app.api.kitsu import origin
 from app.lib.log import get_logger
@@ -18,7 +18,7 @@ from app.routes.auth.access import (
 from app.routes.auth.kitsu import _consume_attempt
 from app.routes.utils import get_remote_ip
 from app.services.db.kitsu_grants import get_kitsu_grant
-from app.services.db.playback_grants import TRACKER_FIELDS, LinkConflict, db, exact_user, has_login, owns_account
+from app.services.db.playback_grants import TRACKER_FIELDS, LinkConflict, db, exact_user, grants, has_login, owns_account, transfer_in_progress
 from config import Config
 
 logger = get_logger("auth")
@@ -150,6 +150,24 @@ def refresh_recommendations(uid: str) -> None:
         trigger_recommendation_update_background(uid, force=True)
     except Exception as error:
         logger.warning("Playback recommendation rebuild could not be scheduled: %s", type(error).__name__)
+
+
+def maybe_playback_claim(provider: str, identity: str, fields: dict, target: str | None, signin_uid: str | None) -> str | None:
+    if not target or signin_uid:
+        return None
+    owned = grants(provider).find_one({"identity": identity}, {"_id": 1, "login_enabled": 1})
+    if not owned or owned["_id"] == target or not owned.get("login_enabled"):
+        return None
+    other = exact_user(owned["_id"])
+    current = exact_user(target)
+    if (
+        not other or not current or other.get("is_guest") or current.get("is_guest")
+        or transfer_in_progress(target, owned["_id"])
+    ):
+        return None
+    from app.routes.auth.helpers import TrackerLinkCollision, store_tracker_claim
+    store_tracker_claim(session, TrackerLinkCollision(other, current), provider, identity, fields)
+    return url_for("ui.configure", _anchor="accounts")
 
 
 def connect_error(error: Exception):

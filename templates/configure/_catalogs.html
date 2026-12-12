@@ -168,12 +168,22 @@
             ('anilist', 'AniList only'),
             ('mal', 'MAL only')
         ]) }}
-        {{ preference_switch('enable_search', 'Search', 'Find anime from the search bar in your app.', user.get('enable_search', true)) }}
-        {% if kitsu_connected or user.get('mal_access_token') or user.get('anilist_token') or user.get('simkl_access_token') or
-              user.get('enable_recommendations', false) or user.get('enable_discovery_catalogs', user.get('is_guest', false)) or
-              user.get('enable_search', true) %}
-        <button type="button" class="as-btn" onclick="openCatalogConfigModal('anisync_search')">Customize search results</button>
-        {% endif %}
+        {% set search_enabled = user.get('enable_search', true) %}
+        {{ preference_switch('enable_search', 'Search', 'Find anime from the search bar in your app.', search_enabled) }}
+        <div id="search-options-container"{% if not search_enabled %} hidden{% endif %}>
+            <div class="as-row as-field-row as-search-subrow">
+                <div class="as-field-label">
+                    <strong>Search results</strong>
+                    <span id="search-customize-summary" class="as-row-help d-block">Sort, title, dub filter, and poster layout.</span>
+                </div>
+                <div class="as-field-control as-search-subrow-control">
+                    <button type="button" id="search-customize-btn" class="as-btn as-switch-action-btn" onclick="openCatalogConfigModal('anisync_search', this)" aria-haspopup="dialog">
+                        <i class="fa-solid fa-sliders" aria-hidden="true"></i>
+                        <span>Customize</span>
+                    </button>
+                </div>
+            </div>
+        </div>
         {{ preference_switch('hide_nsfw', 'Hide adult content', 'Applies to search, discovery and recommendations.', user.get('hide_nsfw', true)) }}
     </div>
 

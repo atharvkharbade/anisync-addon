@@ -196,6 +196,10 @@ document.addEventListener('DOMContentLoaded', () => {
     switchTab(valid ? initial : 'accounts', {historyEntry: false});
     normalizeSectionHash(hash);
     if (mobileSettings.matches && !hash) showSettingsMenu();
+    const pendingClaim = document.querySelector('.as-tracker-claim');
+    if (pendingClaim && !pendingClaim.hidden) {
+        requestAnimationFrame(() => pendingClaim.scrollIntoView({block: 'start'}));
+    }
 
     buttons.forEach(button => {
         button.addEventListener('click', () => switchTab(button.dataset.tab, {focus: mobileSettings.matches}));
