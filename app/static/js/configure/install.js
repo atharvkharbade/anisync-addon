@@ -48,6 +48,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     document.addEventListener('configure:ready', () => update(preferencesPayload(form)), {once: true});
     document.addEventListener('configure:saved', event => update(event.detail));
+    document.addEventListener('configure:stremio-installed', recordInstall);
     document.addEventListener('configure:nuvio-installed', recordInstall);
     webLink.addEventListener('click', recordInstall);
     document.getElementById('direct_install_btn').addEventListener('click', recordInstall);

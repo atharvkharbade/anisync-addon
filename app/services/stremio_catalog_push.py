@@ -279,6 +279,77 @@ async def _run_claimed(uid: str) -> None:
         collection.update_one(requested, {"$unset": {"push_due_at": "", "push_request": ""}})
 
 
+async def _install_once(key: str, grant: dict, uid: str, user: dict) -> str:
+    addons, last_modified = await stremio.addon_collection_get(key)
+    destination = manifest_url(user)
+    desired = build_user_manifest(uid, user, schedule_recommendations=False)
+    digest = _digest(desired["catalogs"])
+    matches = [i for i, addon in enumerate(addons) if _matches(addon, user)]
+    if len(matches) == 1:
+        current = addons[matches[0]]
+        current_manifest = current.get("manifest") or {}
+        if (
+            current.get("transportUrl") == destination
+            and isinstance(current_manifest.get("catalogs"), list)
+            and _digest(current_manifest["catalogs"]) == digest
+            and current_manifest.get("resources") == desired["resources"]
+        ):
+            return "already_installed"
+
+    latest, latest_modified = await stremio.addon_collection_get(key)
+    if latest_modified != last_modified or _digest(latest) != _digest(addons):
+        raise LinkConflict()
+    if not exact_user(uid) or not grants("stremio").find_one(
+        {**selector(grant), "expired": {"$ne": True}}, {"_id": 1}
+    ):
+        raise LinkConflict()
+
+    if matches:
+        first = matches[0]
+        latest[first] = {**latest[first], "transportUrl": destination, "manifest": desired}
+        for dup in reversed(matches[1:]):
+            latest.pop(dup)
+        outcome = "updated"
+    else:
+        latest.append({"transportUrl": destination, "manifest": desired})
+        outcome = "installed"
+    await stremio.addon_collection_set(key, latest)
+    grants("stremio").update_one(
+        selector(grant),
+        {"$set": {"push_digest": digest, "pushed_at": datetime.now(UTC), "push_outcome": "pushed"}},
+    )
+    return outcome
+
+
+async def install_to_collection(uid: str, user: dict, grant: dict) -> str:
+    if user.get("is_guest") or not grant.get("can_manage_addons"):
+        return "no_permission"
+    lease_key = f"stremio-push:{uid}"
+    owner = claim_write_lease(lease_key, duration=35)
+    if not owner:
+        raise LinkConflict()
+    try:
+        async with asyncio.timeout(22):
+            try:
+                return await _install_once(grant["auth_key"], grant, uid, user)
+            except stremio.InvalidKey:
+                from app.services.stremio_renewal import renew_stremio_session
+                new_key = await renew_stremio_session(grant)
+                if not new_key:
+                    expire("stremio", grant)
+                    return "expired"
+                try:
+                    return await _install_once(new_key, grant, uid, user)
+                except stremio.InvalidKey:
+                    expire("stremio", grant)
+                    return "expired"
+    finally:
+        try:
+            release_write_lease(lease_key, owner)
+        except Exception as error:
+            logger.warning("Stremio install lease release failed: %s", type(error).__name__)
+
+
 def start_push(uid: str) -> None:
     task = asyncio.create_task(run_push(uid))
     _tasks.add(task)

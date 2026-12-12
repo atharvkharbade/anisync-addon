@@ -6,9 +6,9 @@ from quart import session
 
 from app.api import stremio
 from app.lib.log import get_logger
-from app.services.db.playback_grants import account_lock, bind, db, grants, identity_digest, private_hint, unlink
+from app.services.db.playback_grants import account_lock, bind, db, exact_user, grants, identity_digest, private_hint, unlink
 from app.services.db.write_leases import claim_write_lease, release_write_lease
-from app.services.stremio_catalog_push import request_push, set_push_enabled
+from app.services.stremio_catalog_push import install_to_collection, request_push, set_push_enabled
 
 from .blueprint import auth_bp
 from .playback import (
@@ -288,5 +288,30 @@ async def stremio_push_preference():
         if enabled:
             request_push(uid)
         return response(ok=True)
+    except Exception as error:
+        return connect_error(error)
+
+
+@auth_bp.post("/stremio/install")
+async def install_stremio():
+    try:
+        await payload()
+        uid = target_uid()
+        if not uid:
+            return response(403)
+        if not limit_attempt("stremio-install"):
+            return response(429)
+        user = exact_user(uid)
+        grant = grants(PROVIDER).find_one({"_id": uid})
+        if not user or not grant or grant.get("expired"):
+            return response(409)
+        if not grant.get("can_manage_addons"):
+            return response(ok=False, result="no_permission", profile=grant.get("profile_name") or "Stremio")
+        outcome = await install_to_collection(uid, user, grant)
+        return response(
+            ok=outcome in ("installed", "updated", "already_installed"),
+            result=outcome,
+            profile=grant.get("profile_name") or "Stremio",
+        )
     except Exception as error:
         return connect_error(error)

@@ -49,6 +49,67 @@ def _start(uid: str, provider: str) -> None:
         task.add_done_callback(lambda _: _workers.pop(key, None))
 
 
+def _progress_doc(
+    state: str, stage: str, request_id: str | None, processed: int, total: int, result: PushResult | None = None
+) -> dict:
+    skipped = (result.skipped_foreign + len(result.skipped_hidden_episodes)) if result else 0
+    return {
+        "state": state,
+        "stage": stage,
+        "request": request_id,
+        "processed": max(0, int(processed)),
+        "total": max(0, int(total)),
+        "written": int(result.written) if result else 0,
+        "skipped": int(skipped),
+        "updated_at": datetime.now(UTC),
+    }
+
+
+def get_sync_status(provider: str, grant: dict) -> dict:
+    now = datetime.now(UTC)
+    prog = grant.get("watched_sync_progress")
+    progress = None
+    if isinstance(prog, dict) and prog.get("state") in ("queued", "running"):
+        updated_at = _date(prog.get("updated_at"))
+        fresh = bool(updated_at and updated_at + timedelta(minutes=5) > now)
+        if fresh:
+            total = max(0, int(prog.get("total") or 0))
+            processed = max(0, int(prog.get("processed") or 0))
+            percent = min(100, round(processed * 100 / total)) if total > 0 else 0
+            progress = {
+                "state": prog["state"],
+                "stage": prog.get("stage") or prog["state"],
+                "processed": processed,
+                "total": total,
+                "percent": percent,
+                "written": max(0, int(prog.get("written") or 0)),
+                "skipped": max(0, int(prog.get("skipped") or 0)),
+            }
+    synced_at = _date(grant.get("watched_synced_at"))
+    counts = grant.get("watched_sync_counts") or {}
+    last = None
+    if synced_at:
+        last = {
+            "synced_at": synced_at.isoformat(),
+            "status": grant.get("watched_sync_status") or "ok",
+            "counts": {
+                "titles": int(counts.get("titles") or 0),
+                "written": int(counts.get("written") or 0),
+                "skipped_foreign": int(counts.get("skipped_foreign") or 0),
+                "skipped_hidden_episodes": int(counts.get("skipped_hidden_episodes") or 0),
+            },
+        }
+    return {
+        "ok": True,
+        "provider": provider,
+        "available": available(provider),
+        "enabled": grant.get("watched_sync_enabled") is True,
+        "expired": bool(grant.get("expired")),
+        "progress": progress,
+        "last": last,
+    }
+
+
 def set_preference(provider: str, grant: dict, enabled: bool) -> bool:
     if (grant.get("watched_sync_enabled") is True) == enabled:
         return False
@@ -58,11 +119,17 @@ def set_preference(provider: str, grant: dict, enabled: bool) -> bool:
     if enabled:
         if not grant.get("watched_started"):
             fields.update(watched_full=token_hex(16), watched_started=True)
-        fields.update(watched_request=token_hex(16), watched_due_at=now, watched_poll_at=now)
+        request_id = token_hex(16)
+        fields.update(
+            watched_request=request_id,
+            watched_due_at=now,
+            watched_poll_at=now,
+            watched_sync_progress=_progress_doc("queued", "queued", request_id, 0, 0),
+        )
     else:
         update["$unset"] = dict.fromkeys((
             "watched_due_at", "watched_poll_at", "watched_request", "watched_events",
-            "watched_bypass", "watched_failures",
+            "watched_bypass", "watched_failures", "watched_sync_progress",
         ), "")
     if not grants(provider).update_one(selector(grant), update).matched_count:
         raise LinkConflict()
@@ -74,9 +141,11 @@ def request_full(provider: str, grant: dict) -> bool:
     last = _date(grant.get("watched_resync_at"))
     if last and last + RESYNC_INTERVAL > now:
         return False
+    request_id = token_hex(16)
     if not grants(provider).update_one(consent_scope(grant), {"$set": {
-        "watched_full": token_hex(16), "watched_request": token_hex(16), "watched_resync_at": now,
+        "watched_full": token_hex(16), "watched_request": request_id, "watched_resync_at": now,
         "watched_due_at": now, "watched_bypass": True,
+        "watched_sync_progress": _progress_doc("queued", "queued", request_id, 0, 0),
     }}).matched_count:
         raise LinkConflict()
     return True
@@ -153,7 +222,9 @@ def _check_write(provider: str, grant: dict, key: str, owner: str) -> None:
         raise LinkConflict()
 
 
-async def _sync(provider: str, grant: dict, mode: str, result: PushResult, before_write) -> None:
+async def _sync(
+    provider: str, grant: dict, mode: str, result: PushResult, before_write, *, on_progress=None
+) -> None:
     uid = grant["_id"]
     user = exact_user(uid)
     if not user or user.get("is_guest"):
@@ -179,6 +250,8 @@ async def _sync(provider: str, grant: dict, mode: str, result: PushResult, befor
     result.partial |= bool(deferred)
     pending = pending_titles(titles, saved)
     result.titles = len(pending)
+    if on_progress:
+        on_progress("pushing", 0, result.titles, result)
     engine_options = {}
     guard = before_write
     if provider == "stremio":
@@ -190,9 +263,18 @@ async def _sync(provider: str, grant: dict, mode: str, result: PushResult, befor
                 if skip_options(exact_user(uid)).any:
                     raise LinkConflict()
 
+    seen_confirmed: set[str] = set()
+
     def save(confirmed):
         guard()
         checkpoint(provider, grant, import_token, confirmed)
+        if on_progress and result.titles:
+            seen_confirmed.update(confirmed)
+            processed = min(
+                result.titles,
+                len(seen_confirmed) + result.skipped_foreign + len(result.skipped_hidden_episodes),
+            )
+            on_progress("pushing", processed, result.titles, result)
 
     await _ENGINES[provider](grant, pending, before_write=guard, checkpoint=save, result=result, **engine_options)
 
@@ -222,6 +304,7 @@ def _finish(provider: str, grant: dict, mode: str, result: PushResult, status: s
                 if current.get("watched_events", {}).get(kitsu_id, {}).get("token") == entry["token"]:
                     unset[f"watched_events.{kitsu_id}"] = ""
         if current.get("watched_request") == grant.get("watched_request"):
+            unset["watched_sync_progress"] = ""
             if result.retry:
                 attempts = 1 if result.written else min(5, (current.get("watched_failures") or 0) + 1)
                 fields.update(
@@ -261,7 +344,11 @@ async def _run_claimed(uid: str, provider: str, key: str, owner: str) -> None:
         collection.update_one(request, {"$set": {"watched_due_at": last + MIN_INTERVAL}})
         return
     if not collection.update_one(request, {
-        "$set": {"watched_attempted_at": now}, "$unset": {"watched_bypass": ""},
+        "$set": {
+            "watched_attempted_at": now,
+            "watched_sync_progress": _progress_doc("running", "fetching", grant.get("watched_request"), 0, 0),
+        },
+        "$unset": {"watched_bypass": ""},
     }).matched_count:
         return
     poll_at = _date(grant.get("watched_poll_at"))
@@ -277,9 +364,21 @@ async def _run_claimed(uid: str, provider: str, key: str, owner: str) -> None:
         if loop.time() >= deadline:
             raise TimeoutError()
 
+    def report_progress(stage: str, processed: int, total: int, current_result: PushResult) -> None:
+        try:
+            collection.update_one(request, {
+                "$set": {
+                    "watched_sync_progress": _progress_doc(
+                        "running", stage, grant.get("watched_request"), processed, total, current_result,
+                    ),
+                },
+            })
+        except Exception:
+            pass
+
     try:
         async with asyncio.timeout_at(deadline):
-            await _sync(provider, grant, mode, result, before_write)
+            await _sync(provider, grant, mode, result, before_write, on_progress=report_progress)
         if result.partial:
             status = "partial"
     except LinkConflict:
@@ -292,7 +391,7 @@ async def _run_claimed(uid: str, provider: str, key: str, owner: str) -> None:
                 # The retry handles errors like the first attempt: only a rejected key is terminal.
                 try:
                     async with asyncio.timeout_at(deadline):
-                        await _sync(provider, grant, mode, result, before_write)
+                        await _sync(provider, grant, mode, result, before_write, on_progress=report_progress)
                     if result.partial:
                         status = "partial"
                 except LinkConflict:

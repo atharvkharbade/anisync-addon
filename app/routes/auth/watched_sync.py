@@ -1,11 +1,35 @@
 """Configure watched sync on the connected playback grant."""
 
-from quart import session
+from quart import request, session
 
 from app.routes.auth.blueprint import auth_bp
 from app.routes.auth.playback import PROOF, connect_error, payload, response, target_uid
 from app.services import watched_push
 from app.services.db.playback_grants import PROVIDERS, LinkConflict, account_lock, exact_user, grants, owns_account
+
+
+@auth_bp.get("/watched-sync/status")
+async def watched_sync_status():
+    try:
+        uid = target_uid()
+        provider = (request.args.get("provider") or "").strip().lower()
+        if not uid:
+            return response(403)
+        if provider not in PROVIDERS:
+            return response(400)
+        user = exact_user(uid)
+        grant = grants(provider).find_one({"_id": uid}, {
+            "link_id": 1, "expired": 1, "watched_sync_enabled": 1,
+            "watched_synced_at": 1, "watched_sync_status": 1,
+            "watched_sync_counts": 1, "watched_sync_progress": 1,
+        })
+        if not user or not grant:
+            return response(404)
+        if not owns_account(user, session.get(PROOF)):
+            return response(403)
+        return response(**watched_push.get_sync_status(provider, grant))
+    except Exception as error:
+        return connect_error(error)
 
 
 async def _configure(*, resync: bool):

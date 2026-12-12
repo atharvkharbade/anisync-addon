@@ -426,8 +426,10 @@ document.addEventListener('DOMContentLoaded', () => {
         else if (destination.value === 'install') close('install');
         else if (destination.dataset.connected === 'true') {
             close('install');
-            document.getElementById(destination.value === 'stremio' ? 'direct_install_btn' : 'nuvio-install-dialog')
-                ?.focus();
+            const target = destination.value === 'stremio'
+                ? (document.getElementById('stremio-install-btn') || document.getElementById('direct_install_btn'))
+                : document.getElementById('nuvio-install-dialog');
+            target?.focus();
         } else {
             close('accounts');
             const trigger = document.querySelector('.as-playback-trigger[data-provider="' + destination.value + '"]');
