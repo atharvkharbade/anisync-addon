@@ -301,7 +301,7 @@ def _save_preferences(original, draft, form, edit_kitsu, migrated):
     if "tracking_events_enabled" in form:
         expected.extend(("tracking_events_enabled", "tracking_events_revision"))
     theme_changed = "rec_theme_rows" in set_fields
-    old_count = theme_count(original.get("rec_theme_rows"))
+    old_count = 0 if "rec_theme_rows" not in original else theme_count(original.get("rec_theme_rows"))
     new_themes = THEME_IDS[old_count:theme_count(draft.get("rec_theme_rows"))] if theme_changed else ()
     if theme_changed:
         expected.append("rec_theme_rows")

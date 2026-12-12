@@ -72,6 +72,16 @@ async def push(
     profile_index, watched = snapshot
     changes = []
     confirmed = {}
+    updated_titles: set[str] = set()
+    staged_ranges: dict[str, tuple[WatchedTitle, int, int]] = {}
+    cumulative_ranges: dict[str, tuple[WatchedTitle, int, int]] = {}
+    synced_titles: list[WatchedTitle] = []
+    pushed_ids: set[str] = set()
+
+    def _range_label(title: WatchedTitle, lo: int, hi: int) -> str:
+        if title.kind == "movie":
+            return "Movie"
+        return f"Ep {lo}-{hi}" if lo < hi else f"Ep {lo}"
 
     async def send(token: str) -> None:
         before_write()
@@ -85,19 +95,35 @@ async def push(
                 result.partial = result.retry = True
                 return False
             result.written += len(changes)
+            updated_titles.update(row["content_id"] for row in changes)
+            result.titles_updated = len(updated_titles)
+            for kid, (t, lo, hi) in staged_ranges.items():
+                prev = cumulative_ranges.get(kid)
+                merged_lo = min(prev[1], lo) if prev else lo
+                merged_hi = max(prev[2], hi) if prev else hi
+                cumulative_ranges[kid] = (t, merged_lo, merged_hi)
+                result.record_updated(t, _range_label(t, merged_lo, merged_hi))
+            staged_ranges.clear()
             changes.clear()
         if confirmed:
             checkpoint(confirmed.copy())
             confirmed.clear()
+        for t in synced_titles:
+            result.record_synced(t)
+        synced_titles.clear()
         return True
 
     now = datetime.now(UTC)
-    for title, start in pending:
+    for idx, (title, start) in enumerate(pending):
         for episode in range(start + 1, title.progress + 1):
             if (title.content_id, episode) not in watched:
                 if result.written + len(changes) >= WRITE_LIMIT:
                     result.partial = result.retry = True
                     await flush()
+                    for rem_idx in range(idx, len(pending)):
+                        rem_title = pending[rem_idx][0]
+                        if rem_title.kitsu_id not in cumulative_ranges:
+                            result.record_checked(rem_title, "queued", "Queued for next pass")
                     return
                 item = {
                     "content_id": title.content_id, "content_type": title.kind,
@@ -106,7 +132,16 @@ async def push(
                 if title.kind == "series":
                     item.update(season=1, episode=episode)
                 changes.append(item)
+                pushed_ids.add(title.kitsu_id)
+                prev = staged_ranges.get(title.kitsu_id)
+                staged_ranges[title.kitsu_id] = (
+                    title,
+                    min(prev[1], episode) if prev else episode,
+                    max(prev[2], episode) if prev else episode,
+                )
             confirmed[title.kitsu_id] = title.confirmed(episode)
             if (len(changes) == CHUNK_SIZE or len(confirmed) == CHUNK_SIZE) and not await flush():
                 return
+        if title.kitsu_id not in pushed_ids:
+            synced_titles.append(title)
     await flush()

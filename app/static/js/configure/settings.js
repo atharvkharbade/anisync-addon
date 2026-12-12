@@ -329,17 +329,10 @@
         importedActions?.addEventListener('click', event => {
             const action = event.target.closest('[data-imported-action]')?.dataset.importedAction;
             const row = document.getElementById('cfg_btn_' + activeModalCatalogId)?.closest('.catalog-order-item');
-            if (!action || row?.dataset.source !== 'custom') return;
-            const button = row.querySelector('[data-custom-' + action + ']');
-            if (action === 'remove') bootstrap.Modal.getInstance(catalogModal).hide();
+            if (action !== 'remove' || row?.dataset.source !== 'custom') return;
+            const button = row.querySelector('[data-custom-remove]');
+            bootstrap.Modal.getInstance(catalogModal)?.hide();
             button?.click();
-            if (action === 'rename') {
-                const title = document.getElementById('modalCatalogName');
-                const input = document.getElementById('modalInputTitle');
-                const name = row.dataset.defaultName;
-                if (input.value === input.placeholder) input.value = name;
-                title.textContent = input.placeholder = name;
-            }
         });
         document.getElementById('btnModalApply')?.addEventListener('click', () => {
             applyCatalogModalDraft = true;

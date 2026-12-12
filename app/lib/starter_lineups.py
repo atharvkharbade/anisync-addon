@@ -147,7 +147,7 @@ def build_starter_lineups(
     lists = [catalog_id for catalog_id, _, source in CATALOG_EDITOR_ROWS if source in list_sources]
     discovery = [catalog_id for catalog_id, _, source in CATALOG_EDITOR_ROWS if source == "discovery"]
     recs = [] if user.get("is_guest") else ["anisync_rec", "anisync_loved"]
-    count = 2 if first_run and "rec_theme_rows" not in user else theme_count(user.get("rec_theme_rows"))
+    count = theme_count(user.get("rec_theme_rows"))
     if recs and count > 0:
         if live_slots:
             theme_ids = list(THEME_IDS[:count])

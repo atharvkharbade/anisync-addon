@@ -382,7 +382,6 @@ document.addEventListener('DOMContentLoaded', () => {
             ['[data-move-catalog="first"]', `Move ${name} to top`],
             ['[data-move-catalog="last"]', `Move ${name} to bottom`],
             ['.catalog-config-btn', `Configure ${name}`],
-            ['[data-custom-rename]', `Rename ${name}`],
             ['[data-custom-remove]', `Remove ${name}`],
         ]) {
             row.querySelector(selector).setAttribute('aria-label', label);
@@ -426,7 +425,6 @@ document.addEventListener('DOMContentLoaded', () => {
             </div>`;
         const actions = rowActionsTemplate.content.cloneNode(true);
         actions.querySelector('.catalog-config-btn').id = `cfg_btn_${entry.id}`;
-        actions.querySelector('[data-custom-rename]').dataset.customRename = entry.id;
         actions.querySelector('[data-custom-remove]').dataset.customRemove = entry.id;
         row.querySelector('.catalog-badges-wrap').before(actions);
         labelImportedActions(row, entry.name);
@@ -472,31 +470,8 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // Rename and remove actions for imported rows
+    // Remove action for imported rows
     listEl.addEventListener('click', event => {
-        const renameBtn = event.target.closest('[data-custom-rename]');
-        if (renameBtn) {
-            const cid = renameBtn.dataset.customRename;
-            const entries = readEntries();
-            const entry = entries.find(e => e.id === cid);
-            if (!entry) return;
-            const nextName = window.prompt('Rename catalog (up to 60 characters):', entry.name);
-            if (nextName === null) return;
-            const trimmed = nextName.trim();
-            if (!trimmed || trimmed.length > 60) return;
-            entry.name = trimmed;
-            if (window.defaultCatalogNames) window.defaultCatalogNames[cid] = trimmed;
-            const label = document.getElementById(`label_text_${cid}`);
-            if (label) label.textContent = trimmed;
-            const row = listEl.querySelector(`.catalog-order-item[data-id="${cid}"]`);
-            if (row) {
-                row.dataset.defaultName = trimmed;
-                labelImportedActions(row, trimmed);
-            }
-            writeEntries(entries);
-            return;
-        }
-
         const removeBtn = event.target.closest('[data-custom-remove]');
         if (removeBtn) {
             const cid = removeBtn.dataset.customRemove;
@@ -527,8 +502,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     window.defaultCatalogNames[newId] = row.dataset.defaultName;
                     delete window.defaultCatalogNames[oldId];
                 }
-                for (const child of row.querySelectorAll('[id], [name], [for], [data-custom-rename], [data-custom-remove]')) {
-                    for (const attr of ['id', 'name', 'for', 'data-custom-rename', 'data-custom-remove']) {
+                for (const child of row.querySelectorAll('[id], [name], [for], [data-custom-remove]')) {
+                    for (const attr of ['id', 'name', 'for', 'data-custom-remove']) {
                         const value = child.getAttribute(attr);
                         if (value?.includes(oldId)) child.setAttribute(attr, value.replace(oldId, newId));
                     }

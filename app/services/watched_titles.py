@@ -9,6 +9,7 @@ from app.services.recommendations.history import ID_FIELDS, _date, _id, _int
 from config import kitsu_login_enabled
 
 MAX_EPISODES = 20_000
+ITEMS_CAP = 200
 # Kitsu metadata fetched per run for titles never opened through AniSync; the rest wait for the next run.
 WARM_LIMIT = 150
 WARM_CONCURRENCY = 4
@@ -37,11 +38,51 @@ class WatchedTitle:
 @dataclass
 class PushResult:
     written: int = 0
+    titles_updated: int = 0
     skipped_foreign: int = 0
     titles: int = 0
     partial: bool = False
     retry: bool = False
     skipped_hidden_episodes: set[str] = field(default_factory=set)
+    checked_items: list[dict] = field(default_factory=list)
+    updated_items: list[dict] = field(default_factory=list)
+    skipped_items: list[dict] = field(default_factory=list)
+    _checked_idx: dict[str, int] = field(default_factory=dict, repr=False)
+    _updated_idx: dict[str, int] = field(default_factory=dict, repr=False)
+    _skipped_idx: dict[str, int] = field(default_factory=dict, repr=False)
+
+    @staticmethod
+    def _record_in(bucket: list[dict], index: dict[str, int], title: WatchedTitle, **fields) -> None:
+        kid = title.kitsu_id
+        entry = {"id": kid, "title": str(title.title or "Unknown Title")[:120], **fields}
+        pos = index.get(kid)
+        if pos is not None:
+            bucket[pos] = entry
+        elif len(bucket) < ITEMS_CAP:
+            index[kid] = len(bucket)
+            bucket.append(entry)
+
+    def record_checked(self, title: WatchedTitle, status: str, detail: str = "") -> None:
+        self._record_in(self.checked_items, self._checked_idx, title, status=status, detail=detail)
+
+    def record_updated(self, title: WatchedTitle, detail: str = "") -> None:
+        self._record_in(self.updated_items, self._updated_idx, title, detail=detail)
+        self.record_checked(title, "updated", detail)
+
+    def record_skipped(self, title: WatchedTitle, reason: str) -> None:
+        self._record_in(self.skipped_items, self._skipped_idx, title, detail=reason)
+        self.record_checked(title, "skipped", reason)
+
+    def record_synced(self, title: WatchedTitle) -> None:
+        if title.kitsu_id not in self._checked_idx:
+            self.record_checked(title, "synced", "Already synced")
+
+    def items_payload(self) -> dict[str, list[dict]]:
+        return {
+            "checked": list(self.checked_items),
+            "updated": list(self.updated_items),
+            "skipped": list(self.skipped_items),
+        }
 
 
 def pending_titles(titles: list[WatchedTitle], saved: dict) -> list[tuple[WatchedTitle, int]]:

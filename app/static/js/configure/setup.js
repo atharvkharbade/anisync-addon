@@ -350,7 +350,7 @@ document.addEventListener('DOMContentLoaded', () => {
             r => r.id === 'group:themes' || r.id === 'anisync_theme' || r.id.startsWith('anisync_theme_')
         );
         if (firstRun) {
-            set(form.elements.rec_theme_rows, 'value', String(themeOn ? (presetOptions.themeRows || 2) : 0));
+            set(form.elements.rec_theme_rows, 'value', String(themeOn ? (presetOptions.themeRows || 1) : 0));
         } else if (themeOffered && !themeOn) {
             set(form.elements.rec_theme_rows, 'value', '0');
         }

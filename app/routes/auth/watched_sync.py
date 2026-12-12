@@ -21,7 +21,7 @@ async def watched_sync_status():
         grant = grants(provider).find_one({"_id": uid}, {
             "link_id": 1, "expired": 1, "watched_sync_enabled": 1,
             "watched_synced_at": 1, "watched_sync_status": 1,
-            "watched_sync_counts": 1, "watched_sync_progress": 1,
+            "watched_sync_counts": 1, "watched_sync_items": 1, "watched_sync_progress": 1,
         })
         if not user or not grant:
             return response(404)

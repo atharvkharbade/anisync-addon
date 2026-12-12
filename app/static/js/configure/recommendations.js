@@ -30,8 +30,12 @@ document.addEventListener('DOMContentLoaded', () => {
         const toggle = toggleId ? document.getElementById(toggleId) : null;
         const legacyRow = legacyId ? document.querySelector(`.catalog-order-item[data-id="${legacyId}"]`) : null;
         const legacyCb = legacyRow?.querySelector('.catalog-checkbox');
-        let highestCount = Number(input.value) || fallbackCount;
-        let rememberedCount = highestCount > 0 ? highestCount : (fallbackCount || 2);
+        const parseCount = raw => {
+            const parsed = Number(raw);
+            return Number.isFinite(parsed) && String(raw ?? '').trim() !== '' ? parsed : fallbackCount;
+        };
+        let highestCount = parseCount(input.value);
+        let rememberedCount = highestCount > 0 ? highestCount : (fallbackCount || 1);
 
         function sync(enableNew = false) {
             const count = Number(input.value) || 0;
@@ -76,7 +80,7 @@ document.addEventListener('DOMContentLoaded', () => {
         enableRecs?.addEventListener('change', () => sync());
         document.addEventListener('configure:changed', () => sync());
         document.addEventListener('configure:saved', event => {
-            highestCount = Number(event.detail.get(inputId)) || fallbackCount;
+            highestCount = parseCount(event.detail.get(inputId));
             if (highestCount > 0) rememberedCount = highestCount;
         });
         sync();
@@ -92,10 +96,66 @@ document.addEventListener('DOMContentLoaded', () => {
         inputId: 'rec_theme_rows',
         rowAttr: 'data-theme-number',
         dataKey: 'themeNumber',
-        fallbackCount: 0,
+        fallbackCount: 1,
         toggleId: 'enable_theme_row',
         legacyId: 'anisync_theme',
     });
+
+    const aiProviderInput = document.getElementById('ai_provider');
+    const aiProviderBtns = [...document.querySelectorAll('[data-ai-provider]')];
+    if (aiProviderInput && aiProviderBtns.length) {
+        const syncAiButtons = () => {
+            const active = (aiProviderInput.value || 'gemini').toLowerCase();
+            for (const btn of aiProviderBtns) {
+                const selected = btn.dataset.aiProvider === active;
+                btn.classList.toggle('active', selected);
+                btn.setAttribute('aria-pressed', String(selected));
+            }
+        };
+        for (const btn of aiProviderBtns) {
+            btn.addEventListener('click', () => {
+                if (aiProviderInput.value === btn.dataset.aiProvider) return;
+                aiProviderInput.value = btn.dataset.aiProvider;
+                syncAiButtons();
+                aiProviderInput.dispatchEvent(new Event('change', {bubbles: true}));
+            });
+        }
+        aiProviderInput.addEventListener('change', syncAiButtons);
+        syncAiButtons();
+    }
+
+    const genreTabBtns = [...document.querySelectorAll('[data-rec-genre-tab]')];
+    const genrePanels = [...document.querySelectorAll('[data-rec-genre-panel]')];
+    if (genreTabBtns.length && genrePanels.length) {
+        const syncGenreCounts = () => {
+            for (const panel of genrePanels) {
+                const kind = panel.dataset.recGenrePanel;
+                const count = panel.querySelectorAll('input[type="checkbox"]:checked').length;
+                const badge = document.querySelector(`[data-rec-genre-count="${kind}"]`);
+                if (badge) {
+                    badge.textContent = String(count);
+                    badge.hidden = count <= 0;
+                }
+            }
+        };
+        const selectGenreTab = kind => {
+            for (const btn of genreTabBtns) {
+                const selected = btn.dataset.recGenreTab === kind;
+                btn.classList.toggle('active', selected);
+                btn.setAttribute('aria-pressed', String(selected));
+            }
+            for (const panel of genrePanels) {
+                panel.hidden = panel.dataset.recGenrePanel !== kind;
+            }
+        };
+        for (const btn of genreTabBtns) {
+            btn.addEventListener('click', () => selectGenreTab(btn.dataset.recGenreTab));
+        }
+        for (const panel of genrePanels) {
+            panel.addEventListener('change', syncGenreCounts);
+        }
+        syncGenreCounts();
+    }
 
     const catalogRow = document.getElementById('cat_anisync_rec');
     const topPicks = document.getElementById('recommend-top-picks');

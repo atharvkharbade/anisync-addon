@@ -349,12 +349,17 @@ async def configure(user_id: str = ""):
     playback_owner = False
     if not user.get("is_guest"):
         try:
+            from app.services import watched_push
+
             fields = dict.fromkeys((
                 "email_hint", "profile_name", "expired", "push_enabled", "login_enabled", "can_manage_addons",
                 "watched_sync_enabled", "watched_synced_at", "watched_sync_status",
-                "watched_sync_counts", "watched_sync_progress",
+                "watched_sync_counts", "watched_sync_items", "watched_sync_progress",
             ), 1)
             playback_grants = {provider: grants(provider).find_one({"_id": uid}, fields) for provider in PROVIDERS}
+            for grant in playback_grants.values():
+                if isinstance(grant, dict):
+                    grant["watched_sync_progress"] = watched_push.fresh_progress(grant)
             playback_owner = owns_account(user, session.get("playback_auth"))
         except Exception as error:
             logger.warning("Could not read playback connection status: %s", type(error).__name__)

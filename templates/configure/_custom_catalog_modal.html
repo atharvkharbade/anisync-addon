@@ -11,26 +11,56 @@
                 <div id="cc-step-1">
                     <p class="as-row-help mb-3">Choose a source for your new row.</p>
                     <div class="as-cc-kind-grid">
-                        <button type="button" class="as-btn as-cc-kind-btn" data-cc-kind="anilist_user">
-                            <strong>AniList user list</strong>
-                            <span class="as-row-help">Import any public AniList status or custom list.</span>
+                        <button type="button" class="as-cc-kind-btn" data-cc-kind="anilist_user">
+                            <span class="as-cc-kind-icon" aria-hidden="true">
+                                <img src="/assets/anilist_logo.png" width="22" height="22" alt="">
+                            </span>
+                            <span class="as-cc-kind-copy">
+                                <strong class="as-cc-kind-title">AniList user list</strong>
+                                <span class="as-row-help">Import any public AniList status or custom list.</span>
+                            </span>
+                            <i class="fa-solid fa-chevron-right as-cc-kind-arrow" aria-hidden="true"></i>
                         </button>
-                        <button type="button" class="as-btn as-cc-kind-btn" data-cc-kind="mal_user">
-                            <strong>MAL user list</strong>
-                            <span class="as-row-help">Import any public MyAnimeList anime list.</span>
+                        <button type="button" class="as-cc-kind-btn" data-cc-kind="mal_user">
+                            <span class="as-cc-kind-icon" aria-hidden="true">
+                                <img src="/assets/mal_logo.png" width="22" height="22" alt="">
+                            </span>
+                            <span class="as-cc-kind-copy">
+                                <strong class="as-cc-kind-title">MAL user list</strong>
+                                <span class="as-row-help">Import any public MyAnimeList anime list.</span>
+                            </span>
+                            <i class="fa-solid fa-chevron-right as-cc-kind-arrow" aria-hidden="true"></i>
                         </button>
-                        <button type="button" class="as-btn as-cc-kind-btn" data-cc-kind="anilist_search">
-                            <strong>AniList search</strong>
-                            <span class="as-row-help">Build a filtered row by genres, tags, year, or score.</span>
+                        <button type="button" class="as-cc-kind-btn" data-cc-kind="anilist_search">
+                            <span class="as-cc-kind-icon" aria-hidden="true">
+                                <i class="fa-solid fa-sliders"></i>
+                            </span>
+                            <span class="as-cc-kind-copy">
+                                <strong class="as-cc-kind-title">AniList search</strong>
+                                <span class="as-row-help">Build a filtered row by genres, tags, year, or score.</span>
+                            </span>
+                            <i class="fa-solid fa-chevron-right as-cc-kind-arrow" aria-hidden="true"></i>
                         </button>
-                        <button type="button" class="as-btn as-cc-kind-btn" data-cc-kind="mdblist">
-                            <strong>MDBList</strong>
-                            <span class="as-row-help">Import an MDBList and match its anime titles.</span>
+                        <button type="button" class="as-cc-kind-btn" data-cc-kind="mdblist">
+                            <span class="as-cc-kind-icon" aria-hidden="true">
+                                <i class="fa-solid fa-layer-group"></i>
+                            </span>
+                            <span class="as-cc-kind-copy">
+                                <strong class="as-cc-kind-title">MDBList</strong>
+                                <span class="as-row-help">Import an MDBList and match its anime titles.</span>
+                            </span>
+                            <i class="fa-solid fa-chevron-right as-cc-kind-arrow" aria-hidden="true"></i>
                         </button>
                         {% if tmdb_streaming_available %}
-                        <button type="button" class="as-btn as-cc-kind-btn" data-cc-kind="tmdb_streaming">
-                            <strong>Streaming service</strong>
-                            <span class="as-row-help">Anime available on a streaming service in your region (Settings → Region). Data from TMDB.</span>
+                        <button type="button" class="as-cc-kind-btn" data-cc-kind="tmdb_streaming">
+                            <span class="as-cc-kind-icon" aria-hidden="true">
+                                <i class="fa-solid fa-tv"></i>
+                            </span>
+                            <span class="as-cc-kind-copy">
+                                <strong class="as-cc-kind-title">Streaming service</strong>
+                                <span class="as-row-help">Browse anime available on platforms in your region (Settings &rarr; Region) via TMDB.</span>
+                            </span>
+                            <i class="fa-solid fa-chevron-right as-cc-kind-arrow" aria-hidden="true"></i>
                         </button>
                         {% endif %}
                     </div>

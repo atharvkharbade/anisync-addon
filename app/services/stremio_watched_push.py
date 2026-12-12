@@ -91,9 +91,17 @@ def _older_than_now(item: dict, now: datetime) -> bool:
     raise InvalidWatchedField()
 
 
-def _foreign(result: PushResult) -> None:
+def _foreign(result: PushResult, title: WatchedTitle, reason: str = "Conflicting library ID") -> None:
     result.partial = True
     result.skipped_foreign += 1
+    result.record_skipped(title, reason)
+
+
+def _progress_label(title: WatchedTitle, start: int) -> str:
+    if title.kind == "movie":
+        return "Movie"
+    first = start + 1
+    return f"Ep {first}-{title.progress}" if first < title.progress else f"Ep {title.progress}"
 
 
 async def push(
@@ -111,6 +119,7 @@ async def push(
             if title.kind == "series":
                 result.skipped_hidden_episodes.add(title.kitsu_id)
                 result.partial = True
+                result.record_skipped(title, "Paused by episode filter")
             else:
                 eligible.append((title, start))
         pending = eligible
@@ -127,7 +136,7 @@ async def push(
         ids = (title.content_id, *title.aliases)
         known = library.keys() & set(ids)
         if len(known) > 1 or any(owners[alias] > 1 for alias in ids):
-            _foreign(result)
+            _foreign(result, title)
         else:
             planned.append((title, start, next(iter(known), None), ids))
 
@@ -145,20 +154,25 @@ async def push(
         now = datetime.now(UTC)
         changes = []
         confirmed = {}
+        updated_records: list[tuple[WatchedTitle, str]] = []
+        synced_records: list[WatchedTitle] = []
         for title, start, existing, aliases in chunk:
             known = current.keys() & set(aliases)
             if len(known) > 1:
-                _foreign(result)
+                _foreign(result, title)
                 continue
             if existing is None and ((metadata.keys() & set(aliases)) - known):
                 result.partial = result.retry = True
+                result.record_checked(title, "queued", "Library metadata conflict (retrying)")
                 continue
             target = existing or next(iter(known), None)
             if target and target not in current:
                 result.partial = result.retry = True
+                result.record_checked(title, "queued", "Library changed (retrying)")
                 continue
             if target is None and created >= CREATE_LIMIT:
                 result.partial = result.retry = True
+                result.record_checked(title, "queued", "Queued for next run")
                 continue
             item = current[target] if target else _new_item(title, now)
             try:
@@ -166,16 +180,25 @@ async def push(
                 if state is not None:
                     if target and not _older_than_now(item, now):
                         result.partial = result.retry = True
+                        result.record_checked(title, "queued", "Recently updated in Stremio (retrying)")
                         continue
                     changes.append({**item, "state": state, "_mtime": _timestamp(now)})
+                    updated_records.append((title, _progress_label(title, start)))
                     created += int(target is None)
+                else:
+                    synced_records.append(title)
             except InvalidWatchedField:
-                _foreign(result)
+                _foreign(result, title, "Unexpected library format")
                 continue
             confirmed[title.kitsu_id] = title.confirmed(title.progress)
         if changes:
             before_write()
             await stremio.datastore_put_library(key, changes)
             result.written += len(changes)
+            result.titles_updated += len(changes)
+            for title, detail in updated_records:
+                result.record_updated(title, detail)
         if confirmed:
             checkpoint(confirmed)
+            for title in synced_records:
+                result.record_synced(title)

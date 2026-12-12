@@ -65,39 +65,59 @@ def _progress_doc(
     }
 
 
-def get_sync_status(provider: str, grant: dict) -> dict:
-    now = datetime.now(UTC)
+def fresh_progress(grant: dict, now: datetime | None = None) -> dict | None:
     prog = grant.get("watched_sync_progress")
-    progress = None
     if isinstance(prog, dict) and prog.get("state") in ("queued", "running"):
         updated_at = _date(prog.get("updated_at"))
-        fresh = bool(updated_at and updated_at + timedelta(minutes=5) > now)
-        if fresh:
-            total = max(0, int(prog.get("total") or 0))
-            processed = max(0, int(prog.get("processed") or 0))
-            percent = min(100, round(processed * 100 / total)) if total > 0 else 0
-            progress = {
-                "state": prog["state"],
-                "stage": prog.get("stage") or prog["state"],
-                "processed": processed,
-                "total": total,
-                "percent": percent,
-                "written": max(0, int(prog.get("written") or 0)),
-                "skipped": max(0, int(prog.get("skipped") or 0)),
-            }
+        current = now or datetime.now(UTC)
+        if updated_at and updated_at + timedelta(minutes=5) > current:
+            return prog
+    return None
+
+
+def get_sync_status(provider: str, grant: dict) -> dict:
+    now = datetime.now(UTC)
+    prog = fresh_progress(grant, now)
+    progress = None
+    if prog:
+        total = max(0, int(prog.get("total") or 0))
+        processed = max(0, int(prog.get("processed") or 0))
+        percent = min(100, round(processed * 100 / total)) if total > 0 else 0
+        progress = {
+            "state": prog["state"],
+            "stage": prog.get("stage") or prog["state"],
+            "processed": processed,
+            "total": total,
+            "percent": percent,
+            "written": max(0, int(prog.get("written") or 0)),
+            "skipped": max(0, int(prog.get("skipped") or 0)),
+        }
     synced_at = _date(grant.get("watched_synced_at"))
     counts = grant.get("watched_sync_counts") or {}
     last = None
     if synced_at:
+        updated_titles = counts.get("titles_updated")
+        if updated_titles is None and provider == "stremio":
+            updated_titles = counts.get("written")
+        raw_items = grant.get("watched_sync_items")
+        items = None
+        if isinstance(raw_items, dict) and any(k in raw_items for k in ("checked", "updated", "skipped")):
+            items = {
+                "checked": list(raw_items.get("checked") or []),
+                "updated": list(raw_items.get("updated") or []),
+                "skipped": list(raw_items.get("skipped") or []),
+            }
         last = {
             "synced_at": synced_at.isoformat(),
             "status": grant.get("watched_sync_status") or "ok",
             "counts": {
                 "titles": int(counts.get("titles") or 0),
                 "written": int(counts.get("written") or 0),
+                "titles_updated": int(updated_titles) if updated_titles is not None else None,
                 "skipped_foreign": int(counts.get("skipped_foreign") or 0),
                 "skipped_hidden_episodes": int(counts.get("skipped_hidden_episodes") or 0),
             },
+            "items": items,
         }
     return {
         "ok": True,
@@ -291,8 +311,10 @@ def _finish(provider: str, grant: dict, mode: str, result: PushResult, status: s
         fields = {
             "watched_synced_at": now, "watched_sync_status": status,
             "watched_sync_counts": {
-                "written": result.written, "skipped_foreign": result.skipped_foreign, "titles": result.titles,
+                "written": result.written, "titles_updated": result.titles_updated,
+                "skipped_foreign": result.skipped_foreign, "titles": result.titles,
             },
+            "watched_sync_items": result.items_payload(),
         }
         if result.skipped_hidden_episodes:
             fields["watched_sync_counts"]["skipped_hidden_episodes"] = len(result.skipped_hidden_episodes)
@@ -341,7 +363,10 @@ async def _run_claimed(uid: str, provider: str, key: str, owner: str) -> None:
     request = {**consent_scope(grant), "watched_request": grant.get("watched_request")}
     last = _date(grant.get("watched_attempted_at"))
     if not grant.get("watched_bypass") and last and last + MIN_INTERVAL > now:
-        collection.update_one(request, {"$set": {"watched_due_at": last + MIN_INTERVAL}})
+        collection.update_one(
+            request,
+            {"$set": {"watched_due_at": last + MIN_INTERVAL}, "$unset": {"watched_sync_progress": ""}},
+        )
         return
     if not collection.update_one(request, {
         "$set": {

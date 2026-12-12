@@ -44,7 +44,7 @@
     {% else %}
     <p class="as-row-help as-install-card-copy">
         {% if stremio_ready %}This Stremio profile can’t manage addons automatically. Use Open in Stremio or Stremio Web below.
-        {% elif stremio_grant and stremio_grant.expired %}Session expired — reconnect in Accounts for 1-click install, or launch manually below.
+        {% elif stremio_grant and stremio_grant.expired %}Session expired. Reconnect in Accounts for 1-click install, or launch manually below.
         {% else %}Open AniSync directly in the Stremio desktop app or Stremio Web.{% endif %}
     </p>
     <div class="as-install-card-actions">
@@ -84,8 +84,8 @@
     <p id="nuvio-install-status" class="as-row-help as-install-status" role="status"></p>
     {% else %}
     <p class="as-row-help as-install-card-copy">
-        {% if nuvio_grant and nuvio_grant.expired %}Session expired — reconnect in Accounts for 1-click install, or paste the link in Nuvio → Settings → Addons.
-        {% else %}Copy the manifest link below and paste it into Nuvio under Settings → Addons.{% endif %}
+        {% if nuvio_grant and nuvio_grant.expired %}Session expired. Reconnect in Accounts for 1-click install, or paste the link in Nuvio → Settings → Content &amp; Discovery → Addons.
+        {% else %}Copy the manifest link below and paste it into Nuvio under Settings → Content &amp; Discovery → Addons.{% endif %}
     </p>
     <div class="as-install-card-actions">
         <button type="button" class="as-btn" data-copy-install>Copy for Nuvio</button>
@@ -114,9 +114,9 @@
                             <span>
                                 <strong>Also use Nuvio?</strong>
                                 {% if nuvio_grant and nuvio_grant.expired %}
-                                Reconnect Nuvio in Accounts for 1-click install, or paste the link below in Settings → Addons.
+                                Reconnect Nuvio in Accounts for 1-click install, or paste the link below in Settings → Content &amp; Discovery → Addons.
                                 {% else %}
-                                Copy the manifest URL below and paste it in Nuvio under Settings → Addons.
+                                Copy the manifest URL below and paste it in Nuvio under Settings → Content &amp; Discovery → Addons.
                                 {% endif %}
                             </span>
                         </div>

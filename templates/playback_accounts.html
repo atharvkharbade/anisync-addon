@@ -1,12 +1,20 @@
-{% macro watched_note_text(status, counts) -%}
+{% macro watched_note_text(status, counts, provider='', sync_items=none) -%}
 {%- set foreign = counts.get('skipped_foreign', 0) -%}
 {%- set hidden_ep = counts.get('skipped_hidden_episodes', 0) -%}
-{%- set written = counts.get('written', 0) -%}
-{%- if status == 'failed' -%}Watch sync failed — check your connection or try re-syncing.
-{%- elif status == 'partial' and foreign > 0 -%}{{ foreign }} {{ 'item' if foreign == 1 else 'items' }} skipped (missing a matching ID).
+{%- set written = counts.get('written', 0) or 0 -%}
+{%- set updated = counts.get('titles_updated') if counts.get('titles_updated') is not none else written -%}
+{%- set skipped_list = (sync_items.get('skipped') if sync_items is mapping else []) or [] -%}
+{%- if status == 'failed' -%}Watch sync failed. Check your connection or try re-syncing.
+{%- elif status == 'partial' and skipped_list -%}
+{%- if skipped_list|length == 1 -%}Skipped: {{ skipped_list[0].get('title', 'Unknown') }}{% if skipped_list[0].get('detail') %} ({{ skipped_list[0].get('detail') }}){% endif %}.
+{%- elif skipped_list|length == 2 -%}Skipped: {{ skipped_list[0].get('title', 'Unknown') }}, {{ skipped_list[1].get('title', 'Unknown') }}. Tap Skipped above for reasons.
+{%- else -%}Skipped: {{ skipped_list[0].get('title', 'Unknown') }}, {{ skipped_list[1].get('title', 'Unknown') }} (+{{ skipped_list|length - 2 }} more). Tap Skipped above to view all.
+{%- endif -%}
+{%- elif status == 'partial' and foreign > 0 -%}{{ foreign }} {{ 'item' if foreign == 1 else 'items' }} skipped (conflicting library ID).
 {%- elif status == 'partial' and hidden_ep > 0 -%}{{ hidden_ep }} {{ 'show' if hidden_ep == 1 else 'shows' }} paused by episode filter settings.
-{%- elif status == 'partial' -%}Partially synced — AniSync will resume remaining items automatically.
-{%- elif status == 'ok' and written == 0 -%}Everything is already up to date.
+{%- elif status == 'partial' and provider == 'nuvio' and written > 0 -%}{{ '{:,}'.format(written) }} {{ 'episode' if written == 1 else 'episodes' }} marked in this pass. AniSync will resume the rest automatically.
+{%- elif status == 'partial' -%}Partially synced. AniSync will resume remaining items automatically.
+{%- elif status == 'ok' and (updated or 0) == 0 and written == 0 -%}Everything is already up to date.
 {%- endif -%}
 {%- endmacro %}
 
@@ -19,9 +27,13 @@
 {% set processed = progress.get('processed', 0) or 0 %}
 {% set pct = ([100, ((processed * 100) / total)|round|int]|min) if total > 0 else 0 %}
 {% set counts = grant.get('watched_sync_counts') or {} %}
+{% set sync_items = grant.get('watched_sync_items') if grant.get('watched_sync_items') is mapping else none %}
 {% set sync_status = grant.get('watched_sync_status') or 'ok' %}
+{% set checked_total = counts.get('titles', 0) or 0 %}
+{% set written_raw = counts.get('written', 0) or 0 %}
+{% set updated_total = counts.get('titles_updated') if counts.get('titles_updated') is not none else (written_raw if provider == 'stremio' or written_raw <= checked_total else '-') %}
 {% set skipped_total = (counts.get('skipped_foreign', 0) or 0) + (counts.get('skipped_hidden_episodes', 0) or 0) %}
-{% set note = watched_note_text(sync_status, counts) if grant.get('watched_synced_at') else '' %}
+{% set note = watched_note_text(sync_status, counts, provider, sync_items) if grant.get('watched_synced_at') else '' %}
 <div class="as-watched-head">
     <div class="as-watched-head-copy">
         {% if playback_split %}
@@ -31,17 +43,19 @@
         {% endif %}
         <div class="as-watched-meta">
             {% if is_running %}
-            <span class="as-account-status as-watched-badge as-watched-badge--running" id="{{ provider }}-watched-badge">
+            <span class="as-account-status as-watched-badge as-watched-badge--running" id="{{ provider }}-watched-badge"
+                  data-last-status="{{ sync_status if grant.get('watched_synced_at') else '' }}">
                 <i class="fa-solid fa-rotate fa-spin" aria-hidden="true"></i>
                 Syncing…
             </span>
             {% elif grant.get('watched_synced_at') %}
-            <span class="as-account-status {{ 'as-account-status--ok' if sync_status == 'ok' else ('as-watched-badge--failed' if sync_status == 'failed' else 'as-account-status--warn') }} as-watched-badge" id="{{ provider }}-watched-badge">
+            <span class="as-account-status {{ 'as-account-status--ok' if sync_status == 'ok' else ('as-watched-badge--failed' if sync_status == 'failed' else 'as-account-status--warn') }} as-watched-badge"
+                  id="{{ provider }}-watched-badge" data-last-status="{{ sync_status }}">
                 <i class="fa-solid {{ 'fa-circle-check' if sync_status == 'ok' else ('fa-circle-xmark' if sync_status == 'failed' else 'fa-circle-exclamation') }}" aria-hidden="true"></i>
                 {{ {'ok': 'Synced', 'partial': 'Partial', 'failed': 'Failed'}.get(sync_status, 'Synced') }}
             </span>
             {% else %}
-            <span class="as-account-status as-watched-badge" id="{{ provider }}-watched-badge">Not synced yet</span>
+            <span class="as-account-status as-watched-badge" id="{{ provider }}-watched-badge" data-last-status="">Not synced yet</span>
             {% endif %}
             <span class="as-watched-time" id="{{ provider }}-watched-time"
                   {% if grant.get('watched_synced_at') %}data-synced-at="{{ grant.watched_synced_at.isoformat() }}" title="{{ grant.watched_synced_at.strftime('%Y-%m-%d %H:%M UTC') }}"{% else %}hidden{% endif %}>
@@ -83,21 +97,33 @@
     </div>
 </div>
 <div class="as-watched-summary" id="{{ provider }}-watched-summary"{% if not grant.get('watched_synced_at') %} hidden{% endif %}>
-    <div class="as-watched-stats">
-        <div class="as-watched-stat">
-            <strong id="{{ provider }}-stat-titles">{{ counts.get('titles', 0) }}</strong>
-            <span>Checked</span>
-        </div>
-        <div class="as-watched-stat">
-            <strong id="{{ provider }}-stat-written">{{ counts.get('written', 0) }}</strong>
-            <span>Updated</span>
-        </div>
-        <div class="as-watched-stat">
+    <div class="as-watched-stats" id="{{ provider }}-watched-stats">
+        <button type="button" class="as-watched-stat" data-watched-bucket="checked" aria-expanded="false" aria-controls="{{ provider }}-watched-drawer">
+            <strong id="{{ provider }}-stat-titles">{{ checked_total }}</strong>
+            <span>Checked <i class="fa-solid fa-chevron-down as-watched-stat-caret" aria-hidden="true"></i></span>
+        </button>
+        <button type="button" class="as-watched-stat" data-watched-bucket="updated" aria-expanded="false" aria-controls="{{ provider }}-watched-drawer">
+            <strong id="{{ provider }}-stat-written">{{ updated_total }}</strong>
+            <span>Updated <i class="fa-solid fa-chevron-down as-watched-stat-caret" aria-hidden="true"></i></span>
+        </button>
+        <button type="button" class="as-watched-stat" data-watched-bucket="skipped" aria-expanded="false" aria-controls="{{ provider }}-watched-drawer">
             <strong id="{{ provider }}-stat-skipped">{{ skipped_total }}</strong>
-            <span>Skipped</span>
+            <span>Skipped <i class="fa-solid fa-chevron-down as-watched-stat-caret" aria-hidden="true"></i></span>
+        </button>
+    </div>
+    <div class="as-watched-drawer" id="{{ provider }}-watched-drawer" hidden>
+        <div class="as-watched-drawer-head">
+            <strong id="{{ provider }}-watched-drawer-title"></strong>
+            <button type="button" class="as-watched-drawer-close" id="{{ provider }}-watched-drawer-close" aria-label="Close list">
+                <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+            </button>
         </div>
+        <ul class="as-watched-drawer-list" id="{{ provider }}-watched-drawer-list"></ul>
+        <p class="as-row-help as-watched-drawer-empty" id="{{ provider }}-watched-drawer-empty" hidden></p>
+        <p class="as-row-help as-watched-drawer-foot" id="{{ provider }}-watched-drawer-foot" hidden></p>
     </div>
     <p class="as-row-help as-watched-note" id="{{ provider }}-watched-note"{% if not note %} hidden{% endif %}>{{ note }}</p>
+    <script type="application/json" id="{{ provider }}-watched-items-data">{{ {'counts': counts, 'items': sync_items} | tojson }}</script>
 </div>
 {% endmacro %}
 
@@ -335,7 +361,7 @@
                     {% if not playback_entry and not playback_guest and not playback_owner and not grant %}
                     <p>This connection is for integration features. To add it as a login, first sign in through an existing login method.</p>
                     {% endif %}
-                    <p id="{{ provider }}-status" class="as-auth-status as-row-help" role="status" aria-live="polite"></p>
+                    <div id="{{ provider }}-status" class="as-auth-status" role="status" aria-live="polite"></div>
                 </form>
             </div>
         </div>
@@ -364,11 +390,67 @@
     const index = {{ url_for('ui.index')|tojson }};
     const get = (id) => document.getElementById(id);
     const failed = 'Sign-in or connection failed. Check your credentials and try again.';
-    const manualInstall = 'Copy the manifest URL from Install and add it in Nuvio under Settings → Addons.';
+    const manualInstall = 'Copy the manifest URL from Install and add it in Nuvio under Settings → Content & Discovery → Addons.';
+
+    function busyLabelFor(button) {
+        const text = (button.dataset.idleText || button.textContent || '').trim().toLowerCase();
+        if (text.startsWith('sign in')) return 'Signing in...';
+        if (text.startsWith('reconnect')) return 'Reconnecting...';
+        return 'Connecting...';
+    }
 
     function setBusy(form, busy) {
         form.setAttribute('aria-busy', String(busy));
-        form.querySelectorAll('button[type="submit"]').forEach(button => { button.disabled = busy; });
+        form.querySelectorAll('button[type="submit"]').forEach(button => {
+            if (busy) {
+                if (button.disabled || button.closest('[disabled]')) return;
+                button.dataset.idleHtml ??= button.innerHTML;
+                button.dataset.idleText ??= button.textContent.trim();
+                const icon = document.createElement('i');
+                icon.className = 'fa-solid fa-circle-notch fa-spin';
+                icon.setAttribute('aria-hidden', 'true');
+                const span = document.createElement('span');
+                span.textContent = busyLabelFor(button);
+                button.replaceChildren(icon, span);
+                button.disabled = true;
+                button.dataset.busyActive = 'true';
+            } else {
+                if (button.dataset.busyActive === 'true' && button.dataset.idleHtml !== undefined) {
+                    button.innerHTML = button.dataset.idleHtml;
+                    delete button.dataset.busyActive;
+                }
+                button.disabled = false;
+            }
+        });
+        form.querySelectorAll('.as-auth-actions button[data-bs-dismiss="modal"]').forEach(button => {
+            if (busy) {
+                if (!button.disabled && !button.closest('[disabled]')) {
+                    button.disabled = true;
+                    button.dataset.busyDismiss = 'true';
+                }
+            } else if (button.dataset.busyDismiss === 'true') {
+                button.disabled = false;
+                delete button.dataset.busyDismiss;
+            }
+        });
+    }
+
+    function setAuthStatus(el, message, tone = 'error') {
+        if (!el) return;
+        el.classList.remove('is-error', 'is-success', 'is-info');
+        if (!message) {
+            el.replaceChildren();
+            return;
+        }
+        el.classList.add(`is-${tone}`);
+        const icon = document.createElement('i');
+        icon.setAttribute('aria-hidden', 'true');
+        icon.className = tone === 'success'
+            ? 'fa-solid fa-circle-check'
+            : (tone === 'info' ? 'fa-solid fa-circle-info' : 'fa-solid fa-circle-exclamation');
+        const text = document.createElement('span');
+        text.textContent = message;
+        el.replaceChildren(icon, text);
     }
 
     function protectSubmission(form, modal) {
@@ -433,7 +515,7 @@
     function setup(provider) {
         const form = get(provider + '-signin');
         if (!form) return;
-        const report = (value) => { get(provider + '-status').textContent = value; };
+        const report = (value, tone = 'error') => setAuthStatus(get(provider + '-status'), value, tone);
         const credentials = get(provider + '-credentials');
         const credentialsWrap = get(provider + '-credentials-wrap');
         const picker = get(provider + '-profile-picker');
@@ -557,7 +639,7 @@
                 }, {once: true});
                 dialog.show();
                 setBusy(form, true);
-                report('Loading Stremio profiles…');
+                report('Loading Stremio profiles...', 'info');
                 try {
                     const result = await aniSync('/connect-stremio/profiles', {attempt});
                     showStremioProfiles(result, attempt);
@@ -574,7 +656,7 @@
             event.preventDefault();
             if (!credentials || (credentials.disabled && picker.disabled) || form.getAttribute('aria-busy') === 'true') return;
             setBusy(form, true);
-            report('Connecting…');
+            report('');
             try {
                 if (provider === 'stremio') {
                     if (pending) {
@@ -655,11 +737,27 @@
         const barEl = get(provider + '-watched-bar');
         const fillEl = get(provider + '-watched-fill');
         const summaryEl = get(provider + '-watched-summary');
+        const statsWrap = get(provider + '-watched-stats');
         const statTitles = get(provider + '-stat-titles');
         const statWritten = get(provider + '-stat-written');
         const statSkipped = get(provider + '-stat-skipped');
         const noteEl = get(provider + '-watched-note');
+        const drawerEl = get(provider + '-watched-drawer');
+        const drawerTitleEl = get(provider + '-watched-drawer-title');
+        const drawerListEl = get(provider + '-watched-drawer-list');
+        const drawerEmptyEl = get(provider + '-watched-drawer-empty');
+        const drawerFootEl = get(provider + '-watched-drawer-foot');
+        const drawerCloseEl = get(provider + '-watched-drawer-close');
+        const itemsScriptEl = get(provider + '-watched-items-data');
         const reportWatched = watchedStatus ? message => { watchedStatus.textContent = message; } : report;
+
+        let initialWatchedData = {};
+        try {
+            initialWatchedData = JSON.parse(itemsScriptEl?.textContent || '{}') || {};
+        } catch {}
+        let currentItems = initialWatchedData.items || null;
+        let currentCounts = initialWatchedData.counts || {};
+        let activeBucket = null;
 
         function formatRelativeTime(iso) {
             if (!iso) return '';
@@ -702,21 +800,165 @@
             badgeEl.append(text);
         }
 
-        function formatNote(status, counts) {
+        function updatedDisplay(counts) {
+            if (counts && counts.titles_updated !== null && counts.titles_updated !== undefined) {
+                return String(counts.titles_updated);
+            }
+            const checked = counts?.titles || 0;
+            const written = counts?.written || 0;
+            if (provider === 'stremio' || written <= checked) return String(written);
+            return '-';
+        }
+
+        function formatNote(status, counts, items) {
             const foreign = counts?.skipped_foreign || 0;
             const hiddenEp = counts?.skipped_hidden_episodes || 0;
             const written = counts?.written || 0;
-            if (status === 'failed') return 'Watch sync failed — check your connection or try re-syncing.';
+            const updated = counts?.titles_updated ?? written;
+            const skippedList = Array.isArray(items?.skipped) ? items.skipped : [];
+            if (status === 'failed') return 'Watch sync failed. Check your connection or try re-syncing.';
+            if (status === 'partial' && skippedList.length) {
+                if (skippedList.length === 1) {
+                    const first = skippedList[0];
+                    return `Skipped: ${first.title || 'Unknown'}${first.detail ? ` (${first.detail})` : ''}.`;
+                }
+                if (skippedList.length === 2) {
+                    return `Skipped: ${skippedList[0].title || 'Unknown'}, ${skippedList[1].title || 'Unknown'}. Tap Skipped above for reasons.`;
+                }
+                return `Skipped: ${skippedList[0].title || 'Unknown'}, ${skippedList[1].title || 'Unknown'} (+${skippedList.length - 2} more). Tap Skipped above to view all.`;
+            }
             if (status === 'partial' && foreign > 0) {
-                return `${foreign} ${foreign === 1 ? 'item' : 'items'} skipped (missing a matching ID).`;
+                return `${foreign} ${foreign === 1 ? 'item' : 'items'} skipped (conflicting library ID).`;
             }
             if (status === 'partial' && hiddenEp > 0) {
                 return `${hiddenEp} ${hiddenEp === 1 ? 'show' : 'shows'} paused by episode filter settings.`;
             }
-            if (status === 'partial') return 'Partially synced — AniSync will resume remaining items automatically.';
-            if (status === 'ok' && written === 0) return 'Everything is already up to date.';
+            if (status === 'partial' && provider === 'nuvio' && written > 0) {
+                return `${written.toLocaleString()} ${written === 1 ? 'episode' : 'episodes'} marked in this pass. AniSync will resume the rest automatically.`;
+            }
+            if (status === 'partial') return 'Partially synced. AniSync will resume remaining items automatically.';
+            if (status === 'ok' && updated === 0 && written === 0) return 'Everything is already up to date.';
             return '';
         }
+
+        function bucketTotal(bucket) {
+            if (bucket === 'checked') return Number(currentCounts?.titles ?? statTitles?.textContent ?? 0) || 0;
+            if (bucket === 'updated') {
+                const raw = updatedDisplay(currentCounts);
+                const parsed = Number(raw);
+                return Number.isFinite(parsed) ? parsed : 0;
+            }
+            if (bucket === 'skipped') {
+                return (Number(currentCounts?.skipped_foreign || 0) + Number(currentCounts?.skipped_hidden_episodes || 0)) || 0;
+            }
+            return 0;
+        }
+
+        function closeDrawer() {
+            activeBucket = null;
+            if (drawerEl) drawerEl.hidden = true;
+            statsWrap?.querySelectorAll('[data-watched-bucket]').forEach(btn => {
+                btn.classList.remove('is-active');
+                btn.setAttribute('aria-expanded', 'false');
+            });
+        }
+
+        function renderDrawer(bucket) {
+            if (!drawerEl || !drawerListEl || !drawerTitleEl || !drawerEmptyEl || !drawerFootEl) return;
+            activeBucket = bucket;
+            drawerEl.hidden = false;
+            statsWrap?.querySelectorAll('[data-watched-bucket]').forEach(btn => {
+                const on = btn.dataset.watchedBucket === bucket;
+                btn.classList.toggle('is-active', on);
+                btn.setAttribute('aria-expanded', String(on));
+            });
+            const labels = {checked: 'Checked', updated: 'Updated', skipped: 'Skipped'};
+            const total = bucketTotal(bucket);
+            drawerTitleEl.textContent = `${labels[bucket] || bucket} (${total})`;
+            drawerListEl.replaceChildren();
+            drawerFootEl.hidden = true;
+            drawerFootEl.textContent = '';
+
+            if (!currentItems || !Array.isArray(currentItems[bucket])) {
+                drawerListEl.hidden = true;
+                drawerEmptyEl.hidden = false;
+                drawerEmptyEl.textContent = 'Show names are saved on your next sync. Tap Re-sync to view this list.';
+                return;
+            }
+
+            const rows = currentItems[bucket];
+            if (!rows.length) {
+                drawerListEl.hidden = true;
+                drawerEmptyEl.hidden = false;
+                drawerEmptyEl.textContent = bucket === 'skipped'
+                    ? 'No shows were skipped in this sync.'
+                    : (bucket === 'updated'
+                        ? 'No new marks were needed; everything was already synced.'
+                        : 'No titles were checked in this sync.');
+                return;
+            }
+
+            drawerEmptyEl.hidden = true;
+            drawerListEl.hidden = false;
+            for (const item of rows) {
+                const li = document.createElement('li');
+                li.className = 'as-watched-drawer-row';
+                const mainEl = document.createElement('div');
+                mainEl.className = 'as-watched-drawer-main';
+                const nameEl = document.createElement('span');
+                nameEl.className = 'as-watched-drawer-name';
+                nameEl.textContent = String(item.title || 'Unknown Title');
+                mainEl.appendChild(nameEl);
+                const detail = String(item.detail || '');
+                const tagEl = document.createElement('span');
+                let tagTone = 'muted';
+                let tagText = '';
+                let subText = '';
+                if (bucket === 'updated') {
+                    tagTone = 'ok';
+                    tagText = detail || 'Updated';
+                } else if (bucket === 'skipped') {
+                    tagTone = 'warn';
+                    tagText = 'Skipped';
+                    subText = detail;
+                } else if (item.status === 'updated') {
+                    tagTone = 'ok';
+                    tagText = detail ? `Updated · ${detail}` : 'Updated';
+                } else if (item.status === 'skipped') {
+                    tagTone = 'warn';
+                    tagText = 'Skipped';
+                    subText = detail;
+                } else if (item.status === 'queued') {
+                    tagText = 'Queued';
+                    subText = detail;
+                } else {
+                    tagText = detail || 'Already synced';
+                }
+                if (subText) {
+                    const subEl = document.createElement('span');
+                    subEl.className = 'as-watched-drawer-sub';
+                    subEl.textContent = subText;
+                    mainEl.appendChild(subEl);
+                }
+                tagEl.className = `as-watched-drawer-tag is-${tagTone}`;
+                tagEl.textContent = tagText;
+                li.append(mainEl, tagEl);
+                drawerListEl.appendChild(li);
+            }
+            if (total > rows.length) {
+                drawerFootEl.textContent = `Showing first ${rows.length} of ${total} shows.`;
+                drawerFootEl.hidden = false;
+            }
+        }
+
+        statsWrap?.addEventListener('click', event => {
+            const btn = event.target.closest('[data-watched-bucket]');
+            if (!btn) return;
+            const bucket = btn.dataset.watchedBucket;
+            if (activeBucket === bucket) closeDrawer();
+            else renderDrawer(bucket);
+        });
+        drawerCloseEl?.addEventListener('click', closeDrawer);
 
         if (timeEl?.dataset.syncedAt) {
             timeEl.textContent = formatRelativeTime(timeEl.dataset.syncedAt);
@@ -725,6 +967,19 @@
         let pollTimer = null;
         let pollAttempts = 0;
         let syncingNow = Boolean(progressBox && !progressBox.hidden);
+        let lastKnownState = {
+            status: badgeEl?.dataset.lastStatus || '',
+            syncedAt: timeEl?.dataset.syncedAt || '',
+        };
+
+        function restoreIdleBadge() {
+            const labels = {ok: 'Synced', partial: 'Partial', failed: 'Failed'};
+            if (lastKnownState.syncedAt) {
+                setBadge(lastKnownState.status || 'ok', labels[lastKnownState.status] || 'Synced');
+            } else {
+                setBadge('idle', 'Not synced yet');
+            }
+        }
 
         function setResyncSpin(spinning) {
             const icon = resync?.querySelector('i');
@@ -765,6 +1020,8 @@
                 const last = data.last;
                 const counts = last.counts || {};
                 const status = last.status || 'ok';
+                lastKnownState = {status, syncedAt: last.synced_at || ''};
+                if (badgeEl) badgeEl.dataset.lastStatus = lastKnownState.syncedAt ? status : '';
                 if (!syncingNow) {
                     const labels = {ok: 'Synced', partial: 'Partial', failed: 'Failed'};
                     setBadge(status, labels[status] || 'Synced');
@@ -776,14 +1033,17 @@
                     timeEl.hidden = !last.synced_at;
                 }
                 if (summaryEl) summaryEl.hidden = false;
+                currentCounts = counts;
+                currentItems = last.items || null;
                 if (statTitles) statTitles.textContent = String(counts.titles ?? 0);
-                if (statWritten) statWritten.textContent = String(counts.written ?? 0);
+                if (statWritten) statWritten.textContent = updatedDisplay(counts);
                 if (statSkipped) statSkipped.textContent = String((counts.skipped_foreign || 0) + (counts.skipped_hidden_episodes || 0));
                 if (noteEl) {
-                    const noteText = formatNote(status, counts);
+                    const noteText = formatNote(status, counts, currentItems);
                     noteEl.textContent = noteText;
                     noteEl.hidden = !noteText;
                 }
+                if (activeBucket) renderDrawer(activeBucket);
             }
         }
 
@@ -793,6 +1053,7 @@
                 syncingNow = false;
                 if (progressBox) progressBox.hidden = true;
                 setResyncSpin(false);
+                restoreIdleBadge();
                 if (resync && watched) resync.disabled = !watched.checked;
                 return;
             }
@@ -817,6 +1078,7 @@
                 } else {
                     syncingNow = false;
                     setResyncSpin(false);
+                    restoreIdleBadge();
                     if (resync && watched) resync.disabled = !watched.checked;
                 }
             }
@@ -877,7 +1139,7 @@
                 control.disabled = true;
                 try {
                     await aniSync('/stremio/push-preference', {enabled: control.checked});
-                    report('Preference saved.');
+                    report('Preference saved.', 'success');
                 } catch (error) {
                     control.checked = !control.checked;
                     report('Could not save the preference.');
@@ -888,7 +1150,10 @@
             get('stremio-install-btn')?.addEventListener('click', async (event) => {
                 const button = event.currentTarget;
                 const statusEl = get('stremio-install-status');
-                const setStatus = message => { if (statusEl) statusEl.textContent = message; else report(message); };
+                const setStatus = (message, tone = 'error') => {
+                    if (statusEl) statusEl.textContent = message;
+                    else report(message, tone);
+                };
                 button.disabled = true;
                 setStatus('');
                 try {
@@ -896,9 +1161,9 @@
                     if (result.ok) {
                         document.dispatchEvent(new Event('configure:stremio-installed'));
                         const who = result.profile || 'Stremio';
-                        if (result.result === 'already_installed') setStatus('Already up to date in ' + who + '.');
-                        else if (result.result === 'updated') setStatus('Updated in ' + who + '. Reload Stremio if it stays open.');
-                        else setStatus('Installed in ' + who + '. Open or reload Stremio to see it.');
+                        if (result.result === 'already_installed') setStatus('Already up to date in ' + who + '.', 'info');
+                        else if (result.result === 'updated') setStatus('Updated in ' + who + '. Reload Stremio if it stays open.', 'success');
+                        else setStatus('Installed in ' + who + '. Open or reload Stremio to see it.', 'success');
                     } else if (result.result === 'expired') {
                         setStatus('Stremio session expired. Reconnect in Accounts or use Open in Stremio below.');
                     } else if (result.result === 'no_permission') {
@@ -927,13 +1192,16 @@
                     }
                     if (result.ok) {
                         document.dispatchEvent(new Event('configure:nuvio-installed'));
-                        reportInstall(result.result === 'already_installed' ? 'Already installed in ' + result.profile + '.' :
-                            'Installed in ' + result.profile + '. It will appear after Nuvio syncs.');
+                        reportInstall(
+                            result.result === 'already_installed' ? 'Already installed in ' + result.profile + '.'
+                                : 'Installed in ' + result.profile + '. It will appear after Nuvio syncs.',
+                            result.result === 'already_installed' ? 'info' : 'success',
+                        );
                     } else {
-                        reportInstall('The shared primary profile is unavailable. ' + manualInstall);
+                        reportInstall('The shared primary profile is unavailable. ' + manualInstall, 'error');
                     }
                 } catch (error) {
-                    reportInstall('Could not install automatically. ' + manualInstall);
+                    reportInstall('Could not install automatically. ' + manualInstall, 'error');
                 } finally {
                     button.disabled = false;
                 }
@@ -953,12 +1221,12 @@
         const modal = get('kitsuLoginModal');
         const password = get('kitsu_login_password');
         protectSubmission(kitsu, modal);
-        modal.addEventListener('hidden.bs.modal', () => { status.textContent = ''; });
+        modal.addEventListener('hidden.bs.modal', () => { setAuthStatus(status, ''); });
         kitsu.addEventListener('submit', async event => {
             event.preventDefault();
             if (kitsu.getAttribute('aria-busy') === 'true') return;
             setBusy(kitsu, true);
-            status.textContent = 'Connecting…';
+            setAuthStatus(status, '');
             const data = {username: get('kitsu_login_username').value, password: password.value};
             kitsu.dispatchEvent(new Event('auth:reset-secrets', {bubbles: true}));
             try {
@@ -966,8 +1234,9 @@
                 window.location.assign(configured);
             } catch (error) {
                 if (error.redirecting) return;
-                status.textContent = error.message === failed ? 'Check your Kitsu credentials and try again.'
+                const message = error.message === failed ? 'Check your Kitsu credentials and try again.'
                     : (error.message && error.message !== 'Load failed' ? error.message : 'Could not connect to Kitsu. Try again.');
+                setAuthStatus(status, message, 'error');
             } finally {
                 setBusy(kitsu, false);
             }

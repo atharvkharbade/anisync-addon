@@ -10,16 +10,19 @@ LEGACY_THEME_ID = "anisync_theme"
 LEGACY_THEME_NAME = "Theme Picks for You"
 ADULT_THEME_GENRES = frozenset({"Ecchi", "Hentai"})
 THEME_COLLECTION = "recommendation_themes"
+DEFAULT_THEME_ROWS = 1
 theme_collection = db.get_collection(THEME_COLLECTION)
 
 
 def theme_count(value) -> int:
-    if isinstance(value, bool) or not isinstance(value, (str, int)):
+    if isinstance(value, bool):
         return 0
+    if not isinstance(value, (str, int)):
+        return DEFAULT_THEME_ROWS
     try:
         return max(0, min(len(THEME_IDS), int(value)))
     except ValueError:
-        return 0
+        return DEFAULT_THEME_ROWS
 
 
 def collapse_theme_ids(catalogs: list[str]) -> list[str]:

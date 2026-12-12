@@ -54,15 +54,19 @@ def construct_with_videos(field: WatchedField, videos: list[str], *, for_write: 
         if for_write:
             raise InvalidWatchedField() from None
         return bytearray(width)
-    if for_write and (offset or any(_has_bit(field.values, bit) for bit in range(count, len(field.values) * 8))):
-        raise InvalidWatchedField()
     if not offset:
+        if for_write and any(_has_bit(field.values, bit) for bit in range(count, len(field.values) * 8)):
+            raise InvalidWatchedField()
         return bytearray(field.values.ljust(width, b"\0"))
     values = bytearray(width)
-    for index in range(count):
-        previous = index + offset
-        if 0 <= previous < count and _has_bit(field.values, previous):
-            _set_bit(values, index)
+    for previous in range(len(field.values) * 8):
+        if not _has_bit(field.values, previous):
+            continue
+        target = previous - offset
+        if 0 <= target < count:
+            _set_bit(values, target)
+        elif for_write:
+            raise InvalidWatchedField()
     return values
 
 
