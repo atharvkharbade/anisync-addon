@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>About | AniSync</title>
+    <meta name="description" content="About AniSync, and the services that supply its data.">
+    <link rel="icon" href="/favicon.ico?v={{ config['APP_VERSION'] }}" sizes="any">
+    <link rel="icon" type="image/svg+xml" href="{{ static_asset('img/logo.svg') }}">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v={{ config['APP_VERSION'] }}">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="{{ static_asset('css/configure.css') }}">
+</head>
+<body>
+    <nav class="navbar navbar-dark py-2.5 px-3 px-sm-4" style="border-bottom:1px solid var(--as-hairline);">
+        <div class="container-fluid d-flex align-items-center justify-content-between p-0">
+            <a class="navbar-brand d-flex align-items-center" href="/">
+                <img src="{{ static_asset('img/logo.png') }}" width="24" height="24" alt="AniSync Logo" class="me-2" style="object-fit: contain;">
+                <span>AniSync</span>
+            </a>
+            <a href="/" class="as-btn as-btn--compact">Back</a>
+        </div>
+    </nav>
+
+    <main class="container as-privacy as-about">
+        <header class="as-privacy-hero">
+            <h1>About</h1>
+            <p>AniSync is an anime addon for Stremio and Nuvio, built and run by one developer.</p>
+        </header>
+
+        <section class="as-card" aria-labelledby="about-project">
+            <h2 id="about-project">Project</h2>
+            <ul class="as-about-links">
+                {% for link in project_links %}
+                <li>
+                    <a href="{{ link.url }}" target="_blank" rel="noopener noreferrer">
+                        <i class="{{ link.icon }}" aria-hidden="true"></i>
+                        <span>
+                            <strong>{{ link.label }}</strong>
+                            <span class="as-row-help d-block">{{ link.help }}</span>
+                        </span>
+                        <i class="fa-solid fa-arrow-up-right-from-square as-about-ext" aria-hidden="true"></i>
+                    </a>
+                </li>
+                {% endfor %}
+            </ul>
+            <p class="as-about-privacy"><a href="{{ url_for('ui.privacy_page') }}">Privacy</a>: what this instance logs and stores.</p>
+        </section>
+
+        <section id="credits" aria-labelledby="about-credits">
+            <h2 id="about-credits" class="as-about-section-title">Credits</h2>
+            <p class="as-about-intro">AniSync builds on these services. Thank you to everyone who runs and maintains them. None of them endorse AniSync.</p>
+            {% for group in credit_groups %}
+            <section class="as-card" aria-labelledby="credits-{{ loop.index }}">
+                <h3 id="credits-{{ loop.index }}">{{ group.title }}</h3>
+                <ul class="as-privacy-list as-about-credits">
+                    {% for item in group['items'] %}
+                    <li>
+                        <div class="as-about-credit-head">
+                            <a href="{{ item.url }}" target="_blank" rel="noopener noreferrer">{{ item.name }}</a>
+                            {% if item.logo %}<img src="{{ item.logo }}" alt="" height="12" class="as-about-logo">{% endif %}
+                        </div>
+                        <span class="as-row-help d-block">{{ item.use }}</span>
+                        {% if item.notice %}<span class="as-about-notice d-block">{{ item.notice }}</span>{% endif %}
+                    </li>
+                    {% endfor %}
+                </ul>
+            </section>
+            {% endfor %}
+        </section>
+
+        <footer class="as-privacy-footer">Names and logos belong to their owners.</footer>
+    </main>
+</body>
+</html>

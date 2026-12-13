@@ -6,6 +6,16 @@ from config import Config
 
 logger = get_logger("recs")
 
+# Tried in order. Lite models answer in about a second on Google's free tier; the full Flash
+# models routinely run past our timeouts there, so they are left out. "gemini-flash-lite-latest"
+# is Google's alias for the newest Lite model and keeps the list working as models retire.
+GEMINI_MODELS = (
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-2.5-flash",
+    "gemini-flash-lite-latest",
+)
+
 
 async def _post_gemini_json(api_key: str, model: str, prompt: str):
     return await get_client().post(
@@ -27,10 +37,30 @@ async def _post_deepseek_json(api_key: str, prompt: str, instructions: str):
             "messages": [{"role": "system", "content": instructions}, {"role": "user", "content": prompt}],
             "response_format": {"type": "json_object"},
             "max_tokens": 3000,
+            # deepseek-flash reasons first by default; ranking a list doesn't need it.
+            "thinking": {"type": "disabled"},
         },
         headers={"Authorization": f"Bearer {api_key.strip()}", "Content-Type": "application/json"},
         timeout=30.0,
     )
+
+
+async def _post_gemini_with_fallback(api_key: str, prompt: str):
+    """First successful response across GEMINI_MODELS, else the last failure (or None)."""
+    response = None
+    for model in GEMINI_MODELS:
+        try:
+            response = await _post_gemini_json(api_key, model, prompt)
+        except Exception as error:
+            logger.warning("Gemini model %s failed (%s), trying the next model", model, type(error).__name__)
+            continue
+        if response.status_code == 200:
+            logger.debug("Gemini answered with %s", model)
+            return response
+        logger.warning("Gemini model %s returned HTTP %s, trying the next model", model, response.status_code)
+        if response.status_code in (400, 401, 403):
+            break  # Bad key or request: other models won't do better.
+    return response
 
 
 def _gemini_json(response):
@@ -51,14 +81,14 @@ async def request_theme_design(user: dict, prompt: str) -> dict | None:
             response = await _post_deepseek_json(deepseek_key, prompt, "Return the requested JSON object.")
             decode = _deepseek_json
         elif gemini_key:
-            response = await _post_gemini_json(gemini_key, "gemini-3.5-flash-lite", prompt)
+            response = await _post_gemini_with_fallback(gemini_key, prompt)
             decode = _gemini_json
         else:
             return None
-        if response.status_code == 200:
+        if response is not None and response.status_code == 200:
             data = decode(response)
             return data if isinstance(data, dict) else None
-        logger.warning("Theme design provider returned HTTP %d", response.status_code)
+        logger.warning("Theme design provider returned HTTP %s", getattr(response, "status_code", "none"))
     except Exception as error:
         logger.warning("Theme design provider failed: %s", type(error).__name__)
     return None
@@ -129,35 +159,10 @@ async def enhance_recommendations_with_gemini(
         return candidate_lists
 
     try:
-        models = [
-            "gemini-3.5-flash-lite",
-            "gemini-3.1-flash-lite",
-            "gemini-3.6-flash",
-            "gemini-3.5-flash",
-            "gemini-2.5-flash",
-            "gemini-3.8-flash",
-            "gemini-3.7-flash",
-        ]
-        resp = None
-        for model in models:
-            try:
-                r = await _post_gemini_json(gemini_api_key, model, prompt)
-                if r.status_code == 200:
-                    resp = r
-                    logger.debug("Successfully generated AI recommendations via Gemini model %s", model)
-                    break
-                else:
-                    logger.warning(
-                        "Gemini model %s returned status %s, attempting next fallback model...",
-                        model,
-                        r.status_code,
-                    )
-            except Exception as model_err:
-                logger.warning("Gemini model %s failed (%s), attempting next fallback model...", model, model_err)
-
-        if resp and resp.status_code == 200:
+        resp = await _post_gemini_with_fallback(gemini_api_key, prompt)
+        if resp is not None and resp.status_code == 200:
             return _apply_promotions(candidate_lists, _gemini_json(resp))
-        elif resp:
+        if resp is not None:
             logger.warning("Gemini API call failed with status %s", resp.status_code)
     except Exception as e:
         logger.warning("Failed to enhance recommendations with Gemini: %s", e)
@@ -171,7 +176,7 @@ async def enhance_recommendations_with_deepseek(
     candidate_lists: dict[str, list[dict]],
 ) -> dict[str, list[dict]]:
     """
-    Enhance recommendation lists using DeepSeek official API (deepseek-chat).
+    Enhance recommendation lists using DeepSeek's official API (Config.DEEPSEEK_MODEL).
     Passes API key securely via Authorization: Bearer header.
     Returns candidate lists with relevant titles promoted.
     """

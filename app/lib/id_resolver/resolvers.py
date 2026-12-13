@@ -1,4 +1,6 @@
 import asyncio
+from contextvars import ContextVar
+from datetime import timedelta
 
 from app.lib.log import get_logger
 from app.services.db import (
@@ -11,6 +13,7 @@ from app.services.db import (
     get_cached_ids_by_mal,
     get_cached_ids_by_simkl,
     id_cache_collection,
+    id_fallback_misses_collection,
     is_fallback_miss,
     record_fallback_miss,
 )
@@ -245,6 +248,7 @@ async def _verified_title_fallback(
 
 
 _KITSU_MAPPINGS_SEMAPHORE = asyncio.Semaphore(4)
+_kitsu_mappings_uncertain: ContextVar[list[bool] | None] = ContextVar("_kitsu_mappings_uncertain", default=None)
 # Below the 12 h discovery refresh (it runs every 11 h 55 min), so each refresh rechecks shows Kitsu lacked last time.
 KITSU_MAPPING_MISS_TTL_HOURS = 11
 _kitsu_lookup_bg_tasks: set = set()
@@ -271,37 +275,48 @@ _SITE_TO_EXTERNAL_SITE = {
 }
 
 
-async def kitsu_id_from_kitsu_mappings(
+def _is_short_fallback_miss(source: str, source_id: str) -> bool:
+    """True when an existing miss entry has a short (<= 1 h) TTL."""
+    try:
+        doc = id_fallback_misses_collection.find_one(
+            {"source": str(source), "source_id": str(source_id)},
+            {"updated_at": 1, "expires_at": 1},
+        )
+        if not doc or not doc.get("updated_at") or not doc.get("expires_at"):
+            return False
+        return (doc["expires_at"] - doc["updated_at"]) <= timedelta(hours=1)
+    except Exception:
+        return False
+
+
+async def _kitsu_mappings_lookup(
     site: str,
     external_id: str,
     mal_id: str | None = None,
     anilist_id: str | None = None,
-) -> str | None:
+) -> tuple[str | None, bool]:
     """
-    Looks up a Kitsu anime ID directly from Kitsu's official mappings endpoint:
-    GET https://kitsu.io/api/edge/mappings?filter[externalSite]=<site>&filter[externalId]=<id>&include=item
-    Caches hits in id_cache via cache_ids.
-    Records 12-hour negative cache (record_fallback_miss) on confirmed misses (HTTP 200 with no mapping).
-    Transient failures (network error, timeout, 429/5xx) return None with no negative cache.
+    Looks up a Kitsu anime ID directly from Kitsu's official mappings endpoint.
+    Returns (kitsu_id, definite): definite is False on network errors, non-200s, or parse errors.
     """
     if site not in _SITE_TO_EXTERNAL_SITE:
-        return None
+        return None, True
     if not external_id or not isinstance(external_id, str):
-        return None
+        return None, True
     external_id = external_id.strip()
     if not external_id.isdigit() or len(external_id) > 12:
-        return None
+        return None, True
 
     try:
         cached = get_cached_ids_by_anilist(external_id) if site == "anilist" else get_cached_ids_by_mal(external_id)
         if cached and cached.get("kitsu_id"):
-            return str(cached["kitsu_id"])
+            return str(cached["kitsu_id"]), True
     except Exception as e:
         logger.debug("id_cache lookup failed in kitsu_id_from_kitsu_mappings: %s", type(e).__name__)
 
     cache_key = f"kitsu_map_{site}"
     if is_fallback_miss(cache_key, external_id):
-        return None
+        return None, True
 
     ext_site = _SITE_TO_EXTERNAL_SITE[site]
     params = {
@@ -324,7 +339,7 @@ async def kitsu_id_from_kitsu_mappings(
             )
     except Exception as e:
         logger.warning("Kitsu mappings request failed for %s:%s: %s", site, external_id, type(e).__name__)
-        return None
+        return None, False
 
     if resp.status_code != 200:
         logger.warning(
@@ -333,18 +348,18 @@ async def kitsu_id_from_kitsu_mappings(
             external_id,
             resp.status_code,
         )
-        return None
+        return None, False
 
     try:
         payload = resp.json()
     except Exception as e:
         logger.warning("Kitsu mappings JSON parse error for %s:%s: %s", site, external_id, type(e).__name__)
-        return None
+        return None, False
 
     data = payload.get("data")
     if not isinstance(data, list) or not data:
         record_fallback_miss(cache_key, external_id, "No Kitsu mapping", ttl_hours=KITSU_MAPPING_MISS_TTL_HOURS)
-        return None
+        return None, True
 
     anime_id = None
     nsfw_hidden = False
@@ -383,7 +398,7 @@ async def kitsu_id_from_kitsu_mappings(
     if not anime_id:
         reason = "Kitsu entry is NSFW-hidden" if nsfw_hidden else "No Kitsu mapping"
         record_fallback_miss(cache_key, external_id, reason, ttl_hours=KITSU_MAPPING_MISS_TTL_HOURS)
-        return None
+        return None, True
 
     resolved_mal = external_id if site == "mal" else mal_id
     resolved_al = external_id if site == "anilist" else anilist_id
@@ -402,7 +417,28 @@ async def kitsu_id_from_kitsu_mappings(
             logger.debug("Failed to set kitsu_nsfw on id_cache for %s: %s", anime_id, type(e).__name__)
 
     logger.debug("Resolved Kitsu mapping: %s:%s → kitsu:%s%s", site, external_id, anime_id, " (nsfw)" if is_nsfw else "")
-    return anime_id
+    return anime_id, True
+
+
+async def kitsu_id_from_kitsu_mappings(
+    site: str,
+    external_id: str,
+    mal_id: str | None = None,
+    anilist_id: str | None = None,
+) -> str | None:
+    """
+    Looks up a Kitsu anime ID directly from Kitsu's official mappings endpoint:
+    GET https://kitsu.io/api/edge/mappings?filter[externalSite]=<site>&filter[externalId]=<id>&include=item
+    Caches hits in id_cache via cache_ids.
+    Records negative cache (record_fallback_miss) on confirmed misses (HTTP 200 with no mapping).
+    Transient failures (network error, timeout, 429/5xx) return None with no negative cache.
+    """
+    kitsu_id, definite = await _kitsu_mappings_lookup(site, external_id, mal_id=mal_id, anilist_id=anilist_id)
+    if not definite:
+        sink = _kitsu_mappings_uncertain.get()
+        if sink is not None:
+            sink.append(True)
+    return kitsu_id
 
 
 
@@ -414,9 +450,12 @@ async def resolve_mal_to_kitsu(mal_id: str) -> str | None:
     cached = get_cached_ids_by_mal(mal_id)
     if cached and cached.get("kitsu_id"):
         return str(cached["kitsu_id"])
+    if is_fallback_miss("mal_chain", mal_id):
+        return None
 
     client = get_client()
     discovered_anilist_id = None
+    uncertain = False
 
     # Try ARM API
     try:
@@ -435,7 +474,10 @@ async def resolve_mal_to_kitsu(mal_id: str) -> str | None:
                 if kitsu_id:
                     cache_ids(kitsu_id, mal_id, anilist_id)
                     return kitsu_id
+        elif resp.status_code != 404:
+            uncertain = True
     except Exception as e:
+        uncertain = True
         logger.warning("ARM mal->kitsu failed for mal_id=%s: %s", mal_id, type(e).__name__)
 
     # Try Fribb mappings collection
@@ -451,6 +493,7 @@ async def resolve_mal_to_kitsu(mal_id: str) -> str | None:
                 cache_ids(kitsu_id, mal_id, anilist_id)
                 return kitsu_id
     except Exception as e:
+        uncertain = True
         logger.warning("Fribb mal->kitsu failed for mal_id=%s: %s", mal_id, type(e).__name__)
 
     # Try MAL-Sync API
@@ -471,35 +514,57 @@ async def resolve_mal_to_kitsu(mal_id: str) -> str | None:
             if kitsu_id:
                 cache_ids(kitsu_id, mal_id, anilist_id)
                 return kitsu_id
+        elif resp.status_code != 404:
+            uncertain = True
     except Exception as e:
+        uncertain = True
         logger.warning("MAL-Sync mal->kitsu failed for mal_id=%s: %s", mal_id, type(e).__name__)
 
     # Try official Kitsu mappings endpoint before title fallback
-    k_id = await kitsu_id_from_kitsu_mappings("mal", mal_id, anilist_id=discovered_anilist_id)
-    if k_id:
-        return k_id
-    if discovered_anilist_id:
-        k_id = await kitsu_id_from_kitsu_mappings("anilist", discovered_anilist_id, mal_id=mal_id)
+    kitsu_uncertain: list[bool] = []
+    sink_token = _kitsu_mappings_uncertain.set(kitsu_uncertain)
+    try:
+        k_id = await kitsu_id_from_kitsu_mappings("mal", mal_id, anilist_id=discovered_anilist_id)
         if k_id:
             return k_id
+        if discovered_anilist_id:
+            k_id = await kitsu_id_from_kitsu_mappings("anilist", discovered_anilist_id, mal_id=mal_id)
+            if k_id:
+                return k_id
+    finally:
+        _kitsu_mappings_uncertain.reset(sink_token)
+    if kitsu_uncertain:
+        uncertain = True
 
     # Try Title-based fallback (skipped while a negative-cache entry is active)
     if is_fallback_miss("mal", mal_id):
-        return None
-    try:
-        info = await fetch_anime_info_by_mal_id(mal_id)
-        if info:
-            al_id = info.get("anilist_id")
-            kitsu_id = await _verified_title_fallback(
-                info, mal_id=mal_id, anilist_id=al_id, source="mal", source_id=mal_id
-            )
-            if kitsu_id:
-                return kitsu_id
-        else:
-            record_fallback_miss("mal", mal_id, "No info from AniList or MAL", ttl_hours=1)
-    except Exception as e:
-        logger.debug("Title fallback failed for mal_id=%s: %s", mal_id, type(e).__name__)
+        if _is_short_fallback_miss("mal", mal_id):
+            uncertain = True
+    else:
+        try:
+            info = await fetch_anime_info_by_mal_id(mal_id)
+            if info:
+                al_id = info.get("anilist_id")
+                kitsu_id = await _verified_title_fallback(
+                    info, mal_id=mal_id, anilist_id=al_id, source="mal", source_id=mal_id
+                )
+                if kitsu_id:
+                    return kitsu_id
+                if _is_short_fallback_miss("mal", mal_id):
+                    uncertain = True
+            else:
+                record_fallback_miss("mal", mal_id, "No info from AniList or MAL", ttl_hours=1)
+                uncertain = True
+        except Exception as e:
+            uncertain = True
+            logger.debug("Title fallback failed for mal_id=%s: %s", mal_id, type(e).__name__)
 
+    record_fallback_miss(
+        "mal_chain",
+        mal_id,
+        "Uncertain chain miss" if uncertain else "No Kitsu mapping",
+        ttl_hours=1 if uncertain else 24,
+    )
     return None
 
 
@@ -511,9 +576,12 @@ async def resolve_anilist_to_kitsu(anilist_id: str) -> str | None:
     cached = get_cached_ids_by_anilist(anilist_id)
     if cached and cached.get("kitsu_id"):
         return str(cached["kitsu_id"])
+    if is_fallback_miss("anilist_chain", anilist_id):
+        return None
 
     client = get_client()
     discovered_mal_id = None
+    uncertain = False
 
     # Try ARM API
     try:
@@ -532,7 +600,10 @@ async def resolve_anilist_to_kitsu(anilist_id: str) -> str | None:
                 if kitsu_id:
                     cache_ids(kitsu_id, mal_id, anilist_id)
                     return kitsu_id
+        elif resp.status_code != 404:
+            uncertain = True
     except Exception as e:
+        uncertain = True
         logger.warning("ARM anilist->kitsu failed for anilist_id=%s: %s", anilist_id, type(e).__name__)
 
     # Try ani.zip API
@@ -557,7 +628,10 @@ async def resolve_anilist_to_kitsu(anilist_id: str) -> str | None:
                     tvdb_id=tvdb_id,
                 )
                 return kitsu_id
+        elif resp.status_code != 404:
+            uncertain = True
     except Exception as e:
+        uncertain = True
         logger.warning("ani.zip anilist->kitsu failed for anilist_id=%s: %s", anilist_id, type(e).__name__)
 
     # Try Fribb mappings collection
@@ -573,34 +647,54 @@ async def resolve_anilist_to_kitsu(anilist_id: str) -> str | None:
                 cache_ids(kitsu_id, mal_id, anilist_id)
                 return kitsu_id
     except Exception as e:
+        uncertain = True
         logger.warning("Fribb anilist->kitsu failed for anilist_id=%s: %s", anilist_id, type(e).__name__)
 
     # Try official Kitsu mappings endpoint before title fallback
-    k_id = await kitsu_id_from_kitsu_mappings("anilist", anilist_id, mal_id=discovered_mal_id)
-    if k_id:
-        return k_id
-    if discovered_mal_id:
-        k_id = await kitsu_id_from_kitsu_mappings("mal", discovered_mal_id, anilist_id=anilist_id)
+    kitsu_uncertain: list[bool] = []
+    sink_token = _kitsu_mappings_uncertain.set(kitsu_uncertain)
+    try:
+        k_id = await kitsu_id_from_kitsu_mappings("anilist", anilist_id, mal_id=discovered_mal_id)
         if k_id:
             return k_id
+        if discovered_mal_id:
+            k_id = await kitsu_id_from_kitsu_mappings("mal", discovered_mal_id, anilist_id=anilist_id)
+            if k_id:
+                return k_id
+    finally:
+        _kitsu_mappings_uncertain.reset(sink_token)
+    if kitsu_uncertain:
+        uncertain = True
 
     # Try Title-based fallback (skipped while a negative-cache entry is active)
     if is_fallback_miss("anilist", anilist_id):
-        return None
-    try:
-        info = await fetch_anime_info_by_anilist_id(anilist_id)
-        if info:
-            m_id = info.get("mal_id")
-            kitsu_id = await _verified_title_fallback(
-                info, mal_id=m_id, anilist_id=anilist_id, source="anilist", source_id=anilist_id
-            )
-            if kitsu_id:
-                return kitsu_id
-        else:
-            record_fallback_miss("anilist", anilist_id, "No info from AniList", ttl_hours=1)
-    except Exception as e:
-        logger.debug("Title fallback failed for anilist_id=%s: %s", anilist_id, type(e).__name__)
+        if _is_short_fallback_miss("anilist", anilist_id):
+            uncertain = True
+    else:
+        try:
+            info = await fetch_anime_info_by_anilist_id(anilist_id)
+            if info:
+                m_id = info.get("mal_id")
+                kitsu_id = await _verified_title_fallback(
+                    info, mal_id=m_id, anilist_id=anilist_id, source="anilist", source_id=anilist_id
+                )
+                if kitsu_id:
+                    return kitsu_id
+                if _is_short_fallback_miss("anilist", anilist_id):
+                    uncertain = True
+            else:
+                record_fallback_miss("anilist", anilist_id, "No info from AniList", ttl_hours=1)
+                uncertain = True
+        except Exception as e:
+            uncertain = True
+            logger.debug("Title fallback failed for anilist_id=%s: %s", anilist_id, type(e).__name__)
 
+    record_fallback_miss(
+        "anilist_chain",
+        anilist_id,
+        "Uncertain chain miss" if uncertain else "No Kitsu mapping",
+        ttl_hours=1 if uncertain else 24,
+    )
     return None
 
 

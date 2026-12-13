@@ -262,7 +262,7 @@
         const showRecap = document.getElementById('show_recap_tags');
         const showRecapVal = document.getElementById('show_recap_tags_val');
         if (showRecap && showRecapVal) showRecapVal.value = showRecap.checked ? 'true' : 'false';
-        for (const field of ['skip_filler_episodes', 'skip_mixed_episodes', 'skip_recap_episodes', 'show_page_links']) {
+        for (const field of ['skip_filler_episodes', 'skip_mixed_episodes', 'skip_recap_episodes']) {
             const input = document.getElementById(field);
             const value = document.getElementById(field + '_val');
             if (input && value) value.value = input.checked ? 'true' : 'false';

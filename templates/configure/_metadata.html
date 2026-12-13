@@ -37,7 +37,6 @@
             ('cinemeta', 'Cinemeta'),
             ('off', 'Off')
         ]) }}
-        {{ preference_switch('show_page_links', 'Clickable genres, studios and people', 'Tap a genre, studio or voice actor on a show\'s page to see their other shows. Also adds a More like this link. Nuvio may not open these yet.', user.get('show_page_links', True)) }}
     </div>
 
     {% set cur_meta_lang = (cur_metadata_language|default(user.get('metadata_language', 'eng')) or 'eng')|lower %}
@@ -71,16 +70,17 @@
     <div class="as-card as-options-card">
         <h2>Episode and description extras</h2>
         {% if release_time_source_available %}
-        {{ select_row('release_time_source', 'Episode release time', 'Exact times for airing shows come from AnimeSchedule.net. Other episodes use their broadcast time when known.', release_time_source, [
+        {{ select_row('release_time_source', 'Episode release time', 'Exact times for airing shows when available. Other episodes use their broadcast time when known.', release_time_source, [
             ('broadcast', 'Japanese broadcast'),
             ('earliest', 'Earliest (JP or EN sub)')
         ]) }}
         {% endif %}
-        {{ preference_switch('show_filler_tags', 'Label filler episodes', 'Add [Filler] before filler episodes and [Mixed] before episodes that mix canon and filler. Data from animefillerlist.com and MyAnimeList.', user.get('show_filler_tags', false)) }}
-        {{ preference_switch('show_recap_tags', 'Label recap episodes', 'Add [Recap] before recap episode titles. Recap data from MyAnimeList.', user.get('show_recap_tags', false)) }}
-        {{ preference_switch('skip_filler_episodes', 'Hide filler episodes', 'Leave filler episodes out of the episode list. Data from animefillerlist.com and MyAnimeList.', user.get('skip_filler_episodes', false)) }}
-        {{ preference_switch('skip_mixed_episodes', 'Hide mixed episodes', 'Leave out episodes that mix canon and filler. Data from animefillerlist.com.', user.get('skip_mixed_episodes', false)) }}
-        {{ preference_switch('skip_recap_episodes', 'Hide recap episodes', 'Leave recap episodes out of the episode list. Recap data from MyAnimeList.', user.get('skip_recap_episodes', false)) }}
+        {% set source_note = ('<a href="' ~ url_for('ui.about_page') ~ '#credits" target="_blank" rel="noopener">Where this data comes from</a>')|safe %}
+        {{ preference_switch('show_filler_tags', 'Label filler episodes', 'Add [Filler] before filler episodes and [Mixed] before episodes that mix canon and filler.', user.get('show_filler_tags', false), note=source_note) }}
+        {{ preference_switch('show_recap_tags', 'Label recap episodes', 'Add [Recap] before recap episode titles.', user.get('show_recap_tags', false), note=source_note) }}
+        {{ preference_switch('skip_filler_episodes', 'Hide filler episodes', 'Leave filler episodes out of the episode list.', user.get('skip_filler_episodes', false)) }}
+        {{ preference_switch('skip_mixed_episodes', 'Hide mixed episodes', 'Leave out episodes that mix canon and filler.', user.get('skip_mixed_episodes', false)) }}
+        {{ preference_switch('skip_recap_episodes', 'Hide recap episodes', 'Leave recap episodes out of the episode list.', user.get('skip_recap_episodes', false)) }}
         <p class="as-row-help">An episode whose type isn't known yet stays in the list until its data loads, usually within a few minutes.</p>
         <p class="as-row-help"><strong>Stremio:</strong> turning these on or off can move watched checkmarks on shows you've already started. Choose your settings before starting a show. Nuvio isn't affected.</p>
         {{ select_row('spoiler_protection', 'Spoiler protection', "Blurs thumbnails and hides descriptions of episodes you haven't watched yet, based on your tracker progress.", spoiler_protection|default('off'), [

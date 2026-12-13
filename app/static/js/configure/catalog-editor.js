@@ -56,8 +56,25 @@ function initCatalogEditor(list, updateOrder) {
         if (moveToTop) target.before(row);
         else target.after(row);
         announceMove(row);
-        button.focus({preventScroll: true});
+        if (button.offsetParent) button.focus({preventScroll: true});
         row.scrollIntoView({block: 'nearest'});
+    });
+
+    // Keyboard reorder: Alt+Up/Down moves the focused row one place.
+    list.addEventListener('keydown', event => {
+        if (!event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
+        const row = event.target.closest(rowSelector);
+        if (!row) return;
+        const rows = [...list.querySelectorAll(rowSelector)];
+        const index = rows.indexOf(row);
+        const neighbour = rows[event.key === 'ArrowUp' ? index - 1 : index + 1];
+        event.preventDefault();
+        if (!neighbour) return;
+        if (event.key === 'ArrowUp') neighbour.before(row);
+        else neighbour.after(row);
+        event.target.focus({preventScroll: true});
+        row.scrollIntoView({block: 'nearest'});
+        announceMove(row);
     });
 
     const group = document.getElementById('catalog-visibility-group');
@@ -73,7 +90,9 @@ function initCatalogEditor(list, updateOrder) {
                 status.textContent = (show ? 'Enabled ' : 'Disabled ') + rows.length + ' catalogs.';
                 document.dispatchEvent(new Event('configure:changed'));
             } else {
-                status.textContent = 'Enable this catalog group before changing its rows.';
+                status.textContent = group.value === 'custom'
+                    ? 'Add a catalog first. Custom catalogs appear in this group.'
+                    : 'Enable this catalog group before changing its rows.';
             }
         });
     });

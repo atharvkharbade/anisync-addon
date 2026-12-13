@@ -94,7 +94,7 @@ class AnilistRecommendationDeferred(Exception):
 
 
 class AttemptBudget(Protocol):
-    async def before_attempt(self) -> None: ...
+    async def before_attempt(self, *, shared_quota: bool = True) -> None: ...
 
     def rate_limited(self, retry_at: datetime) -> None: ...
 
@@ -132,7 +132,7 @@ async def _gql(
     budget = recommendation_attempt_budget.get()
     for attempt in range(retries):
         if budget is not None:
-            await budget.before_attempt()
+            await budget.before_attempt(shared_quota=not token)
         try:
             resp = await client.post(ANILIST_URL, json=payload, headers=headers, timeout=req_timeout)
 
@@ -140,14 +140,15 @@ async def _gql(
             if resp.status_code == 429:
                 retry_after = resp.headers.get("Retry-After")
                 raw_wait = int(retry_after) if (retry_after and retry_after.isdigit()) else 1.0
-                if budget is not None:
+                if budget is not None and not token:
                     now = datetime.now(UTC)
                     reset = resp.headers.get("X-RateLimit-Reset", "")
                     retry_at = now + timedelta(seconds=raw_wait)
                     if reset.isdigit():
                         retry_at = max(retry_at, datetime.fromtimestamp(int(reset), UTC))
                     budget.rate_limited(retry_at)
-                if raw_wait > 5 and attempt == retries - 1:
+                # In a rebuild, a long per-user lockout can't clear in time; give up and let it defer.
+                if budget is not None and token and raw_wait > 5:
                     resp.raise_for_status()
                 if attempt == retries - 1:
                     resp.raise_for_status()
@@ -182,9 +183,7 @@ async def _gql(
 
         except (TimeoutError, httpx.HTTPStatusError, httpx.RequestError) as e:
             if isinstance(e, httpx.HTTPStatusError) and e.response.status_code == 429:
-                if attempt == retries - 1:
-                    raise e
-                continue
+                raise e
             if attempt == retries - 1:
                 raise e
             sleep_time = backoffs[attempt] if attempt < len(backoffs) else 1.0

@@ -285,6 +285,27 @@ def _match_tvdb_episode(
     return None
 
 
+def _anilist_air_times(show_details: dict | None) -> dict[int, datetime]:
+    """AniList airingSchedule (episode -> unix time) as UTC datetimes."""
+    raw = (show_details or {}).get("aired") if isinstance(show_details, dict) else None
+    out = {}
+    for key, at in (raw or {}).items():
+        try:
+            out[int(key)] = datetime.fromtimestamp(int(at), UTC)
+        except (TypeError, ValueError, OverflowError, OSError):
+            continue
+    return out
+
+
+def _tvdb_episode_by_air_date(by_se: dict, aired_at: datetime | None) -> dict | None:
+    """The one regular TVDB episode that aired within a day of ``aired_at``; None if none or several."""
+    if aired_at is None:
+        return None
+    target = aired_at.date()
+    found = [ep for ep in by_se.values() if (d := _parse_date(ep.get("aired"))) and abs((d - target).days) <= 1]
+    return found[0] if len(found) == 1 else None
+
+
 def _resolve_single_tvdb_season(
     subtype: str,
     anizp_episodes: dict,
@@ -713,6 +734,7 @@ def map_kitsu_to_stremio(
             )
 
         tvdb_by_id, tvdb_by_se, tvdb_by_abs = _index_tvdb_episodes(tvdb_episodes)
+        anilist_air_times = _anilist_air_times(show_details)
         allow_season_one_fallback = False
         if subtype == "tv" and detected_season is None and not is_likely_sequel:
             tvdb_premiere = _parse_date(tvdb_by_se.get((1, 1), {}).get("aired"))
@@ -753,9 +775,10 @@ def map_kitsu_to_stremio(
                         cin_released = cinemeta_ep_released.get((1, ep_num))
 
             episode_context[ep_num] = (ep_season, cinemeta_thumb)
+            al_time = anilist_air_times.get(ep_num)
             baseline_dates[ep_num] = _episode_release_date(
                 attrs.get("airdate") or anizp_ep.get("airdate") or cin_released,
-                anizp_ep.get("airDateUtc"),
+                anizp_ep.get("airDateUtc") or (al_time.strftime("%Y-%m-%dT%H:%M:%S+00:00") if al_time else None),
             )
 
         now = datetime.now(UTC)
@@ -824,6 +847,11 @@ def map_kitsu_to_stremio(
                 # The season-number guess above can't see split cours (Part 2 ep 1 = TVDB ep 13), so the plan wins.
                 tvdb_ep = tvdb_by_se.get((tvdb_title_plan["season"], tvdb_title_plan["offset"] + ep_num))
                 planned_tvdb = tvdb_ep is not None
+            if not planned_tvdb and not anizp_ep:
+                # No plan (TVDB numbering differs, or more episodes than TVDB lists): pair by AniList air date.
+                dated = _tvdb_episode_by_air_date(tvdb_by_se, anilist_air_times.get(ep_num))
+                if dated is not None:
+                    tvdb_ep, planned_tvdb = dated, True
 
             release_date, delayed = releases.get(ep_num, (baseline_dates[ep_num], False))
             if release_date and (
@@ -848,11 +876,14 @@ def map_kitsu_to_stremio(
                 elif release_date is None and (delayed or is_likely_sequel):
                     cinemeta_thumb = None
 
+            # A matched TVDB screencap beats Cinemeta's Metahub link, which is guessed and 404s on new seasons.
+            tvdb_thumb = (tvdb_ep.get("image") or None) if planned_tvdb else None
             if episodes_provider == "kitsu":
                 base_overview = attrs.get("synopsis") or anizp_ep.get("overview") or anizp_ep.get("summary") or ""
                 thumbnail = (
                     stable_image(attrs.get("thumbnail"), "original", "large")
                     or anizp_ep.get("image")
+                    or tvdb_thumb
                     or cinemeta_thumb
                     or background
                 )
@@ -861,6 +892,7 @@ def map_kitsu_to_stremio(
                 thumbnail = (
                     anizp_ep.get("image")
                     or stable_image(attrs.get("thumbnail"), "original", "large")
+                    or tvdb_thumb
                     or cinemeta_thumb
                     or background
                 )

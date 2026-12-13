@@ -80,7 +80,7 @@ _MANIFEST_CATALOG_FIELDS = (
     "catalogs", "catalogs_order", "catalog_configs", "catalog_titles", "catalog_shapes", "catalog_placements",
     "enable_catalogs", "enable_recommendations", "enable_search", "enable_discovery_catalogs",
     "rec_item_slots", "rec_theme_rows", "title_language", "hide_nsfw", "combine_watchlists", "mal_enabled",
-    "anilist_enabled", "simkl_enabled", "kitsu_enabled", "anilist_custom_lists", "custom_catalogs", "show_page_links",
+    "anilist_enabled", "simkl_enabled", "kitsu_enabled", "anilist_custom_lists", "custom_catalogs",
 )
 
 _PREFERENCE_FIELDS = (
@@ -97,7 +97,6 @@ _PREFERENCE_FIELDS = (
     "title_language", "metadata_language", "metadata_provider", "meta_synopsis_provider", "meta_episodes_provider",
     "meta_poster_provider", "meta_backdrop_provider", "artwork_sources_independent", "meta_artwork_provider",
     "meta_airing_provider", "cast_source",
-    "show_page_links",
     "rec_item_slots", "rec_theme_rows", "enable_recommendations", "recommendations_filter_watched",
     "enable_ai_recommendations",
     "enable_discovery_catalogs", "discover_source", "enable_dubbed_catalogs", "dubbed_language", "poster_provider", "badge_style",
@@ -536,9 +535,6 @@ async def handle_configure_form(loaded_user: dict, form):
 
     if "cast_source" in form:
         user["cast_source"] = normalize_cast_source(form.get("cast_source"))
-
-    if "show_page_links" in form:
-        user["show_page_links"] = form.get("show_page_links") == "true"
 
     if "rec_item_slots" in form and not user.get("is_guest"):
         user["rec_item_slots"] = slot_count(form.get("rec_item_slots"))

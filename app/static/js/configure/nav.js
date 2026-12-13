@@ -205,12 +205,14 @@ document.addEventListener('DOMContentLoaded', () => {
         button.addEventListener('click', () => switchTab(button.dataset.tab, {focus: mobileSettings.matches}));
     });
     const navItems = [...document.querySelectorAll('#settings-menu .as-nav-item')];
-    navItems.forEach((button, index) => {
+    navItems.forEach(button => {
         button.addEventListener('keydown', event => {
             if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
                 event.preventDefault();
                 const offset = event.key === 'ArrowUp' ? -1 : 1;
-                navItems[(index + offset + navItems.length) % navItems.length].focus();
+                const visible = navItems.filter(item => item.getClientRects().length);
+                const at = visible.indexOf(button);
+                visible[(at + offset + visible.length) % visible.length]?.focus();
             } else if (event.key === 'ArrowRight') {
                 event.preventDefault();
                 if (!button.dataset.tab) {

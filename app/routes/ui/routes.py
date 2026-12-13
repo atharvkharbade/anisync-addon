@@ -9,7 +9,7 @@ from quart import flash, make_response, redirect, render_template, request, sess
 from app.api import nuvio
 from app.lib.addon_url import manifest_url as build_manifest_url
 from app.lib.catalog_defaults import DISCOVERY_CATALOG_IDS, new_episode_badge_enabled
-from app.lib.catalog_posters import collapse_editor_slots, discovery_poster_strips, recommendation_editor_rows
+from app.lib.catalog_posters import collapse_editor_slots, recommendation_editor_rows
 from app.lib.log import get_logger
 from app.lib.notices import (
     GUEST_SETTINGS_NOTICE,
@@ -403,7 +403,6 @@ async def configure(user_id: str = ""):
                 "sorts": ANILIST_SORTS,
             },
             rec_live_names=rec_live_names,
-            catalog_posters=discovery_poster_strips(user.get("discover_source") or "blend") if catalog_editor_visible else {},
             catalog_title_languages=CATALOG_TITLE_LANGUAGES,
             tracker_claim=pending_tracker_claim(session, user),
             kitsu_connected=kitsu_connected,

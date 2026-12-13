@@ -5,7 +5,7 @@
     {% if catalog_editor_visible %}
     <div class="as-card" id="catalog-management-card">
         <h2 class="mb-2">Your home screen rows</h2>
-        <p class="as-row-help mb-3">Drag to reorder, or use the arrows to move a row to the top or bottom.</p>
+        <p class="as-row-help mb-3">Drag to reorder. To jump a row to the top or bottom, use its ⋯ menu.</p>
         <p id="catalog-reorder-status" class="visually-hidden" role="status"></p>
 
         {% if not user.get('is_guest') %}
@@ -18,6 +18,7 @@
                         <option value="discovery">Discover</option>
                         <option value="watchlists">Your lists</option>
                         <option value="rec">Recommendations</option>
+                        <option value="custom">Custom</option>
                     </select>
                 </div>
                 <div class="d-flex flex-shrink-0 gap-2">
@@ -120,27 +121,19 @@
                             style="user-select: none; cursor: pointer;">
                             <span id="label_text_{{ item_id }}">{{ cur_title if cur_title else item_name }}</span>
                         </label>
-                        {% set strip = (catalog_posters or {}).get(item_id) %}
-                        {% if strip %}
-                        <div class="as-catalog-strip" aria-hidden="true">
-                            {% for poster in strip %}<img src="{{ poster }}" alt="" loading="lazy" referrerpolicy="no-referrer" width="30" height="42">{% endfor %}
-                        </div>
-                        {% endif %}
-                    </div>
-                </div>
-                {{ catalog_row_actions(item_id, cur_title or item_name, item_source == 'custom') }}
-                <div class="catalog-badges-wrap flex-shrink-0">
-                    <span
-                        class="badge rounded-pill catalog-source-badge {% if item_source == 'simkl' %}bg-simkl{% elif item_source == 'search' %}bg-search{% elif item_source == 'discovery' %}bg-discovery{% endif %}">
-                        {{ 'RECOMMENDED' if item_source == 'rec' else ('DISCOVERY' if item_source == 'discovery' else ('SEARCH' if item_source == 'search' else item_source | upper)) }}
-                    </span>
-                    {% set is_discover_only = (cur_cfg.get('placement') == 'discover_only' or user.get('catalog_placements', {}).get(item_id) == 'discover_only') %}
-                    <span id="badge_placement_{{ item_id }}" class="badge rounded-pill catalog-discover-badge {% if not is_discover_only %}d-none{% endif %}">DISCOVER ONLY</span>
+                        {# Quiet type line under the name; settings.js keeps the dub/placement parts current. #}
+                        <div class="catalog-badges-wrap as-catalog-meta">
+                            <span class="catalog-source-badge">{{ {'rec': 'Recommended', 'discovery': 'Discover', 'search': 'Search', 'combined': 'Your lists', 'custom': 'Custom', 'mal': 'MyAnimeList', 'anilist': 'AniList', 'simkl': 'Simkl', 'kitsu': 'Kitsu'}.get(item_source, item_source|title) }}</span>
+                            {% set is_discover_only = (cur_cfg.get('placement') == 'discover_only' or user.get('catalog_placements', {}).get(item_id) == 'discover_only') %}
+                            <span id="badge_placement_{{ item_id }}" class="catalog-discover-badge {% if not is_discover_only %}d-none{% endif %}">Discover only</span>
                     {% set is_item_dubbed = (cur_cfg.get('dubbed') or cur_cfg.get('audio') == 'dubbed') %}
                     {% set cur_dub_lang = (cur_cfg.get('dub_language') or cur_cfg.get('dubbed_language') or user.get('dubbed_language') or user.get('dub_language', 'en'))|lower %}
                     {% set cur_dub_code = 'EN' if cur_dub_lang in ['en', 'english'] else ('JA' if cur_dub_lang in ['ja', 'japanese'] else ('ES' if cur_dub_lang in ['es', 'spanish'] else ('DE' if cur_dub_lang in ['de', 'german'] else ('FR' if cur_dub_lang in ['fr', 'french'] else ('IT' if cur_dub_lang in ['it', 'italian'] else ('PT' if cur_dub_lang in ['pt', 'portuguese'] else cur_dub_lang[:2]|upper)))))) %}
-                    <span id="badge_dub_{{ item_id }}" class="badge rounded-pill catalog-dub-badge {% if not is_item_dubbed %}d-none{% endif %}">DUBBED • {{ cur_dub_code }}</span>
+                            <span id="badge_dub_{{ item_id }}" class="catalog-dub-badge {% if not is_item_dubbed %}d-none{% endif %}">Dubbed · {{ cur_dub_code }}</span>
+                        </div>
+                    </div>
                 </div>
+                {{ catalog_row_actions(item_id, cur_title or item_name, item_source == 'custom') }}
             </div>
             {% endfor %}
         </div>
@@ -197,7 +190,7 @@
         </fieldset>
         <fieldset class="mb-3">
             <legend class="fs-6 fw-semibold mb-1">Hide unreleased movies</legend>
-            <p class="as-row-help mb-1">Leave out movies you can't watch at home yet (digital, Blu-ray or TV release, from TMDB).</p>
+            <p class="as-row-help mb-1">Leave out movies you can't watch at home yet (digital, Blu-ray or TV release).</p>
             {{ preference_switch('hide_unreleased_movies_catalogs', 'In catalogs', none, user.get('hide_unreleased_movies_catalogs', false)) }}
             {{ preference_switch('hide_unreleased_movies_search', 'In search', none, user.get('hide_unreleased_movies_search', false)) }}
         </fieldset>

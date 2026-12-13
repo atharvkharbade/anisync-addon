@@ -1188,12 +1188,50 @@ body .as-list-row:hover {
 
 .as-row-actions .as-catalog-remove:hover { color: var(--as-danger-fg); }
 
-.catalog-order-item > .catalog-badges-wrap { margin-inline-start: .5rem; }
+/* Row type sits under the name as quiet text ("Recommended · Dubbed · EN"), not a pill. */
+.catalog-order-item .catalog-content-col {
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: center;
+    gap: 1px;
+}
+.catalog-order-item .catalog-content-col .catalog-item-title { max-width: 100%; }
+.catalog-order-item .as-catalog-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 .35rem;
+    color: var(--as-muted-fg);
+    font-size: .75rem;
+    line-height: 1.35;
+}
+.catalog-order-item .as-catalog-meta > span {
+    width: auto;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font-size: inherit;
+    font-weight: 400;
+    letter-spacing: 0;
+    order: 0;
+}
+.catalog-order-item .as-catalog-meta > span:not(:first-child)::before { content: "· "; }
+.catalog-order-item .as-catalog-meta > .d-none { display: none; }
 
-.catalog-order-item .catalog-source-badge {
-    width: 116px;
-    min-width: 116px;
-    white-space: nowrap;
+/* Move/remove live in the ⋯ dialog on every screen size (its buttons drive these hidden ones). */
+.as-row-actions :is([data-move-catalog], [data-custom-remove]) { display: none; }
+.as-modal-move {
+    display: flex;
+    gap: .5rem;
+    padding-top: .85rem;
+    margin-top: .25rem;
+    border-top: 1px solid var(--as-hairline);
+}
+.as-modal-move .as-btn {
+    flex: 1;
+    min-height: 44px;
+    gap: .4rem;
 }
 
 #catalogConfigModal .modal-segmented-btn {
@@ -1243,8 +1281,6 @@ body .as-list-row:hover {
 .as-preview-search button:focus-visible { outline-offset: -3px; }
 
 @media (max-width: 991.98px) {
-    .catalog-order-item .catalog-badges-wrap { display: none; }
-    .catalog-order-item .as-catalog-strip img:nth-child(n + 3) { display: none; }
     .as-row-actions { gap: 0; }
 }
 
@@ -1254,29 +1290,28 @@ body .as-list-row:hover {
     #catalog-management-card { padding-inline: .625rem; }
     .catalog-order-item { padding-inline: .25rem !important; }
     .catalog-order-item .as-catalog-row-main { margin-inline-end: .25rem !important; }
+    .catalog-order-item .as-catalog-meta { display: none; }
+}
 
-    .catalog-order-item .as-catalog-strip,
-    .as-row-actions [data-custom-remove] { display: none; }
+/* Remove button for imported catalogs, inside the ⋯ dialog. */
+.as-imported-mobile-actions:not([hidden]) {
+    display: flex;
+    padding-top: .85rem;
+    margin-top: .25rem;
+    border-top: 1px solid var(--as-hairline);
+}
 
-    .as-imported-mobile-actions:not([hidden]) {
-        display: flex;
-        padding-top: .85rem;
-        margin-top: .25rem;
-        border-top: 1px solid var(--as-hairline);
-    }
+.as-imported-mobile-actions .as-btn {
+    width: 100%;
+    min-height: 44px;
+    border-radius: 12px;
+    background: var(--as-danger-bg);
+    font-weight: 500;
+}
 
-    .as-imported-mobile-actions .as-btn {
-        width: 100%;
-        min-height: 44px;
-        border-radius: 12px;
-        background: var(--as-danger-bg);
-        font-weight: 500;
-    }
-
-    .as-imported-mobile-actions .as-btn:hover,
-    .as-imported-mobile-actions .as-btn:focus-visible {
-        background: rgba(239, 68, 68, 0.2);
-    }
+.as-imported-mobile-actions .as-btn:hover,
+.as-imported-mobile-actions .as-btn:focus-visible {
+    background: rgba(239, 68, 68, 0.2);
 }
 
 @media (max-width: 575.98px) {
@@ -2149,6 +2184,54 @@ body:has(.as-privacy) .navbar :is(.navbar-brand, .as-btn) {
     line-height: 1.6;
 }
 
+.as-about .as-card + .as-card,
+.as-about #credits { margin-top: 1rem; }
+.as-about .as-card h3 {
+    margin: 0 0 .75rem;
+    font-size: var(--as-text-base);
+    font-weight: 650;
+}
+.as-about-section-title {
+    margin: 1.75rem 0 .35rem;
+    font-size: var(--as-text-lg);
+    font-weight: 650;
+}
+.as-about-intro {
+    margin: 0 0 1rem;
+    color: var(--as-muted-fg);
+    font-size: var(--as-text-sm);
+}
+.as-about-links { list-style: none; margin: 0; padding: 0; }
+.as-about-links li + li { border-top: 1px solid var(--as-hairline); }
+.as-about-links a {
+    display: flex;
+    align-items: center;
+    gap: .85rem;
+    padding: .7rem .25rem;
+    color: var(--as-fg);
+    text-decoration: none;
+    border-radius: 8px;
+}
+.as-about-links a:hover { background: var(--as-hover); }
+.as-about-links a > i:first-child { width: 1.1rem; text-align: center; color: var(--as-muted-fg); }
+.as-about-links a > span { flex: 1 1 auto; min-width: 0; }
+.as-about-ext { color: var(--as-subtle-fg); font-size: var(--as-text-xs); }
+.as-about-privacy {
+    margin: .75rem 0 0;
+    padding-top: .75rem;
+    border-top: 1px solid var(--as-hairline);
+    color: var(--as-muted-fg);
+    font-size: var(--as-text-sm);
+}
+.as-about-privacy a, .as-about-credit-head a { color: var(--as-fg); font-weight: 600; }
+.as-about-credit-head { display: flex; align-items: center; gap: .6rem; }
+.as-about-logo { height: 12px; width: auto; }
+.as-about-notice {
+    margin-top: .3rem;
+    color: var(--as-fg);
+    font-size: var(--as-text-xs);
+}
+
 .as-privacy-footer {
     margin-top: 1.25rem;
     text-align: center;
@@ -2297,8 +2380,12 @@ body:has(.as-configure[data-setup-open]) > footer {
     display: none;
 }
 
-.as-sidebar-links {
+.as-nav-group--about {
     display: none;
+}
+
+a.as-nav-item {
+    text-decoration: none;
 }
 
 @media (max-width: 767.98px) {
@@ -2310,36 +2397,8 @@ body:has(.as-configure[data-setup-open]) > footer {
         padding-bottom: calc(5.25rem + env(safe-area-inset-bottom));
     }
 
-    .as-sidebar-links {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        flex-wrap: wrap;
-        gap: .35rem .75rem;
-        margin-top: 1rem;
-        padding-top: .85rem;
-        border-top: 1px solid var(--as-hairline);
-    }
-
-    .as-sidebar-links :is(a, button) {
-        display: inline-flex;
-        align-items: center;
-        gap: .4rem;
-        padding: .35rem .55rem;
-        border: none;
-        border-radius: 8px;
-        background: transparent;
-        color: var(--as-muted-fg);
-        font-size: var(--as-text-xs);
-        font-weight: 500;
-        text-decoration: none;
-        cursor: pointer;
-        transition: color 140ms ease, background-color 140ms ease;
-    }
-
-    .as-sidebar-links :is(a, button):hover {
-        color: var(--as-fg);
-        background: var(--as-hover);
+    .as-nav-group--about {
+        display: block;
     }
 }
 
@@ -4892,25 +4951,6 @@ body .as-switch-action-btn {
     border-radius: 10px;
     font-size: var(--as-text-sm);
     white-space: nowrap;
-}
-
-/* Poster thumbnails on Discover catalog rows. */
-.as-catalog-strip {
-    display: flex;
-    gap: 4px;
-    flex-shrink: 0;
-}
-.as-catalog-strip img {
-    width: 30px;
-    height: 42px;
-    object-fit: cover;
-    border-radius: 4px;
-    background: var(--as-muted);
-    border: 1px solid var(--as-hairline);
-}
-.catalog-order-item:has(.catalog-checkbox:not(:checked)) .as-catalog-strip { opacity: .35; filter: grayscale(1); }
-@media (max-width: 576px) {
-    .as-catalog-strip img { width: 26px; height: 36px; }
 }
 
 /* Keep the pending update next to Save until the user opens Install. */

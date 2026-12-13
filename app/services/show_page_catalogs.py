@@ -448,9 +448,6 @@ def _write_raw_cache(cache_key: str, items: list[dict]) -> None:
 
 
 async def handle_show_page_catalog(user: dict, user_id: str, catalog_type: str, catalog_id: str, filters: dict, extras: str = ""):
-    if user.get("show_page_links", True) is False:
-        return await respond_with({"metas": []})
-
     if catalog_id == "anisync_genre":
         if catalog_type != "anime":
             return await respond_with({"metas": []})

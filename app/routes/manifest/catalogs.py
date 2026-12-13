@@ -422,10 +422,9 @@ def filter_user_catalogs(user: dict) -> list[dict]:
     enable_search = user.get("enable_search", True)
     enable_discovery_catalogs = user.get("enable_discovery_catalogs", True if user.get("is_guest") else False)
 
-    show_links = user.get("show_page_links", True) is not False
     has_custom_catalogs = bool(not user.get("is_guest") and (user.get("custom_catalogs") or []))
     if not enable_catalogs and not enable_search and not enable_recommendations and not enable_discovery_catalogs and not has_custom_catalogs:
-        return [deepcopy(cat) for cat in SHOW_PAGE_CATALOGS] if show_links else []
+        return [deepcopy(cat) for cat in SHOW_PAGE_CATALOGS]
 
     mal_enabled = user.get("mal_access_token") and user.get("mal_enabled", True)
     anilist_enabled = user.get("anilist_token") and user.get("anilist_enabled", True)
@@ -621,7 +620,6 @@ def filter_user_catalogs(user: dict) -> list[dict]:
             if configured_cat is not None and configured_cat not in active_catalogs:
                 active_catalogs.append(configured_cat)
 
-    if show_links:
-        active_catalogs.extend(deepcopy(cat) for cat in SHOW_PAGE_CATALOGS)
+    active_catalogs.extend(deepcopy(cat) for cat in SHOW_PAGE_CATALOGS)
 
     return active_catalogs

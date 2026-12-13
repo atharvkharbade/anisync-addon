@@ -84,8 +84,9 @@ class Config:
     TMDB_READ_TOKEN = os.getenv("TMDB_READ_TOKEN", "").strip()
     PROXY_TVDB = os.getenv("PROXY_TVDB", "")
     TVDB_API_KEY = os.getenv("TVDB_API_KEY", "")
-    # DeepSeek chat model used for AI recommendations (overridable without a code change)
-    DEEPSEEK_MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-chat")
+    # DeepSeek model used for AI recommendations (overridable without a code change).
+    # "deepseek-chat" is a retired alias; requests are sent with thinking disabled.
+    DEEPSEEK_MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-flash")
 
     # MAL OAuth
     MAL_CLIENT_ID = os.getenv("MAL_CLIENT_ID", "")

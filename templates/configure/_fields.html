@@ -50,8 +50,6 @@
                 {% for field in ('skip_filler_episodes', 'skip_mixed_episodes', 'skip_recap_episodes') %}
                 <input type="hidden" id="{{ field }}_val" name="{{ field }}" value="{{ 'true' if user.get(field, false) else 'false' }}">
                 {% endfor %}
-                <input type="hidden" id="show_page_links_val" name="show_page_links"
-                    value="{{ 'true' if user.get('show_page_links', True) else 'false' }}">
                 <input type="hidden" id="hide_nsfw_val" name="hide_nsfw"
                     value="{{ 'true' if user.get('hide_nsfw', True) else 'false' }}">
                 <input type="hidden" id="show_watched_tags_val" name="show_watched_tags"

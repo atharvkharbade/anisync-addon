@@ -30,6 +30,12 @@ query ($id: Int, $idMal: Int) {
       large
     }
     bannerImage
+    airingSchedule(perPage: 50) {
+      nodes {
+        episode
+        airingAt
+      }
+    }
     trailer {
       id
       site
@@ -118,6 +124,7 @@ def _empty_details(*, degraded: bool = False) -> dict:
         "trailer": None,
         "cover": "",
         "banner": "",
+        "aired": {},
     }
     if degraded:
         out["degraded"] = True
@@ -129,6 +136,9 @@ def _ttl_for_anilist_status(status: str | None, *, is_empty: bool) -> datetime.t
         return datetime.timedelta(hours=6)
     if (status or "").strip().upper() in ("FINISHED", "CANCELLED"):
         return datetime.timedelta(days=30)
+    if (status or "").strip().upper() == "RELEASING":
+        # Air times move (delays, new episodes), so airing shows refresh twice a day.
+        return datetime.timedelta(hours=12)
     return datetime.timedelta(days=3)
 
 
@@ -229,7 +239,21 @@ def _parse_anilist_media(media: dict) -> dict:
         # Fallback art for Kitsu entries whose images come as short-lived signed links.
         "cover": best_cover(media.get("coverImage")),
         "banner": (media.get("bannerImage") or "").strip(),
+        # Episode number -> unix air time; dates airing episodes that ani.zip and Kitsu haven't caught up on.
+        "aired": _airing_times(media.get("airingSchedule")),
     }
+
+
+def _airing_times(schedule) -> dict:
+    out = {}
+    nodes = schedule.get("nodes") if isinstance(schedule, dict) else None
+    for node in nodes or []:
+        if not isinstance(node, dict):
+            continue
+        episode, at = node.get("episode"), node.get("airingAt")
+        if isinstance(episode, int) and episode > 0 and isinstance(at, int) and at > 0:
+            out[str(episode)] = at
+    return out
 
 
 def _read_cache(cache_key: str) -> dict | list | None:
@@ -282,8 +306,8 @@ async def get_show_details(anilist_id: int | str | None, mal_id: int | str | Non
         return _empty_details()
 
     cached = _read_cache(cache_key)
-    # Rows cached before cover/banner were added are refetched once so the art fallback has data.
-    if isinstance(cached, dict) and "cover" in cached:
+    # Rows cached before cover/banner/aired were added are refetched once so the fallbacks have data.
+    if isinstance(cached, dict) and "cover" in cached and "aired" in cached:
         return dict(cached)
 
     from app.routes.meta.fetchers import _get_or_start_task

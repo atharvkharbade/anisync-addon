@@ -36,17 +36,7 @@ def build_user_manifest(user_id: str, user: dict | None, *, schedule_recommendat
     if not user:
         return build_base_manifest()
 
-    if user.get("is_guest"):
-        enable_catalogs = False
-        enable_recommendations = False
-    else:
-        enable_catalogs = user.get("enable_catalogs", True)
-        enable_recommendations = user.get("enable_recommendations", False)
-
-    enable_search = user.get("enable_search", True)
-    enable_discovery_catalogs = user.get("enable_discovery_catalogs", True if user.get("is_guest") else False)
-    has_custom_catalogs = bool(not user.get("is_guest") and (user.get("custom_catalogs") or []))
-    show_links = user.get("show_page_links", True) is not False
+    enable_recommendations = not user.get("is_guest") and user.get("enable_recommendations", False)
 
     user_manifest_data = MANIFEST.copy()
     resources = ["subtitles"]
@@ -55,18 +45,7 @@ def build_user_manifest(user_id: str, user: dict | None, *, schedule_recommendat
             {"name": name, "types": MANIFEST["types"].copy(), "idPrefixes": ["kitsu:", "mal:", "anilist:", "simkl:"]}
             for name in ("player", "library")
         )
-    if (
-        not enable_catalogs
-        and not enable_search
-        and not enable_recommendations
-        and not enable_discovery_catalogs
-        and not has_custom_catalogs
-        and not show_links
-    ):
-        user_manifest_data["catalogs"] = []
-        user_manifest_data["resources"] = resources
-        return user_manifest_data
-
+    # Show-page link catalogs are always listed, so the catalog and meta resources are always served.
     user_manifest_data["resources"] = ["subtitles", "catalog", "meta", *resources[1:]]
 
     # Trigger background recommendations update if enabled

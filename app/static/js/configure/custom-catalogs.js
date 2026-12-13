@@ -388,19 +388,13 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    function appendRowToDom(entry, posters) {
+    function appendRowToDom(entry) {
         const row = document.createElement('div');
         row.className = 'catalog-order-item as-list-row d-flex align-items-center justify-content-between p-2 mb-2 rounded';
         row.dataset.id = entry.id;
         row.dataset.source = 'custom';
         row.dataset.defaultName = entry.name;
         if (window.defaultCatalogNames) window.defaultCatalogNames[entry.id] = entry.name;
-
-        const stripHtml = (posters && posters.length)
-            ? `<div class="as-catalog-strip" aria-hidden="true">${posters.slice(0, 4).map(src =>
-                `<img src="${src.replace(/"/g, '&quot;')}" alt="" loading="lazy" referrerpolicy="no-referrer" width="30" height="42">`
-            ).join('')}</div>`
-            : '';
 
         const safeName = entry.name.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
         row.innerHTML = `
@@ -415,18 +409,17 @@ document.addEventListener('DOMContentLoaded', () => {
                            style="user-select: none; cursor: pointer;">
                         <span id="label_text_${entry.id}">${safeName}</span>
                     </label>
-                    ${stripHtml}
+                    <div class="catalog-badges-wrap as-catalog-meta">
+                        <span class="catalog-source-badge">Custom</span>
+                        <span id="badge_placement_${entry.id}" class="catalog-discover-badge d-none">Discover only</span>
+                        <span id="badge_dub_${entry.id}" class="catalog-dub-badge d-none">Dubbed</span>
+                    </div>
                 </div>
-            </div>
-            <div class="catalog-badges-wrap flex-shrink-0">
-                <span class="badge rounded-pill catalog-source-badge">CUSTOM</span>
-                <span id="badge_placement_${entry.id}" class="badge rounded-pill catalog-discover-badge d-none">DISCOVER ONLY</span>
-                <span id="badge_dub_${entry.id}" class="badge rounded-pill catalog-dub-badge d-none">DUBBED</span>
             </div>`;
         const actions = rowActionsTemplate.content.cloneNode(true);
         actions.querySelector('.catalog-config-btn').id = `cfg_btn_${entry.id}`;
         actions.querySelector('[data-custom-remove]').dataset.customRemove = entry.id;
-        row.querySelector('.catalog-badges-wrap').before(actions);
+        row.append(actions);
         labelImportedActions(row, entry.name);
         listEl.appendChild(row);
     }
@@ -461,7 +454,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 params: preview.params || payload.params,
             };
             entries.push(entry);
-            appendRowToDom(entry, preview.posters || []);
+            appendRowToDom(entry);
             writeEntries(entries);
 
             if (window.bootstrap && window.bootstrap.Modal) {

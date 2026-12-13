@@ -1030,6 +1030,10 @@ def _trim_episodes(raw_eps: list[dict]) -> list[dict]:
 
         name = ep.get("name").strip() if isinstance(ep.get("name"), str) else ""
         overview = ep.get("overview").strip() if isinstance(ep.get("overview"), str) else ""
+        image = ep.get("image").strip() if isinstance(ep.get("image"), str) else ""
+        if image.startswith("/"):
+            image = f"https://artworks.thetvdb.com{image}"
+        aired = ep.get("aired").strip() if isinstance(ep.get("aired"), str) else ""
 
         cleaned.append({
             "id": int(ep_id) if str(ep_id).isdigit() else ep_id,
@@ -1038,6 +1042,8 @@ def _trim_episodes(raw_eps: list[dict]) -> list[dict]:
             "absoluteNumber": abs_num,
             "name": name,
             "overview": overview,
+            "image": image if image.startswith("https://") else "",
+            "aired": aired,
         })
     return cleaned
 

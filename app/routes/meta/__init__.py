@@ -5,7 +5,6 @@ from datetime import UTC, datetime, timedelta
 
 from quart import Blueprint, has_request_context, request
 
-from app.lib.anilist_covers import stable_image
 from app.lib.addon_url import meta_request_manifest_url
 from app.lib.episode_release import as_utc
 from app.lib.id_resolver import resolve, resolve_anilist_to_kitsu, resolve_mal_to_kitsu, resolve_simkl_to_kitsu
@@ -21,7 +20,6 @@ from app.services.show_details import (
     get_mal_cast,
     get_show_details,
     normalize_cast_source,
-    valid_youtube_id,
 )
 from app.services.spoiler_protection import (
     apply_spoiler_protection,
@@ -358,17 +356,13 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
         )
 
         cast_source = normalize_cast_source(user.get("cast_source") if user else None)
-        show_page_links = (user.get("show_page_links", True) is not False) if user else True
         transport_url = (
             meta_request_manifest_url(user, user_id, request.host if has_request_context() else None)
-            if show_page_links and user
+            if user
             else None
         )
-        kitsu_trailer_id = valid_youtube_id(k_attrs.get("youtubeVideoId"))
-        kitsu_art_expiring = not stable_image(k_attrs.get("posterImage"), "original", "large", "medium")
-        need_al_details = bool(anilist_id or mal_id) and (
-            cast_source == "anilist" or show_page_links or not kitsu_trailer_id or kitsu_art_expiring
-        )
+        # AniList details back the genre, studio and people links, so they are always fetched.
+        need_al_details = bool(anilist_id or mal_id)
         need_mal_cast = bool(mal_id) and cast_source == "mal"
         need_kitsu_cast = bool(kitsu_id) and cast_source == "kitsu"
         is_finished_show = k_status == "finished"
@@ -528,7 +522,7 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             cast_source=cast_source,
             cast_items=cast_items,
             mal_data=mal_data_override,
-            show_page_links=show_page_links,
+            show_page_links=True,
             transport_url=transport_url,
             skip_options=episode_skips,
             art_patterns=art_patterns,

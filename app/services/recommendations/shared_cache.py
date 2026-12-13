@@ -44,8 +44,11 @@ class AniListBudget:
     def limit(self) -> int:
         return 24 if self.cold else 8
 
-    async def before_attempt(self) -> None:
+    async def before_attempt(self, *, shared_quota: bool = True) -> None:
         while self.attempts < self.limit and monotonic() < self.deadline:
+            if not shared_quota:
+                self.attempts += 1
+                return
             delay = _claim_attempt()
             if delay is None:
                 self.attempts += 1

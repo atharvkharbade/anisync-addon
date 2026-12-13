@@ -262,7 +262,7 @@
                 if (isDub) {
                     const lang = (cfg.dub_language || 'english').toLowerCase();
                     const code = DUB_LANG_CODES[lang] || lang.substring(0, 2).toUpperCase();
-                    dubBadge.textContent = `DUBBED • ${code}`;
+                    dubBadge.textContent = `Dubbed · ${code}`;
                 }
             }
             const placementBadge = document.getElementById('badge_placement_' + catId);
@@ -271,7 +271,7 @@
                 const isDiscoverOnly = Boolean(cfg && cfg.placement === 'discover_only');
                 placementBadge.classList.toggle('d-none', !isDiscoverOnly);
                 if (isDiscoverOnly) {
-                    placementBadge.textContent = 'DISCOVER ONLY';
+                    placementBadge.textContent = 'Discover only';
                 }
             }
             if (catId === 'anisync_search') {
@@ -325,6 +325,19 @@
         let applyCatalogModalDraft = false;
         let catalogModalTrigger;
         const catalogModal = document.getElementById('catalogConfigModal');
+        // Move to top/bottom from the row's ⋯ dialog; reuses the row's own move buttons (hidden on desktop).
+        document.getElementById('modalMoveActions')?.addEventListener('click', event => {
+            const where = event.target.closest('[data-modal-move]')?.dataset.modalMove;
+            const row = document.getElementById('cfg_btn_' + activeModalCatalogId)?.closest('.catalog-order-item');
+            const move = row?.querySelector(`[data-move-catalog="${where}"]`);
+            if (!move) return;
+            move.click();
+            const label = event.target.closest('[data-modal-move]');
+            label.querySelector('span').textContent = where === 'first' ? 'Moved to top' : 'Moved to bottom';
+            setTimeout(() => {
+                label.querySelector('span').textContent = where === 'first' ? 'Move to top' : 'Move to bottom';
+            }, 1500);
+        });
         const importedActions = document.getElementById('modalImportedActions');
         importedActions?.addEventListener('click', event => {
             const action = event.target.closest('[data-imported-action]')?.dataset.importedAction;

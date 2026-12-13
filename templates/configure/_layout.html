@@ -85,6 +85,12 @@
                     {% endfor %}
                 </div>
                 {% endfor %}
+                <div class="as-nav-group as-nav-group--about">
+                    <p class="as-nav-group-label">More</p>
+                    <a class="as-nav-item" href="{{ url_for('ui.about_page') }}">
+                        <i class="fa-solid fa-circle-info" aria-hidden="true"></i> About
+                    </a>
+                </div>
             </nav>
             <div class="as-sidebar-save">
                 <button type="button" class="as-btn as-btn--primary" data-preferences-save>Save</button>
@@ -98,17 +104,6 @@
                         Go to Install <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
                     </button>
                 </div>
-            </div>
-            <div class="as-sidebar-links" aria-label="AniSync links">
-                <a href="https://github.com/atharvkharbade/anisync-addon" target="_blank" rel="noopener noreferrer">
-                    <i class="fa-brands fa-github" aria-hidden="true"></i> GitHub
-                </a>
-                <button type="button" data-bs-toggle="modal" data-bs-target="#supportModal">
-                    <i class="fa-solid fa-mug-hot" aria-hidden="true"></i> Support
-                </button>
-                <a href="https://github.com/atharvkharbade/anisync-addon/issues" target="_blank" rel="noopener noreferrer">
-                    <i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i> Issues
-                </a>
             </div>
         </aside>
         <main class="as-content" id="settings-content">
