@@ -4530,6 +4530,21 @@ body .form-switch .form-check-input:not(:checked) {
 /* ==========================================================================
    Custom Minimalist Dropdowns ("The Obsidian Ledger")
    ========================================================================== */
+/* Multi-selects stay native list boxes; Chrome's default pale-blue pick is unreadable on the dark theme. */
+select[multiple]:is(.as-select, .form-select) {
+    background-image: none;
+    padding: .35rem;
+}
+select[multiple]:is(.as-select, .form-select) option {
+    padding: .3rem .55rem;
+    border-radius: 6px;
+}
+select[multiple]:is(.as-select, .form-select) option:checked {
+    background: linear-gradient(rgba(255, 255, 255, .18), rgba(255, 255, 255, .18));
+    color: #fff;
+    font-weight: 600;
+}
+
 .as-native-select-hidden {
     position: absolute !important;
     width: 1px !important;

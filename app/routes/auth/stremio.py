@@ -7,6 +7,7 @@ from quart import session
 from app.api import stremio
 from app.lib.log import get_logger
 from app.services.db.playback_grants import LinkConflict, account_lock, bind, db, exact_user, grants, identity_digest, private_hint, unlink
+from app.services.db.install_links import mark_install_delivered
 from app.services.db.write_leases import claim_write_lease, release_write_lease
 from app.services.stremio_catalog_push import install_to_collection, request_push, set_push_enabled
 
@@ -320,6 +321,8 @@ async def install_stremio():
         if not grant.get("can_manage_addons"):
             return response(ok=False, result="no_permission", profile=grant.get("profile_name") or "Stremio")
         outcome = await install_to_collection(uid, user, grant)
+        if outcome in ("installed", "updated", "already_installed"):
+            mark_install_delivered(uid, PROVIDER)
         return response(
             ok=outcome in ("installed", "updated", "already_installed"),
             result=outcome,

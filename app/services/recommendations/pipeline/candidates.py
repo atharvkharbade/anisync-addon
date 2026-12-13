@@ -3,6 +3,7 @@
 from math import log1p
 
 from app.lib.id_resolver import bulk_resolve_to_kitsu
+from app.routes.catalog.sorting.content_filters import anilist_tags
 from app.services.db import get_cached_ids_by_mal_bulk
 from app.services.recommendations.profile import studio_ids
 from app.services.recommendations.shared_cache import get_features
@@ -210,6 +211,8 @@ def prepared_items(rows: list[dict], features: dict[int, dict], franchises: dict
                 "popularity_source": "anilist" if media.get("popularity") else "mal",
                 "format": format_name,
                 "genres": genres,
+                # Hide tags filters rows by these, as it does Discover and search.
+                "tags": anilist_tags(media.get("tags")),
                 "status": media.get("status") or mal.get("status"),
                 "duration": media.get("duration") or (mal.get("average_episode_duration") or 0) / 60,
                 "franchise": franchises.get(aid),

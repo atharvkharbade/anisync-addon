@@ -79,7 +79,9 @@ def reinstall_meta(*, notice_only: bool) -> dict:
     settings = f"{base}/configure"
     detail = REINSTALL_CUTOFF_DETAIL if notice_only else REINSTALL_DETAIL
     return {
-        "id": NOTICE_ID, "type": NOTICE_CATALOG["type"], "name": REINSTALL_TITLE, "poster": f"{base}/logo.png",
+        "id": NOTICE_ID, "type": NOTICE_CATALOG["type"], "name": REINSTALL_TITLE,
+        # A portrait card that says what to do; the square logo was cropped and read like a normal show.
+        "poster": f"{base}/assets/reinstall_poster.png", "posterShape": "poster",
         "description": f"{detail}\n\n{settings}",
         "links": [{"name": REINSTALL_SETTINGS, "category": REINSTALL_CATEGORY, "url": settings}],
         "videos": [],

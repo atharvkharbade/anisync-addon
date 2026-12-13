@@ -20,6 +20,7 @@ from app.services.db.playback_grants import (
     private_hint,
     selector,
 )
+from app.services.db.install_links import mark_install_delivered
 from app.services.db.write_leases import claim_write_lease, release_write_lease
 
 from .blueprint import auth_bp
@@ -181,6 +182,7 @@ async def _install(token: str, grant: dict, user: dict, confirmation: str):
                 if not user or not grants(PROVIDER).find_one({**selector(grant), "expired": {"$ne": True}}, {"_id": 1}):
                     raise LinkConflict()
                 if _installed(rows, user):
+                    mark_install_delivered(uid, PROVIDER)
                     return response(ok=True, result="already_installed", profile=profile.name)
                 orders = [row.get("sort_order") for row in rows]
                 if any(type(order) is not int for order in orders):
@@ -193,6 +195,7 @@ async def _install(token: str, grant: dict, user: dict, confirmation: str):
                 except nuvio.NuvioError:
                     if not _installed(await nuvio.addon_rows(token, account_id, profile.index), user):
                         raise
+            mark_install_delivered(uid, PROVIDER)
             return response(ok=True, result="installed", profile=profile.name)
     finally:
         try:

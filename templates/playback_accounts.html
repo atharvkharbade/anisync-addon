@@ -761,7 +761,8 @@
 
         function formatRelativeTime(iso) {
             if (!iso) return '';
-            const ts = Date.parse(iso);
+            // Stored times are UTC but may arrive without a zone; Date.parse would read them as local time.
+            const ts = Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : iso + 'Z');
             if (Number.isNaN(ts)) return iso;
             const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
             if (diffSec < 45) return 'Just now';

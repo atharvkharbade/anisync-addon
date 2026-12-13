@@ -31,6 +31,8 @@ from .top_picks import bayesian_score
 logger = get_logger("recs")
 THEME_KINDS = dict(zip(THEME_IDS, ("core", "blend", "discovery"), strict=True))
 MIN_THEME_ITEMS = 8
+# AniList queries spent looking for a theme to replace a pinned row that no longer fills.
+REPLACEMENT_TRIES = 3
 FOLLOW_UPS = frozenset({"PREQUEL", "PARENT"})
 MIN_TAG_RANK = 60
 THEME_PAGE_SIZE = 50
@@ -363,6 +365,23 @@ async def _fill_theme(
     return _unique_items(sorted(eligible, key=rank), used)
 
 
+async def _replacement(kind, genres, tags, assigned, catalog, tried, fill, user) -> tuple[dict, list] | None:
+    others = {key: row for key, row in assigned.items() if key != catalog}
+    tried = set(tried)
+    for _ in range(REPLACEMENT_TRIES):
+        candidate = _auto_theme(kind, genres, tags, others, tried)
+        if not candidate:
+            return None
+        tried.add(_pair(candidate))
+        try:
+            items = await fill(candidate)
+        except (AnilistRecommendationDeferred, httpx.HTTPError, PyMongoError, ValueError):
+            return None
+        if len(items) >= MIN_THEME_ITEMS:
+            return candidate, items
+    return None
+
+
 async def refresh_theme_rows(
     user: dict,
     previous: dict,
@@ -375,6 +394,7 @@ async def refresh_theme_rows(
     complete = getattr(history, "complete", True)
     now = datetime.now(UTC)
     genres = THEME_GENRES - ADULT_THEME_GENRES if user.get("hide_nsfw", True) else THEME_GENRES
+    genres -= {*(user.get("rec_excluded_series_genres") or ()), *(user.get("excluded_genres") or ())}
     auto_genres = _facets(prepared.profile, "genre", genres, len(genres))
     auto_tags = _facets(prepared.profile, "tag", THEME_TAGS, len(THEME_TAGS))
     has_key = bool(user.get("gemini_api_key") or user.get("deepseek_api_key"))
@@ -412,13 +432,16 @@ async def refresh_theme_rows(
                 if not row:
                     break
                 tried.add(_pair(row))
+            fresh = False
+            # Leave later pins their old items in case their refresh fails.
+            remaining = set().union(*(keys for key, keys in reserved.items() if key != catalog))
             try:
                 if not theme_allowed(row, user):
                     items = []
+                    fresh = True
                 elif complete:
-                    # Leave later pins their old items in case their refresh fails.
-                    remaining = set().union(*(keys for key, keys in reserved.items() if key != catalog))
                     items = await _fill_theme(row, user, watched, prepared, taken | remaining, other_rows, listed)
+                    fresh = True
                 else:
                     raise AnilistRecommendationDeferred("Incomplete recommendation history")
             except (AnilistRecommendationDeferred, httpx.HTTPError, PyMongoError, ValueError) as error:
@@ -433,6 +456,17 @@ async def refresh_theme_rows(
                     ],
                     taken,
                 )
+            if pinned and fresh and complete and len(items) < MIN_THEME_ITEMS:
+                # Filters changed under a pinned row: swap in a theme that fills, else keep the pin.
+                swap = await _replacement(
+                    kind, auto_genres, auto_tags, updated, catalog, tried | {_pair(pinned)},
+                    lambda candidate: _fill_theme(
+                        candidate, user, watched, prepared, taken | remaining, other_rows, listed
+                    ),
+                    user,
+                )
+                if swap:
+                    pinned, (row, items) = None, swap
             if pinned or len(items) >= MIN_THEME_ITEMS:
                 assigned = pinned or {**row, "assigned_at": now}
                 updated[catalog] = {**assigned, "items": items}

@@ -1,4 +1,7 @@
+from datetime import UTC, datetime
+
 from app.lib.log import get_logger
+from app.routes.catalog.sorting.content_filters import shown_in_catalogs
 from app.services.recommendations.ai_enhancer import (
     enhance_recommendations_with_deepseek,
     enhance_recommendations_with_gemini,
@@ -85,7 +88,13 @@ async def _update_recommendations_cache_impl(user_id: str, force: bool = False, 
     for index, row in enumerate(slot_rows):
         row["items"] = groups[f"slot_{index}"]
 
-    fallback_pool = eligible_fallbacks(prepared.fallbacks, user, watched)
+    # Drop what the catalog's hide filters would remove, so the padding below fills the gap.
+    today = datetime.now(UTC).date()
+    for key in ("top_picks", "loved_items"):
+        groups[key] = [item for item in groups[key] if shown_in_catalogs(item, user, today)]
+    fallback_pool = [
+        item for item in eligible_fallbacks(prepared.fallbacks, user, watched) if shown_in_catalogs(item, user, today)
+    ]
     top_picks = diverse_top_picks(groups["top_picks"], fallback_pool)
     # Each title appears in one generic row only; Top Picks keeps it.
     shown = union_slot_items([top_picks])

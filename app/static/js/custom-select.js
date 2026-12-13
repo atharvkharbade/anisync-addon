@@ -18,6 +18,20 @@
 
     function enhanceSelect(select) {
         if (!select || select.dataset.asEnhanced === 'true') return;
+        // The single-choice menu would show the first option as chosen and drop all but one pick.
+        if (select.multiple) {
+            select.dataset.asEnhanced = 'true';
+            // Plain clicks toggle, so picking several does not need Ctrl/Cmd.
+            select.addEventListener('mousedown', (event) => {
+                const option = event.target.closest('option');
+                if (!option || option.disabled || select.disabled) return;
+                event.preventDefault();
+                // Not focusing keeps Chrome from painting its pale-blue focused highlight over our style.
+                option.selected = !option.selected;
+                select.dispatchEvent(new Event('change', { bubbles: true }));
+            });
+            return;
+        }
         select.dataset.asEnhanced = 'true';
 
         // Create outer container

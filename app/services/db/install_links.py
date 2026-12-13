@@ -30,6 +30,21 @@ class ResetConflict(Exception):
     pass
 
 
+def mark_install_delivered(uid: str, provider: str) -> None:
+    """A direct install put the current link in the app, so the link-reset notice is settled."""
+    field = f"{DELIVERY}.{provider}"
+    try:
+        users_collection.update_one(
+            {"uid": str(uid), f"{field}.status": {"$in": ["needs_reinstall", "failed", "pending"]}},
+            {
+                "$set": {f"{field}.status": "updated"},
+                "$unset": {f"{field}.{key}": "" for key in ("job_id", "due_at", "attempts")},
+            },
+        )
+    except Exception as error:
+        logger.warning("Could not record the %s install: %s", provider, type(error).__name__)
+
+
 def install_key_digest(key: str) -> str:
     return sha256(key.encode()).hexdigest()
 

@@ -52,6 +52,30 @@ def _matches_exclusions(meta, genres, tags, keywords):
     return any(keywords.search(value) for value in _title_strings(values))
 
 
+def _keyword_pattern(user):
+    words = [re.escape(word) for word in user.get("excluded_keywords") or () if word]
+    return re.compile(r"\b(?:" + "|".join(words) + r")\b", re.IGNORECASE) if words else None
+
+
+def excluded_by_user(meta: dict, user: dict) -> bool:
+    """The genre, tag and word filters alone, for callers that pick rows before serving them."""
+    genres = set(user.get("excluded_genres") or ())
+    tags = set(user.get("excluded_tags") or ())
+    keywords = _keyword_pattern(user)
+    return bool(genres or tags or keywords) and _matches_exclusions(meta, genres, tags, keywords)
+
+
+def shown_in_catalogs(meta: dict, user: dict, today: date) -> bool:
+    """Best guess, before serving, at whether apply_content_filters keeps this catalog item.
+
+    Movies are judged by AniList status here; serving also checks TMDB regional release dates.
+    """
+    if excluded_by_user(meta, user):
+        return False
+    kind = "movies" if meta.get("type") == "movie" else "series"
+    return not (user.get(f"hide_unreleased_{kind}_catalogs") and is_unreleased(meta, today))
+
+
 def is_unreleased(meta: dict, today: date) -> bool:
     status = str(meta.get("status") or "").strip().casefold()
     if status in _UNRELEASED:
@@ -75,8 +99,7 @@ async def apply_content_filters(metas, user, catalog_id, *, context, genre=None,
     hide_movies = user.get(f"hide_unreleased_movies_{suffix}") and not seasonal_exception
     genres = set(user.get("excluded_genres") or ())
     tags = set(user.get("excluded_tags") or ())
-    words = [re.escape(word) for word in user.get("excluded_keywords") or () if word]
-    keywords = re.compile(r"\b(?:" + "|".join(words) + r")\b", re.IGNORECASE) if words else None
+    keywords = _keyword_pattern(user)
     if not (hide_series or hide_movies or genres or tags or keywords):
         return metas
 

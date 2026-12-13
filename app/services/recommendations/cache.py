@@ -24,7 +24,7 @@ popular_fallbacks_collection = db.get_collection("popular_fallbacks")
 
 POPULAR_FALLBACKS = []
 DESCRIPTION_SCHEMA_VERSION = 1
-CACHE_SCHEMA_VERSION = 3
+CACHE_SCHEMA_VERSION = 4  # 4: items carry tags for Hide tags
 LEGACY_DESCRIPTION_SEPARATOR = "  \n\n"
 _NESTED_LEGACY_REASON = re.compile(
     r"(?:Popular trending anime you might enjoy\.|Popular community recommendation\.|"
@@ -40,6 +40,10 @@ REBUILD_PREFERENCES = (
     "rec_excluded_movie_genres", "rec_excluded_series_genres", "recommendations_filter_watched",
     "rec_sorting_order", "enable_ai_recommendations", "ai_provider", "anilist_enabled", "mal_enabled",
     "simkl_enabled", "kitsu_enabled", "kitsu_link_id", "mal_id", "simkl_id",
+    # Slot rows are picked so enough titles survive these.
+    "excluded_genres", "excluded_tags", "excluded_keywords",
+    # Top Picks and Favorites are padded past what these hide.
+    "hide_unreleased_series_catalogs", "hide_unreleased_movies_catalogs",
 )
 
 

@@ -15,7 +15,8 @@ from app.services.recommendations.profile import (
     sample_history,
 )
 from app.services.recommendations.shared_cache import get_features
-from app.services.recommendations.slots import identities
+from app.routes.catalog.sorting.content_filters import excluded_by_user
+from app.services.recommendations.slots import MIN_SLOT_ITEMS, identities
 
 from .candidates import (
     ANILIST_SLOT_LIMIT,
@@ -32,7 +33,6 @@ from .top_picks import discover_top_picks, seasons
 
 SLOT_SEED_COUNT = 6
 # A slot row needs enough titles to be worth a named row.
-MIN_SLOT_ITEMS = 5
 # Specials, OVAs and shorts make poor "Because you watched" seeds.
 SEED_EXCLUDED_FORMATS = {"SPECIAL", "OVA", "MUSIC", "TV_SHORT"}
 
@@ -242,6 +242,7 @@ async def prepare_seed_recommendations(
             item
             for item in prepared_items(group, features, franchises, user)
             if matches_filters(item, user, watched, strict_metadata=True) and fresh(item)
+            and not excluded_by_user(item, user)
         ]
         for item in items:
             media = features.get(int(item.get("anilist_id") or 0), {})
@@ -256,7 +257,10 @@ async def prepare_seed_recommendations(
     seed_order = [identities(show) for show in new_seeds]
     by_seed.sort(key=lambda pair: next(i for i, ids in enumerate(seed_order) if ids & identities(pair[0])))
     candidates = [
-        row for row in (to_slot(seed, items) for seed, items in by_seed) if len(row["items"]) >= MIN_SLOT_ITEMS
+        row for row in (to_slot(seed, items) for seed, items in by_seed)
+        if len(row["items"]) >= MIN_SLOT_ITEMS
+        # The row is named after its seed, so a hidden word there would still show.
+        and not excluded_by_user({"name": row["title"], "title_obj": row["titles"]}, user)
     ]
     top_ids = set().union(*(identities(seed) for seed in generic_pool))
     favorite_ids = set().union(*(identities(seed) for seed in favorite_seeds))

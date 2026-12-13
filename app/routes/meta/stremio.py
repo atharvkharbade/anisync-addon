@@ -600,15 +600,22 @@ def map_kitsu_to_stremio(
         max_kitsu_ep = 0
         if episodes_data:
             ep_nums = []
+            real_nums = []
             for x in episodes_data:
-                raw_n = x.get("attributes", {}).get("number")
+                ep_attrs = x.get("attributes") or {}
+                raw_n = ep_attrs.get("number")
                 if raw_n is not None:
                     try:
-                        ep_nums.append(int(raw_n))
+                        number = int(raw_n)
                     except (ValueError, TypeError):
-                        pass
+                        continue
+                    ep_nums.append(number)
+                    if ep_attrs.get("airdate") or ep_attrs.get("canonicalTitle") or any((ep_attrs.get("titles") or {}).values()):
+                        real_nums.append(number)
+            # Kitsu pre-creates empty records far ahead for long runners (One Piece: 1421 for ~1180 aired),
+            # so count only episodes with a date or title when there are any.
             if ep_nums:
-                max_kitsu_ep = max(ep_nums)
+                max_kitsu_ep = max(real_nums or ep_nums)
 
         max_anizp_ep = 0
         if anizp_episodes:
@@ -1004,7 +1011,13 @@ def map_kitsu_to_stremio(
                 }
                 for c in valid_cast
             ]
-            links.extend(_person_link(c["va_name"].strip(), "Cast", c.get("va_id")) for c in valid_cast)
+            # One actor can voice several characters; Stremio shows each name once.
+            seen_names = set()
+            for c in valid_cast:
+                name = c["va_name"].strip()
+                if name.casefold() not in seen_names:
+                    seen_names.add(name.casefold())
+                    links.append(_person_link(name, "Cast", c.get("va_id")))
         else:
             links.extend(cinemeta_cast_links)
             if cinemeta_app_cast:

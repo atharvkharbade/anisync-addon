@@ -34,6 +34,7 @@ query ($ids: [Int], $malIds: [Int]) {
     media(id_in: $ids, idMal_in: $malIds, type: ANIME) {
       id
       idMal
+      title { romaji english native userPreferred }
       genres
       tags { name rank }
       description
@@ -251,6 +252,7 @@ def _clean_enrichment_media(item: dict) -> dict:
     return {
         "id": item.get("id"),
         "idMal": item.get("idMal"),
+        "title": item.get("title") if isinstance(item.get("title"), dict) else {},
         "genres": item.get("genres") or [],
         "tags": anilist_tags(item.get("tags")),
         "description": clean_desc,
@@ -338,7 +340,8 @@ async def enrich_tmdb_metas_with_anilist(metas: list[dict]) -> tuple[list[dict],
             key = doc["key"]
             payload = doc.get("data") if doc.get("found") else None
             expiry = _as_naive_utc(doc.get("expires_at"))
-            if expiry is not None and expiry > now:
+            # Entries from before titles were stored are refetched once, so title language applies.
+            if expiry is not None and expiry > now and not (isinstance(payload, dict) and "title" not in payload):
                 fresh[key] = payload
             else:
                 last_good[key] = payload
@@ -424,6 +427,9 @@ async def enrich_tmdb_metas_with_anilist(metas: list[dict]) -> tuple[list[dict],
         if isinstance(data, dict):
             item["genres"] = data.get("genres") or []
             item["tags"] = data.get("tags") or []
+            if data.get("title"):
+                # Lets the catalog show the user's title language, as AniList-backed rows do.
+                item["title_obj"] = data["title"]
             item["description"] = data.get("description") or ""
             if data.get("start_date"):
                 item["start_date"] = data["start_date"]

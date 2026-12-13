@@ -48,8 +48,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
     document.addEventListener('configure:ready', () => update(preferencesPayload(form)), {once: true});
     document.addEventListener('configure:saved', event => update(event.detail));
-    document.addEventListener('configure:stremio-installed', recordInstall);
-    document.addEventListener('configure:nuvio-installed', recordInstall);
+    // A direct install delivered the current link, so that card's link-reset notice is settled.
+    const clearDelivery = app => document
+        .querySelectorAll(`[data-install-app="${app}"] .as-install-delivery`)
+        .forEach(line => line.remove());
+    document.addEventListener('configure:stremio-installed', () => { recordInstall(); clearDelivery('stremio'); });
+    document.addEventListener('configure:nuvio-installed', () => { recordInstall(); clearDelivery('nuvio'); });
     webLink.addEventListener('click', recordInstall);
     document.getElementById('direct_install_btn').addEventListener('click', recordInstall);
     document.querySelectorAll('[data-copy-install]').forEach(button => {

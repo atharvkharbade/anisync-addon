@@ -138,6 +138,10 @@ def visible_slot_ids(user: dict) -> tuple[str, ...]:
     return tuple(slot for slot in expanded if slot in SLOT_IDS[:count])
 
 
+# A "Because you watched" row needs this many titles left after filters.
+MIN_SLOT_ITEMS = 5
+
+
 def identities(item: dict) -> set[tuple[str, str]]:
     return {(field, str(value)) for field in ID_FIELDS if (value := item.get(field) or item.get(f"seed_{field}"))}
 
@@ -275,7 +279,11 @@ def publish_slot_snapshot(
                 keys = identities(row)
                 show = next((entry for entry in current_history if identities(entry) & keys), None)
                 replacement = next((entry for entry in [*assigned_rows, *candidates] if identities(entry) & keys), None)
-                updated = {**row, **(replacement or {}), "invalid": show is None or show.get("status") == "dropped"}
+                too_short = replacement is not None and len(replacement.get("items") or ()) < MIN_SLOT_ITEMS
+                updated = {
+                    **row, **(replacement or {}),
+                    "invalid": show is None or show.get("status") == "dropped" or too_short,
+                }
             slot_map[slot] = updated
         write = {
             **fields,

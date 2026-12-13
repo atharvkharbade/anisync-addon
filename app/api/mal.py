@@ -27,16 +27,22 @@ def _raise_for_status(resp):
         raise e
 
 
-async def _request(method: str, url: str, **kwargs) -> dict:
+# Errors raised before the request reached MAL, so a retry cannot repeat a call MAL already handled.
+_UNSENT_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
+
+
+async def _request(method: str, url: str, *, single_use: bool = False, **kwargs) -> dict:
+    """single_use: the call spends a credential (auth code or rotating refresh token), so only
+    retry when MAL never saw it (connection errors, 429)."""
     client = get_client()
     for attempt in range(3):
         try:
             response = await client.request(method, url, timeout=TIMEOUT, **kwargs)
-        except httpx.RequestError:
-            if attempt == 2:
+        except httpx.RequestError as error:
+            if attempt == 2 or single_use and not isinstance(error, _UNSENT_ERRORS):
                 raise
         else:
-            retryable = response.status_code == 429 or 500 <= response.status_code < 600
+            retryable = response.status_code == 429 or not single_use and 500 <= response.status_code < 600
             if not retryable or attempt == 2:
                 _raise_for_status(response)
                 return response.json()
@@ -86,6 +92,7 @@ async def get_access_token(code: str, code_verifier: str) -> dict:
     return await _request(
         "POST",
         f"{AUTH_URL}/oauth2/token",
+        single_use=True,
         data={
             "client_id": _client_id(),
             "client_secret": _client_secret(),
@@ -101,6 +108,7 @@ async def refresh_token(refresh_tok: str) -> dict:
     return await _request(
         "POST",
         f"{AUTH_URL}/oauth2/token",
+        single_use=True,
         data={
             "client_id": _client_id(),
             "client_secret": _client_secret(),

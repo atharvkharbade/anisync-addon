@@ -315,11 +315,18 @@ async def get_show_details(anilist_id: int | str | None, mal_id: int | str | Non
     return await asyncio.shield(task)
 
 
+def _given_first(name) -> str:
+    """MAL writes names as "Family, Given"; AniList and Kitsu show "Given Family"."""
+    name = (name or "").strip()
+    family, sep, given = name.partition(", ")
+    return f"{given.strip()} {family.strip()}" if sep and given.strip() and "," not in given else name
+
+
 async def get_mal_cast(mal_id: int | str | None, *, is_finished: bool = False) -> list[dict]:
     mal_str = str(mal_id).strip() if mal_id not in (None, "") else ""
     if not mal_str.isdigit():
         return []
-    cache_key = f"mal:{mal_str}"
+    cache_key = f"mal:v2:{mal_str}"
     cached = _read_cache(cache_key)
     if isinstance(cached, list):
         return list(cached)
@@ -337,7 +344,11 @@ async def get_mal_cast(mal_id: int | str | None, *, is_finished: bool = False) -
             _write_cache(cache_key, [], _ttl_for_cast(is_finished=is_finished, is_empty=True))
             return []
 
-        ordered = sorted(rows, key=lambda r: 0 if isinstance(r, dict) and (r.get("role") or "").lower() == "main" else 1)
+        # Jikan lists characters alphabetically; lead with the main cast, best-known first.
+        ordered = sorted(
+            (r for r in rows if isinstance(r, dict)),
+            key=lambda r: ((r.get("role") or "").lower() != "main", -(r.get("favorites") or 0)),
+        )
         characters = []
         for entry in ordered:
             if not isinstance(entry, dict):
@@ -361,10 +372,10 @@ async def get_mal_cast(mal_id: int | str | None, *, is_finished: bool = False) -
             char_jpg = char_imgs.get("jpg") or char_imgs.get("webp") or {}
             characters.append(
                 {
-                    "character": (char_obj.get("name") or "").strip(),
+                    "character": _given_first(char_obj.get("name")),
                     "character_image": char_jpg.get("image_url") or None,
                     "va_id": f"mal:{va_raw_id}" if va_raw_id is not None else None,
-                    "va_name": (person.get("name") or "").strip(),
+                    "va_name": _given_first(person.get("name")),
                     "va_image": va_jpg.get("image_url") or None,
                 }
             )
