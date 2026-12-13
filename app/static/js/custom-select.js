@@ -169,6 +169,10 @@
             }
 
             clearTimeout(menu._closeTimer);
+            if (menu._onCloseEnd) {
+                menu.removeEventListener('transitionend', menu._onCloseEnd);
+                menu._onCloseEnd = null;
+            }
             menu.classList.remove('is-closing');
             wrap.classList.add('is-open');
             menu.classList.add('is-open');
@@ -237,6 +241,11 @@
             clearFocusedOption();
 
             const finalizeClose = () => {
+                clearTimeout(menu._closeTimer);
+                if (menu._onCloseEnd) {
+                    menu.removeEventListener('transitionend', menu._onCloseEnd);
+                    menu._onCloseEnd = null;
+                }
                 if (wrap.classList.contains('is-open')) return;
                 menu.classList.remove('is-open', 'is-closing');
                 if (menu.parentNode !== wrap) {
@@ -257,7 +266,14 @@
             }
             menu.classList.add('is-closing');
             clearTimeout(menu._closeTimer);
-            menu._closeTimer = setTimeout(finalizeClose, 140);
+            if (menu._onCloseEnd) {
+                menu.removeEventListener('transitionend', menu._onCloseEnd);
+            }
+            menu._onCloseEnd = (ev) => {
+                if (ev.target === menu && ev.propertyName === 'opacity') finalizeClose();
+            };
+            menu.addEventListener('transitionend', menu._onCloseEnd);
+            menu._closeTimer = setTimeout(finalizeClose, 220);
         }
 
         function toggle() {
@@ -451,7 +467,7 @@
     const bodyObserver = new MutationObserver((mutations) => {
         for (const mut of mutations) {
             for (const node of mut.addedNodes) {
-                if (node.nodeType === 1) {
+                if (node.nodeType === 1 && !node.classList.contains('as-custom-select-menu')) {
                     if (node.matches && node.matches('select.as-select, select.form-select')) {
                         enhanceSelect(node);
                     } else if (node.querySelectorAll) {
@@ -466,8 +482,9 @@
     window.enhanceSelect = enhanceSelect;
     window.initCustomSelects = initAll;
 
-    // Smooth, consistent height + opacity open/close animation for all <details> accordions
+    // Smooth open/close for <details> accordions without 60fps height reflow on mobile/touch devices.
     const ACCORDION_EASING = 'cubic-bezier(0.16, 1, 0.3, 1)';
+    const MOBILE_ACCORDION_MQ = window.matchMedia('(max-width: 767.98px), (pointer: coarse)');
     document.addEventListener('click', (e) => {
         const summary = e.target.closest('details > summary');
         if (!summary) return;
@@ -480,6 +497,24 @@
             return;
         }
 
+        // On smartphones/touch devices, animating `height` reflows the entire page below on every frame.
+        // Toggle layout cleanly in 1 frame and run a lightweight GPU-only fade on open instead.
+        if (MOBILE_ACCORDION_MQ.matches) {
+            if (!details.open) {
+                const contentEls = [...details.children].filter((el) => el !== summary);
+                requestAnimationFrame(() => {
+                    if (!details.open) return;
+                    contentEls.forEach((el) => {
+                        el.animate(
+                            [{ opacity: 0, transform: 'translateY(-4px)' }, { opacity: 1, transform: 'none' }],
+                            { duration: 150, easing: ACCORDION_EASING }
+                        );
+                    });
+                });
+            }
+            return;
+        }
+
         e.preventDefault();
         if (details._anim) {
             details._anim.cancel();
@@ -487,27 +522,30 @@
         }
 
         const isClosing = details.open && !details._closing;
-        const cs = getComputedStyle(details);
-        const chromeHeight =
-            summary.getBoundingClientRect().height +
-            parseFloat(cs.paddingTop) +
-            parseFloat(cs.paddingBottom) +
-            parseFloat(cs.borderTopWidth) +
-            parseFloat(cs.borderBottomWidth);
-
         const contentEls = [...details.children].filter((el) => el !== summary);
 
         if (isClosing) {
             details._closing = true;
             details.classList.add('is-closing');
             const startHeight = details.offsetHeight;
+            const cs = getComputedStyle(details);
+            const summaryStyle = getComputedStyle(summary);
+            const isFlushLast = details.matches('.as-card .as-advanced:last-child');
+            const summaryHeight = summary.getBoundingClientRect().height
+                - (isFlushLast ? parseFloat(summaryStyle.paddingBottom) || 0 : 0);
+            const chromeHeight =
+                summaryHeight +
+                parseFloat(cs.paddingTop) +
+                parseFloat(cs.paddingBottom) +
+                parseFloat(cs.borderTopWidth) +
+                parseFloat(cs.borderBottomWidth);
             details.style.overflow = 'hidden';
             contentEls.forEach((el) => {
-                el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: 'ease-out', fill: 'forwards' });
+                el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150, easing: 'ease-out', fill: 'forwards' });
             });
             const anim = details.animate(
-                [{ height: startHeight + 'px' }, { height: chromeHeight + 'px' }],
-                { duration: 240, easing: ACCORDION_EASING }
+                [{ height: startHeight + 'px' }, { height: Math.max(0, chromeHeight) + 'px' }],
+                { duration: 220, easing: ACCORDION_EASING }
             );
             details._anim = anim;
             anim.onfinish = () => {
@@ -534,12 +572,12 @@
             contentEls.forEach((el) => {
                 el.animate(
                     [{ opacity: 0, transform: 'translateY(-4px)' }, { opacity: 1, transform: 'none' }],
-                    { duration: 220, easing: ACCORDION_EASING }
+                    { duration: 200, easing: ACCORDION_EASING }
                 );
             });
             const anim = details.animate(
                 [{ height: startHeight + 'px' }, { height: endHeight + 'px' }],
-                { duration: 260, easing: ACCORDION_EASING }
+                { duration: 240, easing: ACCORDION_EASING }
             );
             details._anim = anim;
             anim.onfinish = () => {

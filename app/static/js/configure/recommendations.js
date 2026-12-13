@@ -141,39 +141,6 @@ document.addEventListener('DOMContentLoaded', () => {
         syncAiButtons();
     }
 
-    const genreTabBtns = [...document.querySelectorAll('[data-rec-genre-tab]')];
-    const genrePanels = [...document.querySelectorAll('[data-rec-genre-panel]')];
-    if (genreTabBtns.length && genrePanels.length) {
-        const syncGenreCounts = () => {
-            for (const panel of genrePanels) {
-                const kind = panel.dataset.recGenrePanel;
-                const count = panel.querySelectorAll('input[type="checkbox"]:checked').length;
-                const badge = document.querySelector(`[data-rec-genre-count="${kind}"]`);
-                if (badge) {
-                    badge.textContent = String(count);
-                    badge.hidden = count <= 0;
-                }
-            }
-        };
-        const selectGenreTab = kind => {
-            for (const btn of genreTabBtns) {
-                const selected = btn.dataset.recGenreTab === kind;
-                btn.classList.toggle('active', selected);
-                btn.setAttribute('aria-pressed', String(selected));
-            }
-            for (const panel of genrePanels) {
-                panel.hidden = panel.dataset.recGenrePanel !== kind;
-            }
-        };
-        for (const btn of genreTabBtns) {
-            btn.addEventListener('click', () => selectGenreTab(btn.dataset.recGenreTab));
-        }
-        for (const panel of genrePanels) {
-            panel.addEventListener('change', syncGenreCounts);
-        }
-        syncGenreCounts();
-    }
-
     const catalogRow = document.getElementById('cat_anisync_rec');
     const topPicks = document.getElementById('recommend-top-picks');
     if (!topPicks) return;  // Guests have no Recommendations section.

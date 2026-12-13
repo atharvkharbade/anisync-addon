@@ -4,8 +4,15 @@
     <!-- Catalogs Management Card -->
     {% if catalog_editor_visible %}
     <div class="as-card" id="catalog-management-card">
-        <h2 class="mb-2">Your home screen rows</h2>
-        <p class="as-row-help mb-3">Drag to reorder. To jump a row to the top or bottom, use its ⋯ menu.</p>
+        <div class="as-catalog-card-head">
+            <div>
+                <h2 class="mb-1">Your home screen rows</h2>
+                <p class="as-row-help mb-0">Drag to reorder. To jump a row to the top or bottom, use its ⋯ menu.</p>
+            </div>
+            {% if not user.get('is_guest') %}
+            <button id="add-custom-catalog-btn" type="button" class="as-btn as-btn--primary as-add-catalog-btn">Add a catalog</button>
+            {% endif %}
+        </div>
         <p id="catalog-reorder-status" class="visually-hidden" role="status"></p>
 
         {% if not user.get('is_guest') %}
@@ -34,12 +41,6 @@
         {% if not user.get('is_guest') %}
         <input type="hidden" id="custom_catalogs_json" name="custom_catalogs_json" value='{{ (user.get("custom_catalogs") or []) | tojson }}'>
         <input type="hidden" id="mdblist_api_key" name="mdblist_api_key" disabled>
-        {% endif %}
-
-        {% if not user.get('is_guest') %}
-        <div class="mb-2">
-            <button id="add-custom-catalog-btn" type="button" class="as-btn">Add a catalog</button>
-        </div>
         {% endif %}
         <div id="drag-drop-catalog-list" class="mb-4">
             {% set default_order = catalog_editor_rows %}
@@ -150,6 +151,10 @@
             {{ preference_switch('combine_watchlists', 'Combine watchlists', 'Group your trackers into one set of lists and show each title once.', user.get('combine_watchlists', false)) }}
             <p class="as-row-help text-warning d-none" id="combine-warning-text">Enable two trackers to combine their lists.</p>
         </div>
+        <details class="as-advanced mt-2">
+            <summary>Advanced</summary>
+            {{ preference_switch('sort_by_new_episodes', 'Pin shows with new episodes', 'Move shows with newly aired episodes to the front of Watching.', user.get('sort_by_new_episodes', false)) }}
+        </details>
     </div>
     {% endif %}
     <div class="as-card as-options-card">
@@ -180,7 +185,7 @@
         {{ preference_switch('hide_nsfw', 'Hide adult content', 'Applies to search, discovery and recommendations.', user.get('hide_nsfw', true)) }}
     </div>
 
-    <div class="as-card as-options-card">
+    <div class="as-card as-options-card as-content-filters-card">
         <h2>Content filters</h2>
         <fieldset class="mb-3">
             <legend class="fs-6 fw-semibold mb-1">Hide unreleased shows</legend>
@@ -256,11 +261,4 @@
         </div>
         <p class="as-row-help mb-0">Filters apply to Discover, search, recommendations and custom catalogs. Genre and tag filters only work where the source lists genres and tags; word filters work everywhere.</p>
     </div>
-
-    {% if not user.get('is_guest') %}
-    <details class="as-advanced">
-        <summary>Advanced</summary>
-        {{ preference_switch('sort_by_new_episodes', 'Pin shows with new episodes', 'Move shows with newly aired episodes to the front of Watching.', user.get('sort_by_new_episodes', false)) }}
-    </details>
-    {% endif %}
 </section>

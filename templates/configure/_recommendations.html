@@ -156,39 +156,53 @@
                         </div>
                     </div>
 
-                    <!-- Exclude Genres (tabbed Movies / Series) -->
+                    <!-- Exclude Genres (dialog pickers matching Content filters) -->
                     <div id="rec-exclude-genres" class="as-rec-advanced-block">
-                        <div class="as-rec-genre-head">
-                            <div>
-                                <strong class="as-rec-genre-title">Exclude genres</strong>
-                                <span class="as-row-help d-block">Hide selected genres from recommendation rows.</span>
+                        {% for kind, label, prompt in [
+                            ('movie', 'Exclude movie genres', 'Choose movie genres'),
+                            ('series', 'Exclude series genres', 'Choose series genres'),
+                        ] %}
+                        {% set key = 'rec_excluded_' ~ kind ~ '_genres' %}
+                        {% set selected = anime_genres | select('in', user.get(key) or []) | list %}
+                        <div class="as-row as-field-row as-exclusion-row" role="group" aria-label="{{ label }}">
+                            <div class="as-field-label">
+                                <strong id="{{ key }}-label">{{ label }}</strong>
+                                <span class="as-row-help d-block">Hide selected genres from {{ 'movie' if kind == 'movie' else 'series' }} recommendations.</span>
                             </div>
-                            <div class="as-rec-seg" role="group" aria-label="Exclude genres media type">
-                                {% for kind, label in [('movie', 'Movies'), ('series', 'Series')] %}
-                                {% set cnt = (user.get('rec_excluded_' ~ kind ~ '_genres') or []) | length %}
-                                <button type="button" class="as-rec-seg-btn{% if kind == 'movie' %} active{% endif %}" data-rec-genre-tab="{{ kind }}" aria-pressed="{{ 'true' if kind == 'movie' else 'false' }}">
-                                    <span>{{ label }}</span>
-                                    <span class="as-rec-count-badge" data-rec-genre-count="{{ kind }}"{% if cnt <= 0 %} hidden{% endif %}>{{ cnt }}</span>
-                                </button>
-                                {% endfor %}
+                            <div class="as-field-control">
+                                <input type="hidden" name="{{ key }}__present" value="1">
+                                <div class="as-exclusion-picker" data-empty-label="{{ prompt }}">
+                                    <button type="button" class="as-btn as-exclusion-trigger" aria-haspopup="dialog" aria-labelledby="{{ key }}-label {{ key }}-selection">
+                                        <span class="as-exclusion-selection" id="{{ key }}-selection">{{ selected | join(', ') if selected else prompt }}</span>
+                                        <span class="as-exclusion-count"{% if not selected %} hidden{% endif %}>{{ selected | length }} selected</span>
+                                        <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
+                                    </button>
+                                    <dialog class="as-exclusion-dialog" aria-labelledby="{{ key }}-dialog-title">
+                                        <div class="as-exclusion-dialog-head">
+                                            <div class="as-exclusion-dialog-title-wrap">
+                                                <h2 id="{{ key }}-dialog-title" tabindex="-1">{{ label }}</h2>
+                                                <span class="as-exclusion-dialog-count"{% if not selected %} hidden{% endif %}>{{ selected | length }} selected</span>
+                                            </div>
+                                            <button type="button" class="btn-close as-exclusion-close" aria-label="Close"></button>
+                                        </div>
+                                        <div class="as-exclusion-dialog-body">
+                                            <div class="as-chip-group as-exclusion-options" role="group" aria-labelledby="{{ key }}-dialog-title">
+                                                {% for genre in anime_genres %}
+                                                <label class="as-chip">
+                                                    <input type="checkbox" name="{{ key }}" value="{{ genre }}"{% if genre in selected %} checked{% endif %}>
+                                                    <span>{{ genre }}</span>
+                                                </label>
+                                                {% endfor %}
+                                            </div>
+                                        </div>
+                                        <div class="as-exclusion-dialog-foot">
+                                            <button type="button" class="as-btn as-exclusion-clear"{% if not selected %} hidden{% endif %}>Clear</button>
+                                            <button type="button" class="as-btn as-btn--primary as-exclusion-done">Done</button>
+                                        </div>
+                                    </dialog>
+                                </div>
                             </div>
                         </div>
-
-                        {% for kind, label in [('movie', 'Movies'), ('series', 'Series')] %}
-                        {% set key = 'rec_excluded_' ~ kind ~ '_genres' %}
-                        <fieldset data-rec-genre-panel="{{ kind }}"{% if kind != 'movie' %} hidden{% endif %}>
-                            <legend class="visually-hidden">Exclude genres · {{ label }}</legend>
-                            <input type="hidden" name="{{ key }}__present" value="1">
-                            <div class="as-chip-group">
-                                {% for genre in anime_genres %}
-                                <label class="as-chip">
-                                    <input type="checkbox" name="{{ key }}" value="{{ genre }}"
-                                           {% if genre in user.get(key, []) %}checked{% endif %}>
-                                    <span>{{ genre }}</span>
-                                </label>
-                                {% endfor %}
-                            </div>
-                        </fieldset>
                         {% endfor %}
                     </div>
                 </details>

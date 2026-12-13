@@ -683,6 +683,9 @@ def _localize_meta_titles(metas: list[dict], title_lang: str) -> list[dict]:
     return localized
 
 
+PREVIEW_POSTER_LIMIT = 12
+
+
 async def _mdblist_preview_posters(metas: list[dict], hide_adult: bool) -> list[str]:
     from app.routes.catalog.formatting import is_nsfw_meta
     from app.routes.meta.fetchers import fetch_kitsu_meta
@@ -701,9 +704,9 @@ async def _mdblist_preview_posters(metas: list[dict], hide_adult: bool) -> list[
 
     try:
         async with asyncio.timeout(5):
-            return await asyncio.gather(*(resolve(meta) for meta in metas[:8]))
+            return await asyncio.gather(*(resolve(meta) for meta in metas[:PREVIEW_POSTER_LIMIT]))
     except Exception:
-        return [meta.get("poster") or "" for meta in metas[:8]]
+        return [meta.get("poster") or "" for meta in metas[:PREVIEW_POSTER_LIMIT]]
 
 
 async def handle_custom_catalog(user, user_id, catalog_type, catalog_id, filters, extras=""):
@@ -838,27 +841,28 @@ async def preview_custom_catalog(user: dict, payload: dict) -> tuple[dict, int]:
     posters = []
     candidates = (
         await _mdblist_preview_posters(visible, user.get("hide_nsfw", True))
-        if kind == "mdblist" and any(not meta.get("poster") for meta in visible[:8])
+        if kind == "mdblist" and any(not meta.get("poster") for meta in visible[:PREVIEW_POSTER_LIMIT])
         else (meta.get("poster") for meta in visible)
     )
     for p in candidates:
         if isinstance(p, str) and p.startswith("https://") and p not in posters:
             posters.append(p)
-        if len(posters) >= 8:
+        if len(posters) >= PREVIEW_POSTER_LIMIT:
             break
 
     if kind == "mdblist":
         if total > mdblist_api.MAX_ITEMS:
-            message = f"Found {len(visible)} anime in the first {mdblist_api.MAX_ITEMS} of {total} titles."
+            base_message = f"Found {len(visible)} anime in the first {mdblist_api.MAX_ITEMS} of {total} titles."
         else:
-            message = f"{len(visible)} of {total} titles are anime and were added"
+            base_message = f"{len(visible)} of {total} titles are anime and were added"
     elif len(visible) == 0:
-        message = "No matching anime titles found."
+        base_message = "No matching anime titles found."
     else:
-        message = f"Found {len(visible)} anime titles."
+        base_message = f"Found {len(visible)} anime titles."
+    message = base_message
     if posters and len(posters) < len(visible):
-        # The strip is only a sample; say so, or "100 titles" next to 8 posters reads like a bug.
-        message = f"{message.rstrip('.')}. Here are the first {len(posters)}."
+        # The strip is only a sample; say so, or "100 titles" next to a sample strip reads like a bug.
+        message = f"{base_message.rstrip('.')}. Here are the first {len(posters)}."
 
     return {
         "ok": True,
@@ -866,6 +870,7 @@ async def preview_custom_catalog(user: dict, payload: dict) -> tuple[dict, int]:
         "count": len(visible),
         "matched": matched,
         "total": total,
+        "base_message": base_message,
         "message": message,
         "params": canonical,
     }, 200

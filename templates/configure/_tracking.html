@@ -2,7 +2,7 @@
 <section class="anisync-tab-pane as-section" id="tab-tracking" aria-labelledby="tab-btn-tracking">
     {% if not user.get('is_guest') %}
     <div class="as-card as-options-card">
-        <h2>Syncing</h2>
+        <h2>Watch progress</h2>
         <p class="as-row-help">When you watch an episode, AniSync sends your progress to the trackers you’ve enabled.</p>
         {{ preference_switch('sync_unlisted', 'Add shows as I watch', 'Add a show to your list when you start watching it.', user.get('sync_unlisted', true)) }}
         {{ preference_switch('rewatch_completed', 'Rewatch completed shows', 'Playing episode 1 of a completed show starts a rewatch. Turn off to leave completed shows as they are.', user.get('rewatch_completed', true)) }}
@@ -26,16 +26,16 @@
         <div class="as-tracking-apps" aria-label="Supported apps for playback events">
             <div class="as-tracking-app-row">
                 <img src="{{ static_asset('img/stremio.png') }}" width="18" height="18" alt="">
-                <span><strong>Stremio:</strong> Supported on most builds (reinstall AniSync and allow playback data).</span>
+                <span><strong>Stremio:</strong> Supported on most builds.</span>
             </div>
             <div class="as-tracking-app-row">
                 <img src="{{ static_asset('img/nuvio.png') }}" width="18" height="18" alt="">
                 <span><strong>Nuvio:</strong> Currently supported only in beta builds.</span>
             </div>
         </div>
+        <details class="as-advanced mt-3">
+            <summary>Advanced</summary>
+            <p class="as-row-help mb-0">If your app doesn’t send playback events, AniSync syncs about two minutes after your app requests subtitles.</p>
+        </details>
     </div>
-    <details class="as-advanced">
-        <summary>Advanced</summary>
-        <p class="as-row-help">If your app doesn’t send playback events, AniSync syncs about two minutes after your app requests subtitles.</p>
-    </details>
 </section>

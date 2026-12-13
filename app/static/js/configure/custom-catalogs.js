@@ -189,12 +189,62 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    const builtinBindings = [
+        ['cc-builtin-discover', 'enable_discovery_catalogs'],
+        ['cc-builtin-recs', 'enable_recommendations'],
+    ].map(([modalId, realId]) => ({
+        modalInput: document.getElementById(modalId),
+        realInput: document.getElementById(realId),
+    })).filter(pair => pair.modalInput && pair.realInput);
+
+    const builtinRecCustomize = document.getElementById('cc-builtin-rec-customize');
+    const builtinRecModalInput = document.getElementById('cc-builtin-recs');
+
+    function syncBuiltinRecCustomize() {
+        if (!builtinRecCustomize || !builtinRecModalInput) return;
+        builtinRecCustomize.hidden = !builtinRecModalInput.checked;
+    }
+
+    function syncBuiltinToggles() {
+        builtinBindings.forEach(({modalInput, realInput}) => {
+            modalInput.checked = Boolean(realInput.checked);
+            modalInput.disabled = Boolean(realInput.disabled);
+        });
+        syncBuiltinRecCustomize();
+    }
+
+    builtinBindings.forEach(({modalInput, realInput}) => {
+        modalInput.addEventListener('change', () => {
+            if (realInput.checked !== modalInput.checked) {
+                realInput.checked = modalInput.checked;
+                realInput.dispatchEvent(new Event('change', {bubbles: true}));
+            }
+            syncBuiltinRecCustomize();
+        });
+        realInput.addEventListener('change', () => {
+            modalInput.checked = Boolean(realInput.checked);
+            syncBuiltinRecCustomize();
+        });
+    });
+
+    if (builtinRecCustomize) {
+        builtinRecCustomize.addEventListener('click', () => {
+            if (window.bootstrap && window.bootstrap.Modal) {
+                window.bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+            }
+            if (typeof window.switchTab === 'function') {
+                window.switchTab('recommendations', {focus: true});
+            }
+        });
+    }
+
     function openStep1() {
         selectedKind = '';
         step1.hidden = false;
         step2.hidden = true;
         showError('');
         resetPreview();
+        syncBuiltinToggles();
     }
 
     function openStep2(kind) {
@@ -210,7 +260,11 @@ document.addEventListener('DOMContentLoaded', () => {
         nameInput.value = '';
         nameEdited = false;
         if (kind === 'tmdb_streaming') loadTmdbProviders();
-        if (kind === 'anilist_search') syncAnilistDateRange();
+        if (kind === 'anilist_search') {
+            resetGenrePicker();
+            resetTagPicker();
+            syncAnilistDateRange();
+        }
     }
 
     if (addBtnTrigger) {
@@ -233,41 +287,117 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    function bindChipPicker(filterId, boxId, attrName, listRef) {
-        const filterInput = document.getElementById(filterId);
-        const box = document.getElementById(boxId);
-        if (!box) return;
-        if (filterInput) {
-            filterInput.addEventListener('input', () => {
-                const q = filterInput.value.trim().toLowerCase();
-                box.querySelectorAll('.as-cc-chip').forEach(chip => {
-                    const label = (chip.getAttribute(attrName) || '').toLowerCase();
-                    chip.hidden = Boolean(q && !label.includes(q));
+    function bindDialogPicker(pickerId, listRef) {
+        const picker = document.getElementById(pickerId);
+        if (!picker) return () => {};
+        const maxItems = Number(picker.dataset.max || 3);
+        const trigger = picker.querySelector('.as-exclusion-trigger');
+        const dialog = picker.querySelector('.as-exclusion-dialog');
+        const summary = picker.querySelector('.as-exclusion-selection');
+        const count = picker.querySelector('.as-exclusion-count');
+        const dialogCount = picker.querySelector('.as-exclusion-dialog-count');
+        const options = picker.querySelector('.as-exclusion-options');
+        const checkboxes = [...options.querySelectorAll('input[type="checkbox"]')];
+        const search = picker.querySelector('.as-exclusion-search');
+        const noResults = picker.querySelector('.as-exclusion-no-results');
+        const limitMsg = picker.querySelector('.as-cc-picker-limit');
+        const clearBtn = picker.querySelector('.as-exclusion-clear');
+        const closeBtn = picker.querySelector('.as-exclusion-close');
+        const doneBtn = picker.querySelector('.as-exclusion-done');
+
+        function syncSelection() {
+            const label = `${listRef.length}/${maxItems} selected`;
+            summary.textContent = listRef.length ? listRef.join(', ') : picker.dataset.emptyLabel;
+            count.textContent = label;
+            count.hidden = listRef.length === 0;
+            if (dialogCount) {
+                dialogCount.textContent = label;
+                dialogCount.hidden = listRef.length === 0;
+            }
+            if (clearBtn) clearBtn.hidden = listRef.length === 0;
+        }
+
+        function resetPicker() {
+            listRef.length = 0;
+            checkboxes.forEach(input => { input.checked = false; });
+            if (limitMsg) limitMsg.hidden = true;
+            syncSelection();
+        }
+
+        function openDialog() {
+            if (!dialog || dialog.open) return;
+            if (limitMsg) limitMsg.hidden = true;
+            dialog.showModal();
+            if (search) {
+                search.value = '';
+                search.dispatchEvent(new Event('input'));
+                requestAnimationFrame(() => search.focus());
+            } else {
+                dialog.querySelector('h2[tabindex="-1"]')?.focus({ preventScroll: true });
+            }
+        }
+
+        function closeDialog() {
+            if (dialog?.open) dialog.close();
+        }
+
+        trigger?.addEventListener('click', openDialog);
+        closeBtn?.addEventListener('click', closeDialog);
+        doneBtn?.addEventListener('click', closeDialog);
+        dialog?.addEventListener('click', event => {
+            if (event.target === dialog) closeDialog();
+        });
+
+        options.addEventListener('change', event => {
+            const input = event.target;
+            if (!(input instanceof HTMLInputElement) || input.type !== 'checkbox') return;
+            const val = input.value;
+            const idx = listRef.indexOf(val);
+            if (input.checked) {
+                if (idx < 0) {
+                    if (listRef.length >= maxItems) {
+                        input.checked = false;
+                        if (limitMsg) limitMsg.hidden = false;
+                        return;
+                    }
+                    listRef.push(val);
+                }
+                if (limitMsg) limitMsg.hidden = true;
+            } else if (idx >= 0) {
+                listRef.splice(idx, 1);
+                if (limitMsg) limitMsg.hidden = true;
+            }
+            resetPreview();
+            syncSelection();
+        });
+
+        clearBtn?.addEventListener('click', () => {
+            if (!listRef.length) return;
+            resetPicker();
+            resetPreview();
+        });
+
+        if (search) {
+            search.addEventListener('input', () => {
+                const q = search.value.trim().toLowerCase();
+                let visible = 0;
+                checkboxes.forEach(input => {
+                    const chip = input.closest('.as-chip');
+                    if (!chip) return;
+                    const match = !q || input.value.toLowerCase().includes(q);
+                    chip.hidden = !match;
+                    if (match) visible += 1;
                 });
+                if (noResults) noResults.hidden = visible > 0;
             });
         }
-        box.addEventListener('click', event => {
-            const chip = event.target.closest('.as-cc-chip');
-            if (!chip) return;
-            const val = chip.getAttribute(attrName);
-            const idx = listRef.indexOf(val);
-            if (idx >= 0) {
-                listRef.splice(idx, 1);
-                chip.setAttribute('aria-pressed', 'false');
-            } else {
-                if (listRef.length >= 3) {
-                    showError('Pick at most 3 items in each filter.');
-                    return;
-                }
-                showError('');
-                listRef.push(val);
-                chip.setAttribute('aria-pressed', 'true');
-            }
-        });
+
+        syncSelection();
+        return resetPicker;
     }
 
-    bindChipPicker('cc-genre-filter', 'cc-genre-chips', 'data-cc-genre', selectedGenres);
-    bindChipPicker('cc-tag-filter', 'cc-tag-chips', 'data-cc-tag', selectedTags);
+    const resetGenrePicker = bindDialogPicker('cc-genre-picker', selectedGenres);
+    const resetTagPicker = bindDialogPicker('cc-tag-picker', selectedTags);
 
     function collectParams() {
         if (selectedKind === 'anilist_user') {
@@ -354,11 +484,20 @@ document.addEventListener('DOMContentLoaded', () => {
                 showError((data && data.error) || 'Could not preview this catalog.');
                 return null;
             }
-            previewMsg.textContent = data.message || `Found ${data.count || 0} anime titles.`;
+            const allPosters = Array.isArray(data.posters) ? data.posters : [];
+            const targetCount = 10;
+            const shownPosters = allPosters.slice(0, targetCount);
+            const rawBase = String(data.base_message || data.message || `Found ${data.count || 0} anime titles.`)
+                .replace(/\s*Here are the first \d+\.?$/, '')
+                .trim();
+            const totalCount = Number(data.count) || 0;
+            previewMsg.textContent = (shownPosters.length && shownPosters.length < totalCount)
+                ? `${rawBase.replace(/\.$/, '')}. Here are the first ${shownPosters.length}.`
+                : rawBase;
             previewPosters.replaceChildren();
-            (data.posters || []).forEach(src => {
+            shownPosters.forEach(src => {
                 const img = document.createElement('img');
-                Object.assign(img, {src, alt: '', loading: 'lazy', width: 48, height: 68, referrerPolicy: 'no-referrer'});
+                Object.assign(img, {src, alt: '', loading: 'lazy', referrerPolicy: 'no-referrer'});
                 previewPosters.appendChild(img);
             });
             previewBox.hidden = false;

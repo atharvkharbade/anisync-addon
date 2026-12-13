@@ -1,6 +1,6 @@
 <!-- Add Imported Catalog Modal (signed-in users only) -->
 <div class="modal fade" id="customCatalogModal" tabindex="-1" aria-labelledby="customCatalogModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered modal-lg modal-fullscreen-sm-down catalog-modal-dialog as-fit-modal">
+    <div class="modal-dialog modal-dialog-centered modal-lg catalog-modal-dialog as-fit-modal">
         <div class="modal-content as-modal catalog-modal-content">
             <div class="modal-header border-0 pb-2 pt-3 px-4 d-flex align-items-center justify-content-between">
                 <h5 class="modal-title fw-bold mb-0" id="customCatalogModalLabel">Add a catalog</h5>
@@ -33,7 +33,10 @@
                         </button>
                         <button type="button" class="as-cc-kind-btn" data-cc-kind="anilist_search">
                             <span class="as-cc-kind-icon" aria-hidden="true">
-                                <i class="fa-solid fa-sliders"></i>
+                                <img src="/assets/anilist_logo.png" width="22" height="22" alt="">
+                                <span class="as-cc-kind-badge">
+                                    <i class="fa-solid fa-magnifying-glass"></i>
+                                </span>
                             </span>
                             <span class="as-cc-kind-copy">
                                 <strong class="as-cc-kind-title">AniList search</strong>
@@ -43,7 +46,7 @@
                         </button>
                         <button type="button" class="as-cc-kind-btn" data-cc-kind="mdblist">
                             <span class="as-cc-kind-icon" aria-hidden="true">
-                                <i class="fa-solid fa-layer-group"></i>
+                                <img src="/assets/mdblist_logo.png" width="22" height="22" alt="">
                             </span>
                             <span class="as-cc-kind-copy">
                                 <strong class="as-cc-kind-title">MDBList</strong>
@@ -63,6 +66,32 @@
                             <i class="fa-solid fa-chevron-right as-cc-kind-arrow" aria-hidden="true"></i>
                         </button>
                         {% endif %}
+                    </div>
+                    <div class="as-cc-builtin">
+                        <p class="as-cc-builtin-label">Built-in</p>
+                        <div class="as-cc-builtin-list">
+                            <div class="as-cc-builtin-row form-check form-switch">
+                                <label class="form-check-label" for="cc-builtin-discover">
+                                    <strong>Discover rows</strong>
+                                    <span class="as-row-help d-block">Trending, Top Airing, Seasonal and more.</span>
+                                </label>
+                                <div class="as-cc-builtin-ctrl">
+                                    <input class="form-check-input as-switch" type="checkbox" role="switch" id="cc-builtin-discover">
+                                </div>
+                            </div>
+                            <div class="as-cc-builtin-row form-check form-switch">
+                                <div class="as-cc-builtin-copy">
+                                    <label class="form-check-label" for="cc-builtin-recs">
+                                        <strong>Recommendations</strong>
+                                        <span class="as-row-help d-block">Because you watched, Theme rows and Top Picks.</span>
+                                    </label>
+                                    <button type="button" class="as-cc-builtin-link" id="cc-builtin-rec-customize" hidden>Customize &rarr;</button>
+                                </div>
+                                <div class="as-cc-builtin-ctrl">
+                                    <input class="form-check-input as-switch" type="checkbox" role="switch" id="cc-builtin-recs">
+                                </div>
+                            </div>
+                        </div>
                     </div>
                 </div>
 
@@ -123,23 +152,52 @@
                     <!-- Kind: anilist_search -->
                     <div class="cc-kind-fields" data-cc-fields="anilist_search" hidden>
                         <p class="as-row-help mb-2">Each extra genre or tag narrows results (matches all selected).</p>
-                        <div class="mb-3">
-                            <label class="form-label small fw-semibold" for="cc-genre-filter">Genres (up to 3)</label>
-                            <input type="search" class="form-control as-input mb-2" id="cc-genre-filter" placeholder="Filter genres…">
-                            <div class="as-cc-chip-box" id="cc-genre-chips">
-                                {% for g in (anilist_vocab.genres if anilist_vocab else []) %}
-                                <button type="button" class="as-cc-chip" data-cc-genre="{{ g }}" aria-pressed="false">{{ g }}</button>
-                                {% endfor %}
+                        <div class="row g-2 mb-3">
+                            {% for picker_id, label, empty_label, dialog_title, attr_name, values, show_search in [
+                                ('cc-genre-picker', 'Genres (up to 3)', 'Choose genres', 'Genres (up to 3)', 'data-cc-genre', anilist_vocab.genres if anilist_vocab else [], false),
+                                ('cc-tag-picker', 'Tags (up to 3)', 'Choose tags', 'Tags (up to 3)', 'data-cc-tag', anilist_vocab.tags if anilist_vocab else [], true),
+                            ] %}
+                            <div class="col-12 col-sm-6">
+                                <label class="form-label small fw-semibold" id="{{ picker_id }}-label">{{ label }}</label>
+                                <div class="as-cc-picker" id="{{ picker_id }}" data-empty-label="{{ empty_label }}" data-max="3">
+                                    <button type="button" class="as-btn as-exclusion-trigger" aria-haspopup="dialog" aria-labelledby="{{ picker_id }}-label {{ picker_id }}-selection">
+                                        <span class="as-exclusion-selection" id="{{ picker_id }}-selection">{{ empty_label }}</span>
+                                        <span class="as-exclusion-count" hidden></span>
+                                        <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
+                                    </button>
+                                    <dialog class="as-exclusion-dialog" aria-labelledby="{{ picker_id }}-dialog-title">
+                                        <div class="as-exclusion-dialog-head">
+                                            <div class="as-exclusion-dialog-title-wrap">
+                                                <h2 id="{{ picker_id }}-dialog-title" tabindex="-1">{{ dialog_title }}</h2>
+                                                <span class="as-exclusion-dialog-count" hidden></span>
+                                            </div>
+                                            <button type="button" class="btn-close as-exclusion-close" aria-label="Close"></button>
+                                        </div>
+                                        <div class="as-exclusion-dialog-body">
+                                            {% if show_search %}
+                                            <input type="search" class="form-control as-input as-exclusion-search" aria-label="Search tags" placeholder="Search tags…">
+                                            {% endif %}
+                                            <p class="as-row-help text-warning mb-2 as-cc-picker-limit" role="status" hidden>You can pick up to 3 items.</p>
+                                            <div class="as-chip-group as-exclusion-options" role="group" aria-labelledby="{{ picker_id }}-dialog-title">
+                                                {% for val in values %}
+                                                <label class="as-chip">
+                                                    <input type="checkbox" value="{{ val }}" {{ attr_name }}="{{ val }}">
+                                                    <span>{{ val }}</span>
+                                                </label>
+                                                {% endfor %}
+                                            </div>
+                                            {% if show_search %}
+                                            <p class="as-row-help mb-0 as-exclusion-no-results" role="status" hidden>No matching tags.</p>
+                                            {% endif %}
+                                        </div>
+                                        <div class="as-exclusion-dialog-foot">
+                                            <button type="button" class="as-btn as-exclusion-clear" hidden>Clear</button>
+                                            <button type="button" class="as-btn as-btn--primary as-exclusion-done">Done</button>
+                                        </div>
+                                    </dialog>
+                                </div>
                             </div>
-                        </div>
-                        <div class="mb-3">
-                            <label class="form-label small fw-semibold" for="cc-tag-filter">Tags (up to 3)</label>
-                            <input type="search" class="form-control as-input mb-2" id="cc-tag-filter" placeholder="Filter tags…">
-                            <div class="as-cc-chip-box" id="cc-tag-chips">
-                                {% for t in (anilist_vocab.tags if anilist_vocab else []) %}
-                                <button type="button" class="as-cc-chip" data-cc-tag="{{ t }}" aria-pressed="false">{{ t }}</button>
-                                {% endfor %}
-                            </div>
+                            {% endfor %}
                         </div>
                         <div class="row g-2 mb-3">
                             <div class="col-12 col-sm-6">
