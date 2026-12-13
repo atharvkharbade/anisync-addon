@@ -2,6 +2,7 @@
 
 from math import log1p
 
+from app.lib.anilist_covers import best_cover
 from app.lib.id_resolver import bulk_resolve_to_kitsu
 from app.routes.catalog.sorting.content_filters import anilist_tags
 from app.services.db import get_cached_ids_by_mal_bulk
@@ -181,7 +182,7 @@ def prepared_items(rows: list[dict], features: dict[int, dict], franchises: dict
         desc = clean_html(media.get("description") or mal.get("synopsis") or "")
         al_cover = media.get("coverImage") or {}
         mal_cover = mal.get("main_picture") or {}
-        poster_al = al_cover.get("large") or al_cover.get("medium")
+        poster_al = best_cover(al_cover) or None
         poster_mal = mal_cover.get("large") or mal_cover.get("medium")
         format_name = media.get("format") or (mal.get("media_type") or "").upper() or None
         genres = media.get("genres")

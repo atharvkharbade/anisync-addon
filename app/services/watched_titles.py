@@ -4,6 +4,7 @@ import asyncio
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
+from app.lib.anilist_covers import stable_image
 from app.services.db import db
 from app.services.recommendations.history import ID_FIELDS, _date, _id, _int
 from config import kitsu_login_enabled
@@ -209,6 +210,6 @@ def project_watched_titles(user: dict, rows) -> tuple[list[WatchedTitle], int]:
             tuple(f"{field.removesuffix('_id')}:{value}" for field in ID_FIELDS
                   if field != "kitsu_id" and (value := _id(row.get(field)))),
             _date(row.get("updated_at")) or _date(row.get("completed_at")),
-            poster.get("original") or poster.get("large") or poster.get("medium"),
+            stable_image(poster, "original", "large", "medium") or None,
         ))
     return sorted(titles, key=lambda title: title.kitsu_id), deferred

@@ -9,6 +9,7 @@ from time import monotonic
 import httpx
 from pymongo.errors import PyMongoError
 
+from app.lib.anilist_covers import best_cover
 from app.api import anilist as anilist_api
 from app.lib.log import get_logger
 from app.services.db import db, get_user
@@ -182,7 +183,7 @@ async def update_popular_fallbacks_cache():
                 name = title_pref.get("english") or title_pref.get("userPreferred") or title_pref.get("romaji")
                 if not is_proper_anime(name):
                     continue
-                poster = (media.get("coverImage") or {}).get("large") or ""
+                poster = best_cover(media.get("coverImage"))
                 desc = media.get("description") or ""
                 desc = re.sub("<[^<]+?>", "", desc)
                 desc = desc[:150] + "..." if len(desc) > 150 else desc

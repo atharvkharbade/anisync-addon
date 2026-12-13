@@ -2,6 +2,7 @@ import datetime
 import random
 import re
 
+from app.lib.anilist_covers import best_cover, is_expiring_url, stable_image
 from app.lib.id_resolver import kitsu_id_from_kitsu_mappings
 from app.lib.id_resolver.resolvers import gather_within
 from app.lib.log import get_logger
@@ -109,19 +110,12 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
                     "titles": titles
                 }
                 poster_img = attrs.get("posterImage") or {}
-                poster = (
-                    poster_img.get("large")
-                    or poster_img.get("medium")
-                    or poster_img.get("original")
-                    or ""
-                )
+                poster = stable_image(poster_img, "large", "medium", "original")
                 if poster:
                     poster = poster.split("?")[0]
                 cover_img = attrs.get("coverImage") or {}
                 cover = (
-                    cover_img.get("large")
-                    or cover_img.get("original")
-                    or cover_img.get("small")
+                    stable_image(cover_img, "large", "original", "small")
                     or None
                 )
                 synopsis = attrs.get("synopsis") or ""
@@ -155,6 +149,7 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
                         "poster": poster,
                         "background": cover,
                         "_kitsu_banner": cover,
+                        "_kitsu_art_expired": not poster and is_expiring_url(str(poster_img.get("large") or poster_img.get("original") or "")),
                         "kitsu_id": str(item["id"]),
                         "description": synopsis[:200] + "..." if len(synopsis) > 200 else synopsis,
                         "ageRating": attrs.get("ageRating"),
@@ -171,6 +166,10 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
                 )
     except Exception as e:
         logger.error("Kitsu search query failed: %s", type(e).__name__)
+
+    from app.services.kitsu_art import fill_missing_posters
+
+    await fill_missing_posters(metas)
 
     # 2. Smart Fallback / Enrichment: If Kitsu returned few results (< 5) and search query is specific (>= 3 chars)
     if len(metas) < 5 and len(search_query.strip()) >= 3:
@@ -379,7 +378,7 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
                     item_type = "movie" if fmt in ["MOVIE"] else "series"
 
                     cover = m.get("coverImage", {}) or {}
-                    poster = cover.get("large") or cover.get("extraLarge") or cover.get("medium") or ""
+                    poster = best_cover(cover)
 
                     raw_desc = m.get("description") or ""
                     clean_desc = re.sub(r"<[^>]+>", "", raw_desc)

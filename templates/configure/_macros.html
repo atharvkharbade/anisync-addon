@@ -9,11 +9,12 @@
 </select>
 {%- endmacro %}
 
-{% macro preference_switch(id, title, help, checked) -%}
+{% macro preference_switch(id, title, help, checked, note=none) -%}
 <div class="as-row form-check form-switch">
     <label for="{{ id }}" class="form-check-label">
         <strong>{{ title }}</strong>
         {% if help %}<span class="as-row-help d-block">{{ help }}</span>{% endif %}
+        {% if note %}<span class="as-row-help d-block mt-1">{{ note }}</span>{% endif %}
     </label>
     <input class="form-check-input as-switch" type="checkbox" role="switch" id="{{ id }}"{% if checked %} checked{% endif %}>
 </div>

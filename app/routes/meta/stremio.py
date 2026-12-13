@@ -4,6 +4,7 @@ import re
 import urllib.parse
 from datetime import UTC, date, datetime
 
+from app.lib.anilist_covers import stable_image
 from app.lib.anilist_vocab import ANILIST_GENRE_SET
 from app.lib.art_patterns import entry_art_season, fill_art_pattern
 from app.lib.episode_release import ReleaseDate, normalize_release_time_source, schedule_overrides
@@ -456,6 +457,7 @@ def map_kitsu_to_stremio(
     mal_data: dict | None = None,
     show_page_links: bool = False,
     transport_url: str | None = None,
+    tvdb_title_plan: dict | None = None,
 ) -> dict:
     data = kitsu_data.get("data", {})
     if not data:
@@ -504,17 +506,17 @@ def map_kitsu_to_stremio(
             if "/icons/" not in img_url and "/icon/" not in img_url:
                 anizp_logo = img_url
 
-    poster_data = attributes.get("posterImage") or {}
-    kitsu_poster = poster_data.get("original") or poster_data.get("large") or poster_data.get("medium") or ""
+    # Kitsu's newer uploads are 15-minute signed links; skip them so cached metas never point at dead art.
+    kitsu_poster = stable_image(attributes.get("posterImage"), "original", "large", "medium")
+    al_art = show_details if isinstance(show_details, dict) else {}
     tvdb_poster = None
     if poster_provider == "tvdb" and tvdb_posters:
         from app.services.tvdb import pick_tvdb_poster
 
         single_season = _resolve_single_tvdb_season(subtype, anizp_episodes, attributes, cinemeta_data)
         tvdb_poster = pick_tvdb_poster(tvdb_posters, lang=norm_lang, season_number=single_season)
-    poster = tvdb_poster or kitsu_poster or anizp_poster or ""
-    cover_data = attributes.get("coverImage") or {}
-    kitsu_cover = cover_data.get("original") or cover_data.get("large") or cover_data.get("medium")
+    poster = tvdb_poster or kitsu_poster or anizp_poster or al_art.get("cover") or ""
+    kitsu_cover = stable_image(attributes.get("coverImage"), "original", "large", "medium") or al_art.get("banner") or None
 
     cin_bg = cinemeta_data.get("background") if cinemeta_data else None
     fanarttv_bg = None
@@ -817,6 +819,11 @@ def map_kitsu_to_stremio(
                 allow_season_one_fallback=allow_season_one_fallback,
                 episode_airdate=attrs.get("airdate") or anizp_ep.get("airdate"),
             )
+            planned_tvdb = False
+            if tvdb_title_plan and not anizp_ep:
+                # The season-number guess above can't see split cours (Part 2 ep 1 = TVDB ep 13), so the plan wins.
+                tvdb_ep = tvdb_by_se.get((tvdb_title_plan["season"], tvdb_title_plan["offset"] + ep_num))
+                planned_tvdb = tvdb_ep is not None
 
             release_date, delayed = releases.get(ep_num, (baseline_dates[ep_num], False))
             if release_date and (
@@ -844,8 +851,7 @@ def map_kitsu_to_stremio(
             if episodes_provider == "kitsu":
                 base_overview = attrs.get("synopsis") or anizp_ep.get("overview") or anizp_ep.get("summary") or ""
                 thumbnail = (
-                    (attrs.get("thumbnail") or {}).get("original")
-                    or (attrs.get("thumbnail") or {}).get("large")
+                    stable_image(attrs.get("thumbnail"), "original", "large")
                     or anizp_ep.get("image")
                     or cinemeta_thumb
                     or background
@@ -854,8 +860,7 @@ def map_kitsu_to_stremio(
                 base_overview = anizp_ep.get("overview") or anizp_ep.get("summary") or attrs.get("synopsis") or ""
                 thumbnail = (
                     anizp_ep.get("image")
-                    or (attrs.get("thumbnail") or {}).get("original")
-                    or (attrs.get("thumbnail") or {}).get("large")
+                    or stable_image(attrs.get("thumbnail"), "original", "large")
                     or cinemeta_thumb
                     or background
                 )
@@ -885,6 +890,13 @@ def map_kitsu_to_stremio(
                 episodes_provider,
                 title_language,
             )
+            # Last-resort TVDB text only fills blanks; Kitsu/ani.zip titles always win once they exist.
+            if planned_tvdb and norm_lang == "eng":
+                tvdb_name = (tvdb_ep.get("name") or "").strip()
+                if tvdb_name and title_language == "english" and ep_title == f"Episode {ep_num}":
+                    ep_title = tvdb_name
+                if not overview:
+                    overview = (tvdb_ep.get("overview") or "").strip()
 
             afl_type = afl_types.get(ep_num) if afl_types else None
             flags = None

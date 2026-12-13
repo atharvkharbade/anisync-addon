@@ -1,6 +1,7 @@
 import asyncio
 import datetime
 
+from app.lib.anilist_covers import best_cover, hd_cover_url
 from app.api import anilist as anilist_api
 from app.api import mal as mal_api
 from app.api import simkl as simkl_api
@@ -364,7 +365,7 @@ async def fetch_anilist_details_in_bulk(
                 "startDate": doc.get("startDate"),
                 "endDate": doc.get("endDate"),
                 "title": doc.get("title"),
-                "coverImage": doc.get("coverImage") or "",
+                "coverImage": hd_cover_url(doc.get("coverImage")),
                 "bannerImage": doc.get("bannerImage") or "",
             }
     except Exception as e:
@@ -404,6 +405,7 @@ async def fetch_anilist_details_in_bulk(
                 userPreferred
               }
               coverImage {
+                extraLarge
                 large
               }
               bannerImage
@@ -438,7 +440,7 @@ async def fetch_anilist_details_in_bulk(
                 next_ep = media.get("nextAiringEpisode")
                 avg_score = media.get("averageScore")
                 m_title = media.get("title")
-                cover_img = (media.get("coverImage") or {}).get("large") or ""
+                cover_img = best_cover(media.get("coverImage"))
                 banner_img = media.get("bannerImage") or ""
                 media["coverImage"] = cover_img
                 media["bannerImage"] = banner_img

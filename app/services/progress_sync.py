@@ -297,6 +297,37 @@ async def sync_episode(
     return results
 
 
+def _cached_title(ids, user) -> str | None:
+    """Show title from our caches, for results whose tracker reply had none (e.g. a Simkl scrobble)."""
+    try:
+        from app.routes.catalog.formatting import get_anilist_title, get_kitsu_title
+        from app.services.db import db
+
+        lang = user.get("title_language")
+        found = []
+        if ids.anilist_id and str(ids.anilist_id).isdigit():
+            al_id = int(ids.anilist_id)
+            doc = db.get_collection("anilist_airing_cache").find_one({"anilist_id": al_id}, {"title": 1})
+            found.append(("al", (doc or {}).get("title")))
+            doc = db.get_collection("anilist_meta_cache").find_one({"anilist_id": al_id}, {"data.title": 1})
+            found.append(("al", ((doc or {}).get("data") or {}).get("title")))
+        if ids.kitsu_id:
+            kid = str(ids.kitsu_id)
+            query = {"kitsu_id": {"$in": [kid, int(kid)]}} if kid.isdigit() else {"kitsu_id": kid}
+            doc = db.get_collection("kitsu_meta_cache").find_one(query, {"data.attributes": 1, "data.data.attributes": 1})
+            data = (doc or {}).get("data") or {}
+            found.append(("kitsu", data.get("attributes") or (data.get("data") or {}).get("attributes")))
+        for source, value in found:
+            if not isinstance(value, dict) or not value:
+                continue
+            title = get_anilist_title(value, lang) if source == "al" else get_kitsu_title(value, lang)
+            if title and title.strip() and title != "Unknown":
+                return title.strip()
+    except Exception as error:
+        _logger.debug("Cached title lookup failed: %s", type(error).__name__)
+    return None
+
+
 def record_sync_results(
     user, ids, episode, results, *, source, cache_user_id=None, update_cache=False, event_job=True, watched_kind=None,
 ):
@@ -319,7 +350,7 @@ def record_sync_results(
     title = next(
         (result.title for result in results.values() if isinstance(result.title, str) and result.title.strip()),
         None,
-    )
+    ) or _cached_title(ids, user)
     set_fields = {}
     kitsu_fields = {}
     notes = []

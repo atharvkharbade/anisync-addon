@@ -22,7 +22,7 @@ FEATURE_FIELDS = """
     id idMal genres source format status duration seasonYear season averageScore popularity episodes isAdult
     startDate { year }
     title { english romaji native }
-    synonyms coverImage { large medium } bannerImage description
+    synonyms coverImage { extraLarge large medium } bannerImage description
     tags { name rank isGeneralSpoiler isMediaSpoiler }
     studios(isMain: true) { nodes { id isAnimationStudio } }
     staff(perPage: 12) { edges { role node { id } } }

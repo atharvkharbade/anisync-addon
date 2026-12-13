@@ -90,7 +90,25 @@
             ('all', 'All shows')
         ]) }}
         {% if not user.get('is_guest') %}
-        {{ preference_switch('show_watched_tags', 'Label watched episodes', 'Add [Watched] before episode titles you’ve finished.', user.get('show_watched_tags', false)) }}
+        {# Point at real app checkmarks ("Mark watched" in Tracking & Sync) so the label isn't the only option people know about. #}
+        {% set app_names = {'stremio': 'Stremio', 'nuvio': 'Nuvio'} %}
+        {% set live_apps = [] %}{% set marking_apps = [] %}
+        {% for provider, grant in (playback_grants or {}).items() if grant and not grant.get('expired') %}
+            {% set _ = live_apps.append(app_names.get(provider, provider|title)) %}
+            {% if grant.get('watched_sync_enabled') is sameas true %}{% set _ = marking_apps.append(app_names.get(provider, provider|title)) %}{% endif %}
+        {% endfor %}
+        {% set watched_note %}
+            {%- if marking_apps -%}
+                {{ marking_apps|join(' and ') }} already {{ 'shows' if marking_apps|length == 1 else 'show' }} checkmarks for these, so you may not need this.
+            {%- elif live_apps -%}
+                {{ live_apps|join(' and ') }} can show real checkmarks instead.
+                <a href="#tracking" onclick="switchTab('tracking'); setTimeout(() => document.getElementById('playback-watched')?.scrollIntoView({block: 'start', behavior: 'smooth'}), 50); return false;" class="text-info text-decoration-none fw-medium">Turn on Mark watched →</a>
+            {%- else -%}
+                Want real checkmarks instead? Connect Stremio or Nuvio, then turn on Mark watched.
+                <a href="#accounts" onclick="switchTab('accounts'); return false;" class="text-info text-decoration-none fw-medium">Go to Accounts →</a>
+            {%- endif -%}
+        {% endset %}
+        {{ preference_switch('show_watched_tags', 'Label watched episodes', 'Add [Watched] before episode titles you’ve finished.', user.get('show_watched_tags', false), watched_note) }}
         {{ preference_switch('show_tracking_in_synopsis', 'Show my progress in descriptions', 'Example: [Watching · Progress: 9/12 Ep]', user.get('show_tracking_in_synopsis', false)) }}
         {% endif %}
         {{ preference_switch('show_airing_in_synopsis', 'Show when the next episode airs', 'Example: [Next Airing: Ep 10 in 23h]', user.get('show_airing_in_synopsis', false)) }}

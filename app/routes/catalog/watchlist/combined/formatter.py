@@ -1,5 +1,6 @@
 import urllib.parse
 
+from app.lib.anilist_covers import best_cover, stable_image
 from app.lib.catalog_defaults import new_episode_badge_enabled
 from app.lib.log import get_logger
 from app.routes.catalog.formatting import (
@@ -57,7 +58,7 @@ def format_combined_page_metas(
             if item.get("anilist_item"):
                 al_media = item["anilist_item"]["media"]
                 name = get_anilist_title(al_media.get("title"), title_lang)
-                poster = (al_media.get("coverImage") or {}).get("large") or ""
+                poster = best_cover(al_media.get("coverImage"))
                 is_movie = al_media.get("format") == "MOVIE"
                 total_eps = al_media.get("episodes") or total_eps
                 progress = item["anilist_item"].get("progress", 0)
@@ -112,7 +113,7 @@ def format_combined_page_metas(
                     name = get_kitsu_title(kitsu_anime, title_lang)
                 if not poster:
                     posters = kitsu_anime.get("posterImage") or {}
-                    poster = posters.get("large") or posters.get("original") or posters.get("medium") or posters.get("small") or ""
+                    poster = stable_image(posters, "large", "original", "medium", "small")
                 is_movie = is_movie or str(kitsu_anime.get("subtype") or "").lower() == "movie"
                 if total_eps == "?":
                     total_eps = kitsu_anime.get("episodeCount") or kitsu_airing.get("episodes") or total_eps
@@ -163,7 +164,7 @@ def format_combined_page_metas(
                 encoded_url = urllib.parse.quote_plus(poster)
                 badge_style = user.get("badge_style", "modern")
                 badge_type = "movie" if is_movie else "episode"
-                poster = f"{Config.PROTOCOL}://{Config.REDIRECT_URL}/{user_id}/poster/comb_{badge_id}_c_22.jpg?url={encoded_url}&badge=new&badge_type={badge_type}&tracker={badge_tracker}&style={badge_style}&v=hd_poster_v2"
+                poster = f"{Config.PROTOCOL}://{Config.REDIRECT_URL}/{user_id}/poster/comb_{badge_id}_c_22.jpg?url={encoded_url}&badge=new&badge_type={badge_type}&tracker={badge_tracker}&style={badge_style}&v=hd_poster_v3"
 
             mal_id = item.get("mal_id")
             anilist_id = item.get("anilist_id")

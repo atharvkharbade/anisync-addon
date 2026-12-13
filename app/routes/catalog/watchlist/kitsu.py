@@ -2,6 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 from quart import request
 
+from app.lib.anilist_covers import stable_image
 from app.api import kitsu as api
 from app.lib.log import get_logger
 from app.routes.catalog.formatting import filter_adult_catalog_metas, format_catalog_metas_async, get_kitsu_title
@@ -180,7 +181,7 @@ async def handle_kitsu_catalog(user, user_id, catalog_type, catalog_id, filters,
         kitsu_id = entry["kitsu_id"]
         anime = entry["anime"]
         posters = anime.get("posterImage") or {}
-        poster = posters.get("large") or posters.get("original") or posters.get("medium") or posters.get("small")
+        poster = stable_image(posters, "large", "original", "medium", "small")
         fields = extract_item_metadata_fields(entry, "kitsu")
         desc = (
             "Kitsu Favourites."

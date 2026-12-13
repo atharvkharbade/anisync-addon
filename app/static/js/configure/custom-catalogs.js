@@ -293,7 +293,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const ms = document.getElementById('cc-al-min-score')?.value || '';
             const rangeKind = alDateRange?.value || '';
             const rangeDays = alRangeDays?.value || '';
-            const formats = [...document.getElementById('cc-al-format').selectedOptions].map(option => option.value);
+            const formats = [...document.querySelectorAll('#cc-al-format input:checked')].map(input => input.value);
             if (st) p.status = st;
             if (ms) p.minScore = Number(ms);
             if (rangeKind) {

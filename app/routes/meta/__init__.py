@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 from quart import Blueprint, has_request_context, request
 
+from app.lib.anilist_covers import stable_image
 from app.lib.addon_url import meta_request_manifest_url
 from app.lib.episode_release import as_utc
 from app.lib.id_resolver import resolve, resolve_anilist_to_kitsu, resolve_mal_to_kitsu, resolve_simkl_to_kitsu
@@ -293,7 +294,10 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             and is_root_tvdb_entry(subtype, (anizp_data or {}).get("episodes") or {}, k_attrs)
         )
         need_tvdb_posters = (poster_prov == "tvdb") and bool(tvdb_entity_id)
-        need_tvdb_episodes = (not is_movie) and (metadata_language != "eng" or episodes_prov == "tvdb") and bool(tvdb_id)
+        anizp_has_episodes = bool((anizp_data or {}).get("episodes")) if isinstance(anizp_data, dict) else False
+        need_tvdb_episodes = (not is_movie) and bool(tvdb_id) and (
+            metadata_language != "eng" or episodes_prov == "tvdb" or not anizp_has_episodes
+        )
 
         async def _noop(default):
             return default
@@ -361,8 +365,9 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             else None
         )
         kitsu_trailer_id = valid_youtube_id(k_attrs.get("youtubeVideoId"))
+        kitsu_art_expiring = not stable_image(k_attrs.get("posterImage"), "original", "large", "medium")
         need_al_details = bool(anilist_id or mal_id) and (
-            cast_source == "anilist" or show_page_links or not kitsu_trailer_id
+            cast_source == "anilist" or show_page_links or not kitsu_trailer_id or kitsu_art_expiring
         )
         need_mal_cast = bool(mal_id) and cast_source == "mal"
         need_kitsu_cast = bool(kitsu_id) and cast_source == "kitsu"
@@ -479,6 +484,18 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
         else:
             tvdb_episodes = tvdb_eps_res if isinstance(tvdb_eps_res, list) else []
 
+        # ani.zip knows nothing about this entry: line its episodes up against TVDB as a last resort.
+        tvdb_title_plan = None
+        if tvdb_episodes and not anizp_has_episodes and not is_movie:
+            from app.services.tvdb_title_fallback import build_tvdb_title_plan
+
+            try:
+                tvdb_title_plan = await asyncio.wait_for(
+                    build_tvdb_title_plan(kitsu_id, k_attrs, tvdb_episodes), timeout=_budget(2.0)
+                )
+            except Exception as exc:
+                logger.warning("TVDB title fallback skipped for %s: %s", kitsu_id, type(exc).__name__)
+
         schedule_eligible = bool(
             Config.ANIMESCHEDULE_TOKEN and mal_id and (
                 k_status in {"current", "upcoming", "releasing", "unreleased", "not_yet_released"}
@@ -531,6 +548,7 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             tvdb_translation=tvdb_translation,
             tvdb_posters=tvdb_posters,
             tvdb_episodes=tvdb_episodes,
+            tvdb_title_plan=tvdb_title_plan,
         )
 
         # Apply user preferred Metadata Provider override (MAL / AniList with Kitsu fallback)

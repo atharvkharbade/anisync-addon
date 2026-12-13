@@ -30,6 +30,7 @@ def build_anilist_discovery_queries(cur_season: str, next_season: str, year: int
         romaji
       }
       coverImage {
+        extraLarge
         large
       }
       bannerImage

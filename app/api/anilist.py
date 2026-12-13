@@ -291,6 +291,7 @@ query ($userId: Int, $status: MediaListStatus, $chunk: Int) {
             native
           }
           coverImage {
+            extraLarge
             large
             medium
           }
@@ -315,6 +316,7 @@ query ($search: String, $limit: Int) {
         english
       }
       coverImage {
+        extraLarge
         large
         medium
       }

@@ -1,5 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
+from app.lib.anilist_covers import hd_cover_url
 from app.lib.log import get_logger
 
 from .connection import db, jikan_cache_collection
@@ -144,7 +145,7 @@ def get_al_cover(aid: str | int | None) -> str:
         col = db.get_collection("anilist_airing_cache")
         doc = col.find_one({"anilist_id": int(aid)})
         if doc and doc.get("coverImage"):
-            return str(doc["coverImage"])
+            return hd_cover_url(str(doc["coverImage"]))
     except Exception:
         pass
     return ""

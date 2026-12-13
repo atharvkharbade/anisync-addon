@@ -201,12 +201,16 @@
                             </div>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small fw-semibold" for="cc-al-format">Formats</label>
-                            <select multiple class="form-select as-select" id="cc-al-format" size="4">
+                            <span class="form-label small fw-semibold d-block" id="cc-al-format-label">Formats</span>
+                            <div class="as-chip-group cc-format-chips" id="cc-al-format" role="group" aria-labelledby="cc-al-format-label">
                                 {% for format in anilist_vocab.formats %}
-                                <option value="{{ format }}">{{ format | replace('_', ' ') }}</option>
+                                <label class="as-chip">
+                                    <input type="checkbox" value="{{ format }}">
+                                    <span>{{ format | replace('_', ' ') | title | replace('Tv', 'TV') | replace('Ova', 'OVA') | replace('Ona', 'ONA') }}</span>
+                                </label>
                                 {% endfor %}
-                            </select>
+                            </div>
+                            <div class="form-text">Leave all off to include every format.</div>
                         </div>
                     </div>
 

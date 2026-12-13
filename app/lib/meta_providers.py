@@ -3,6 +3,7 @@ import contextvars
 from collections import defaultdict
 from urllib.parse import urlsplit
 
+from app.lib.anilist_covers import stable_image
 from app.lib.art_patterns import entry_art_season, fill_art_pattern, tmdb_from_mapping
 from app.lib.languages import normalize_metadata_language
 
@@ -63,7 +64,41 @@ def get_effective_metadata_language(user: dict | None) -> str:
     return normalize_metadata_language(user.get("metadata_language") if user else None)
 
 
+_POSTER_SOURCES = ("anilist", "kitsu", "mal", "tvdb")
+
+
+def _artwork_override(user: dict | None, key: str, pref: str) -> str | None:
+    """An explicit Artwork sources pick, or None to follow the Metadata provider.
+
+    Older saves (no ``artwork_sources_independent``) only meant anything on Custom, so on the
+    presets they are treated as "follow" rather than suddenly switching people's artwork.
+    """
+    if not user:
+        return None
+    val = (user.get(key) or "").strip().lower()
+    if not val or val == "auto":
+        return None
+    if pref != "custom" and not user.get("artwork_sources_independent"):
+        return None
+    if key == "meta_poster_provider":
+        return val if val in _POSTER_SOURCES else None
+    return normalize_backdrop_pref(val)
+
+
 def get_effective_meta_providers(user: dict | None) -> dict:
+    providers = _bundle_meta_providers(user)
+    pref = (user.get("metadata_provider", "kitsu") or "kitsu").strip().lower() if user else "kitsu"
+    if pref != "custom":
+        poster = _artwork_override(user, "meta_poster_provider", pref)
+        backdrop = _artwork_override(user, "meta_backdrop_provider", pref)
+        if poster:
+            providers["poster"] = poster
+        if backdrop:
+            providers["backdrop"] = backdrop
+    return providers
+
+
+def _bundle_meta_providers(user: dict | None) -> dict:
     pref = (user.get("metadata_provider", "kitsu") or "kitsu").strip().lower() if user else "kitsu"
     language = get_effective_metadata_language(user)
     if pref == "custom":
@@ -250,7 +285,7 @@ def _cached_kitsu_cover(data: dict) -> str | None:
     attributes = payload.get("attributes") if isinstance(payload, dict) else None
     cover = attributes.get("coverImage") if isinstance(attributes, dict) else None
     if isinstance(cover, dict):
-        return cover.get("original") or cover.get("large") or cover.get("medium")
+        return stable_image(cover, "original", "large", "medium") or None
     return None
 
 

@@ -10,6 +10,7 @@ import secrets
 import httpx
 from quart import request
 
+from app.lib.anilist_covers import stable_image
 from app.api import anilist as anilist_api
 from app.api import mal as mal_api
 from app.api import mdblist as mdblist_api
@@ -695,7 +696,7 @@ async def _mdblist_preview_posters(metas: list[dict], hide_adult: bool) -> list[
             if hide_adult and is_nsfw_meta(attributes):
                 return ""
             posters = attributes.get("posterImage") or {}
-            return posters.get("large") or posters.get("original") or posters.get("medium") or ""
+            return stable_image(posters, "large", "original", "medium")
         return ""
 
     try:
@@ -855,6 +856,9 @@ async def preview_custom_catalog(user: dict, payload: dict) -> tuple[dict, int]:
         message = "No matching anime titles found."
     else:
         message = f"Found {len(visible)} anime titles."
+    if posters and len(posters) < len(visible):
+        # The strip is only a sample; say so, or "100 titles" next to 8 posters reads like a bug.
+        message = f"{message.rstrip('.')}. Here are the first {len(posters)}."
 
     return {
         "ok": True,

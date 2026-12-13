@@ -4,10 +4,36 @@ import html
 import re
 import urllib.parse
 
+from app.lib.anilist_covers import is_expiring_url
 from app.lib.log import get_logger
 
 logger = get_logger("catalog")
 
+
+
+def _replace_expiring_poster(m_copy: dict, get_al_cover) -> None:
+    """Swap an empty or 15-minute signed Kitsu poster (also inside a badge URL) for a lasting one."""
+    poster = m_copy.get("poster") or ""
+    inner = poster
+    if "/poster/" in poster and "url=" in poster:
+        inner = urllib.parse.parse_qs(urllib.parse.urlparse(poster).query).get("url", [""])[0]
+    if inner and not is_expiring_url(inner):
+        return
+    fallback = next(
+        (u for u in (m_copy.get("poster_al"), m_copy.get("poster_mal")) if u and not is_expiring_url(u)),
+        "",
+    ) or (get_al_cover(m_copy.get("anilist_id")) if m_copy.get("anilist_id") else "")
+    if not fallback:
+        if is_expiring_url(inner):
+            m_copy["poster"] = ""
+        return
+    if inner is not poster:
+        parsed = urllib.parse.urlparse(poster)
+        params = {k: v[0] for k, v in urllib.parse.parse_qs(parsed.query).items()}
+        params["url"] = fallback
+        m_copy["poster"] = f"{parsed.scheme}://{parsed.netloc}{parsed.path}?{urllib.parse.urlencode(params)}"
+    else:
+        m_copy["poster"] = fallback
 
 def _parse_stremio_filters(extras: str) -> dict:
     if not extras:
@@ -543,6 +569,8 @@ def format_catalog_metas(metas_list: list, user: dict, catalog_type: str, catalo
                         m_copy["poster"] = new_poster
                 else:
                     m_copy["poster"] = new_poster
+
+        _replace_expiring_poster(m_copy, get_al_cover)
 
         current_poster = m_copy.get("poster") or ""
         clean_poster = current_poster

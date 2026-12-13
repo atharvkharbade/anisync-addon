@@ -95,7 +95,8 @@ _PREFERENCE_FIELDS = (
     "spoiler_protection",
     "excluded_genres", "excluded_tags", "excluded_keywords",
     "title_language", "metadata_language", "metadata_provider", "meta_synopsis_provider", "meta_episodes_provider",
-    "meta_poster_provider", "meta_backdrop_provider", "meta_artwork_provider", "meta_airing_provider", "cast_source",
+    "meta_poster_provider", "meta_backdrop_provider", "artwork_sources_independent", "meta_artwork_provider",
+    "meta_airing_provider", "cast_source",
     "show_page_links",
     "rec_item_slots", "rec_theme_rows", "enable_recommendations", "recommendations_filter_watched",
     "enable_ai_recommendations",
@@ -516,12 +517,16 @@ async def handle_configure_form(loaded_user: dict, form):
         user["meta_episodes_provider"] = prov if prov in ("anizp", "kitsu", "mal", "tvdb") else "anizp"
 
     if "meta_poster_provider" in form:
-        prov = (form.get("meta_poster_provider") or "anilist").strip().lower()
-        user["meta_poster_provider"] = prov if prov in ("anilist", "kitsu", "mal", "tvdb") else "anilist"
+        prov = (form.get("meta_poster_provider") or "auto").strip().lower()
+        user["meta_poster_provider"] = prov if prov in ("auto", "anilist", "kitsu", "mal", "tvdb") else "auto"
+        # Saved from the form that offers "Same as Metadata provider", so a concrete pick is a real override.
+        user["artwork_sources_independent"] = True
 
     if "meta_backdrop_provider" in form:
         from app.lib.meta_providers import normalize_backdrop_pref
-        user["meta_backdrop_provider"] = normalize_backdrop_pref(form.get("meta_backdrop_provider"))
+        raw_backdrop = (form.get("meta_backdrop_provider") or "auto").strip().lower()
+        user["meta_backdrop_provider"] = "auto" if raw_backdrop == "auto" else normalize_backdrop_pref(raw_backdrop)
+        user["artwork_sources_independent"] = True
 
     if "meta_artwork_provider" in form:
         user["meta_artwork_provider"] = form.get("meta_artwork_provider", "anilist").lower()

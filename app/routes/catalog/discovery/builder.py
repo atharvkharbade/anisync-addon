@@ -2,6 +2,7 @@ import asyncio
 import datetime
 import re
 
+from app.lib.anilist_covers import best_cover, is_expiring_url, stable_image
 from app.api import anilist as anilist_api
 from app.lib.id_resolver import bulk_resolve_to_kitsu, kitsu_id_from_kitsu_mappings
 from app.lib.id_resolver.resolvers import gather_within
@@ -312,7 +313,7 @@ async def update_discovery_catalogs_cache() -> dict:
                     "type": stremio_type,
                     "name": canonical,
                     "title_obj": t_obj,
-                    "poster": (m.get("coverImage") or {}).get("large") or "",
+                    "poster": best_cover(m.get("coverImage")),
                     "background": m.get("bannerImage"),
                     "kitsu_id": kitsu_id,
                     "mal_id": mal_id,
@@ -412,10 +413,10 @@ async def update_discovery_catalogs_cache() -> dict:
             canonical = titles.get("en") or titles.get("en_jp") or attrs.get("canonicalTitle") or "Unknown"
 
             poster_obj = attrs.get("posterImage") or {}
-            poster = poster_obj.get("large") or poster_obj.get("medium") or poster_obj.get("original") or ""
+            poster = stable_image(poster_obj, "large", "medium", "original")
 
             cover_obj = attrs.get("coverImage") or {}
-            cover = cover_obj.get("large") or cover_obj.get("original") or cover_obj.get("small") or None
+            cover = stable_image(cover_obj, "large", "original", "small") or None
 
             subtype = (attrs.get("subtype") or "tv").lower()
             stremio_type = "movie" if subtype == "movie" else "series"
@@ -432,6 +433,7 @@ async def update_discovery_catalogs_cache() -> dict:
                     "poster": poster,
                     "background": cover,
                     "_kitsu_banner": cover,
+                    "_kitsu_art_expired": not poster and is_expiring_url(str(poster_obj.get("large") or poster_obj.get("original") or "")),
                     "kitsu_id": k_id,
                     "mal_id": None,
                     "anilist_id": None,
@@ -588,6 +590,11 @@ async def update_discovery_catalogs_cache() -> dict:
         if source:
             doc_payload["source"] = source
         discovery_col.update_one(query_filter, {"$set": doc_payload}, upsert=True)
+
+    from app.services.kitsu_art import fill_missing_posters
+
+    for cat_metas in result_metas.values():
+        await fill_missing_posters(cat_metas)
 
     # Save all discovery catalogs and sub-genre lists to database cache
     for cat_key, cat_metas in result_metas.items():

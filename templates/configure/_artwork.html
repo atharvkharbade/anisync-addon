@@ -276,18 +276,24 @@
 
     <details class="as-advanced as-options-card">
         <summary>Artwork sources</summary>
-        {{ select_row('meta_poster_provider', 'Base poster source', 'Catalog cards, search results and cover posters.', user.get('meta_poster_provider', 'anilist'), [
+        {# Before artwork_sources_independent existed these only applied on Custom, so older non-Custom saves mean "follow". #}
+        {% set art_follows = not user.get('artwork_sources_independent') and user.get('metadata_provider', 'kitsu') != 'custom' %}
+        {% set cur_poster = 'auto' if art_follows else (user.get('meta_poster_provider') or 'auto')|lower %}
+        {% if cur_poster not in ['auto', 'kitsu', 'anilist', 'mal', 'tvdb'] %}{% set cur_poster = 'auto' %}{% endif %}
+        {{ select_row('meta_poster_provider', 'Base poster source', 'Catalog cards, search results and cover posters.', cur_poster, [
+            ('auto', 'Match Metadata'),
             ('kitsu', 'Kitsu'),
             ('anilist', 'AniList'),
             ('mal', 'MyAnimeList'),
             ('tvdb', 'TheTVDB')
         ]) }}
         {# Legacy "anilist" maps to TheTVDB, "fanart" maps to Cinemeta #}
-        {% set cur_backdrop = (user.get('meta_backdrop_provider') or 'cinemeta')|lower %}
+        {% set cur_backdrop = 'auto' if art_follows else (user.get('meta_backdrop_provider') or 'auto')|lower %}
         {% if cur_backdrop == 'anilist' %}{% set cur_backdrop = 'tvdb' %}{% endif %}
-        {% if cur_backdrop in ['fanart', ''] %}{% set cur_backdrop = 'cinemeta' %}{% endif %}
-        {% if cur_backdrop not in ['cinemeta', 'tvdb', 'kitsu', 'fanarttv'] %}{% set cur_backdrop = 'cinemeta' %}{% endif %}
+        {% if cur_backdrop == 'fanart' %}{% set cur_backdrop = 'cinemeta' %}{% endif %}
+        {% if cur_backdrop not in ['auto', 'cinemeta', 'tvdb', 'kitsu', 'fanarttv'] %}{% set cur_backdrop = 'auto' %}{% endif %}
         {{ select_row('meta_backdrop_provider', 'Backdrops', 'Background wallpapers on detail pages.', cur_backdrop, [
+            ('auto', 'Match Metadata'),
             ('cinemeta', 'Cinemeta'),
             ('fanarttv', 'Fanart.tv'),
             ('tvdb', 'TheTVDB'),

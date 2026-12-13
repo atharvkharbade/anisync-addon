@@ -4,6 +4,7 @@ import re
 
 import httpx
 
+from app.lib.anilist_covers import best_cover
 from app.api import anilist as anilist_api
 from app.api import jikan as jikan_api
 from app.lib.log import get_logger
@@ -24,6 +25,11 @@ query ($id: Int, $idMal: Int) {
     id
     status
     genres
+    coverImage {
+      extraLarge
+      large
+    }
+    bannerImage
     trailer {
       id
       site
@@ -110,6 +116,8 @@ def _empty_details(*, degraded: bool = False) -> dict:
         "staff": [],
         "characters": [],
         "trailer": None,
+        "cover": "",
+        "banner": "",
     }
     if degraded:
         out["degraded"] = True
@@ -218,6 +226,9 @@ def _parse_anilist_media(media: dict) -> dict:
         "staff": staff,
         "characters": characters,
         "trailer": trailer_id,
+        # Fallback art for Kitsu entries whose images come as short-lived signed links.
+        "cover": best_cover(media.get("coverImage")),
+        "banner": (media.get("bannerImage") or "").strip(),
     }
 
 
@@ -271,7 +282,8 @@ async def get_show_details(anilist_id: int | str | None, mal_id: int | str | Non
         return _empty_details()
 
     cached = _read_cache(cache_key)
-    if isinstance(cached, dict):
+    # Rows cached before cover/banner were added are refetched once so the art fallback has data.
+    if isinstance(cached, dict) and "cover" in cached:
         return dict(cached)
 
     from app.routes.meta.fetchers import _get_or_start_task
