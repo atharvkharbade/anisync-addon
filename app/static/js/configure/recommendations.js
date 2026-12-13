@@ -1,19 +1,36 @@
 document.addEventListener('DOMContentLoaded', () => {
-    for (const input of document.querySelectorAll('#rec_item_slots, #rec_theme_rows')) {
+    for (const input of document.querySelectorAll('#rec_item_slots, #rec_theme_rows, #tracking_events_threshold')) {
         const stepper = input.closest('.as-stepper');
         if (!stepper) continue;
         const decrease = stepper.querySelector('[data-rec-step="-1"]');
         const increase = stepper.querySelector('[data-rec-step="1"]');
+        const stepSize = Math.max(1, Number(stepper.dataset.stepSize) || 1);
         const syncStepper = () => {
-            decrease.disabled = input.valueAsNumber <= Number(input.min);
-            increase.disabled = input.valueAsNumber >= Number(input.max);
+            const locked = input.disabled || input.readOnly;
+            const min = Number(input.min);
+            const max = Number(input.max);
+            const val = input.valueAsNumber;
+            decrease.disabled = locked || (!Number.isNaN(min) && val <= min);
+            increase.disabled = locked || (!Number.isNaN(max) && val >= max);
         };
 
         stepper.addEventListener('click', event => {
-            const step = event.target.closest('[data-rec-step]')?.dataset.recStep;
-            if (!step) return;
-            if (step === '1') input.stepUp();
-            else input.stepDown();
+            const dir = Number(event.target.closest('[data-rec-step]')?.dataset.recStep);
+            if (!dir || input.disabled || input.readOnly) return;
+            if (stepSize === 1) {
+                if (dir > 0) input.stepUp();
+                else input.stepDown();
+            } else {
+                const min = Number(input.min);
+                const max = Number(input.max);
+                const cur = Number.isFinite(input.valueAsNumber) ? input.valueAsNumber : (Number(input.defaultValue) || min || 0);
+                let next = dir > 0
+                    ? (Math.floor(cur / stepSize) + 1) * stepSize
+                    : (Math.ceil(cur / stepSize) - 1) * stepSize;
+                if (Number.isFinite(min)) next = Math.max(min, next);
+                if (Number.isFinite(max)) next = Math.min(max, next);
+                input.value = String(next);
+            }
             input.dispatchEvent(new Event('input', {bubbles: true}));
         });
         input.addEventListener('input', syncStepper);

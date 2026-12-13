@@ -10,17 +10,29 @@
     {% endif %}
     <div class="as-card as-options-card" id="playback-events-card">
         <h2>Playback events</h2>
-        {{ preference_switch('tracking_events_enabled', 'Use playback events', 'Let supported apps tell AniSync how far you watched.', user.get('tracking_events_enabled', false)) }}
+        {{ preference_switch('tracking_events_enabled', 'Enable playback events', 'Auto-track episode progress directly from Stremio or Nuvio.', user.get('tracking_events_enabled', false)) }}
         <p class="as-row-help" id="playback-events-availability" hidden>Enable progress sync for a tracker in Accounts to use playback events.</p>
-        {% call field_row('tracking_events_threshold', 'Watched threshold', 'Count an episode as watched after this much of it.') %}
-        <div class="as-number-unit">
-            <input class="form-control as-input" type="number" id="tracking_events_threshold" name="tracking_events_threshold"
-                   min="50" max="95" step="1" value="{{ user.get('tracking_events_threshold', 80) }}">
-            <span aria-hidden="true">%</span>
+        {% call field_row('tracking_events_threshold', 'Watched threshold', 'Progress to count as watched.', row_class='as-tracking-threshold') %}
+        <div class="as-stepper as-stepper--unit" data-step-size="5">
+            <button type="button" class="as-btn as-icon-btn" data-rec-step="-1" aria-label="Decrease watched threshold">−</button>
+            <span class="as-stepper-value">
+                <input class="form-control as-input" type="number" id="tracking_events_threshold" name="tracking_events_threshold"
+                       min="50" max="95" step="1" value="{{ user.get('tracking_events_threshold', 80) }}">
+                <span class="as-stepper-unit" aria-hidden="true">%</span>
+            </span>
+            <button type="button" class="as-btn as-icon-btn" data-rec-step="1" aria-label="Increase watched threshold">+</button>
         </div>
         {% endcall %}
-        <p class="as-row-help as-card-foot">Works with Stremio 5 and Stremio on Android mobile and Android TV. After enabling playback events, reinstall AniSync in Stremio and allow it to share playback data.</p>
-        <p class="as-row-help">Nuvio added playback events in Android mobile beta 1.1.0-beta.1 and Android TV beta 1.2.0-beta.2. Stable mobile 1.0.1 and TV 1.1.1 don’t send playback events.</p>
+        <div class="as-tracking-apps" aria-label="Supported apps for playback events">
+            <div class="as-tracking-app-row">
+                <img src="{{ static_asset('img/stremio.png') }}" width="18" height="18" alt="">
+                <span><strong>Stremio:</strong> Supported on most builds (reinstall AniSync and allow playback data).</span>
+            </div>
+            <div class="as-tracking-app-row">
+                <img src="{{ static_asset('img/nuvio.png') }}" width="18" height="18" alt="">
+                <span><strong>Nuvio:</strong> Currently supported only in beta builds.</span>
+            </div>
+        </div>
     </div>
     <details class="as-advanced">
         <summary>Advanced</summary>

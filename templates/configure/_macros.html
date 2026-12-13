@@ -32,8 +32,8 @@
 </div>
 {%- endmacro %}
 
-{% macro field_row(id, title, help, note=none) -%}
-<div class="as-row as-field-row">
+{% macro field_row(id, title, help, note=none, row_class='') -%}
+<div class="as-row as-field-row{% if row_class %} {{ row_class }}{% endif %}">
     <label for="{{ id }}" class="as-field-label">
         <strong>{{ title }}</strong>
         {% if help %}<span class="as-row-help d-block">{{ help }}</span>{% endif %}

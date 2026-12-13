@@ -112,7 +112,7 @@ body :is(.form-select, .as-select, .as-custom-select-trigger):focus-visible,
 }
 
 /* Grouped fields draw the outline around the whole input. Their buttons focus separately. */
-body :is(.as-preview-search, .as-password-field, .gemini-input-wrapper) input:focus,
+body :is(.as-preview-search, .as-password-field, .gemini-input-wrapper, .as-stepper) input:focus,
 body .as-chip input:focus-visible,
 body .as-setup-card input[type="radio"]:focus-visible {
     outline: none !important;
@@ -2181,10 +2181,7 @@ body:has(.as-privacy) .navbar :is(.navbar-brand, .as-btn) {
     display: none;
 }
 
-#tab-tracking #tracking_events_threshold {
-    width: 4.25rem;
-    max-width: 4.25rem;
-}
+/* Tracking threshold uses the unified .as-stepper control instead of fixed standalone input width. */
 
 .as-header {
     display: flex;
@@ -4962,12 +4959,13 @@ body .as-number-unit .as-input::-webkit-outer-spin-button {
 }
 .as-number-unit span { color: var(--as-muted-fg); font-weight: 600; }
 @container (max-width: 34rem) {
-    .as-field-row { flex-direction: column; align-items: stretch; gap: .5rem; }
-    .as-field-control { width: 100%; }
-    .as-field-control:has(.as-stepper) { width: 100%; justify-content: flex-start; }
-    #tab-recommendations .as-field-control:has(.as-stepper) { padding-left: calc(34px + .75rem); }
+    .as-field-row:not(:has(.as-stepper)) { flex-direction: column; align-items: stretch; gap: .5rem; }
+    .as-field-row:not(:has(.as-stepper)) > .as-field-control { width: 100%; }
+    .as-field-row:has(.as-stepper) { flex-direction: row; align-items: center; gap: .65rem; }
+    .as-field-row:has(.as-stepper) > .as-field-label { flex: 1 1 0%; min-width: 0; }
+    .as-field-row:has(.as-stepper) > .as-field-control { width: auto; flex: 0 0 auto; justify-content: flex-end; }
     .as-search-subrow-control { justify-content: flex-start; }
-    .as-field-control .as-stepper, .as-number-unit { justify-content: flex-start; }
+    .as-number-unit { justify-content: flex-start; }
     #tab-recommendations .as-rec-genre-head { flex-direction: column; align-items: stretch; gap: .6rem; }
     #tab-recommendations .as-rec-seg { width: 100%; }
     #tab-recommendations .as-chip span { min-height: 36px; padding: .3rem .75rem; }
@@ -5169,26 +5167,7 @@ body .as-exclusion-trigger {
     text-transform: uppercase;
     color: var(--as-muted-fg);
 }
-.as-rec-row-head {
-    display: flex;
-    align-items: flex-start;
-    gap: .75rem;
-}
-.as-rec-icon {
-    flex: 0 0 auto;
-    width: 34px;
-    height: 34px;
-    margin-top: .1rem;
-    border-radius: 9px;
-    background: var(--as-muted);
-    border: 1px solid var(--as-hairline);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 0.85rem;
-    color: var(--as-muted-fg);
-}
-#tab-recommendations .as-stepper {
+:is(#tab-recommendations, #tab-tracking) .as-stepper {
     display: inline-flex;
     align-items: center;
     gap: 0;
@@ -5196,8 +5175,16 @@ body .as-exclusion-trigger {
     border: 1px solid var(--as-hairline);
     border-radius: 12px;
     overflow: hidden;
+    transition: border-color .15s ease;
 }
-#tab-recommendations .as-stepper [data-rec-step] {
+:is(#tab-recommendations, #tab-tracking) .as-stepper:has(input:focus) {
+    border-color: rgba(255, 255, 255, 0.3);
+    background: rgba(255, 255, 255, 0.055);
+}
+:is(#tab-recommendations, #tab-tracking) .as-stepper [data-rec-step]:focus-visible {
+    outline-offset: -3px;
+}
+:is(#tab-recommendations, #tab-tracking) .as-stepper [data-rec-step] {
     width: 38px;
     min-width: 38px;
     min-height: 38px;
@@ -5209,14 +5196,14 @@ body .as-exclusion-trigger {
     color: var(--as-fg);
     font-size: 1rem;
 }
-#tab-recommendations .as-stepper [data-rec-step]:hover:not(:disabled) {
+:is(#tab-recommendations, #tab-tracking) .as-stepper [data-rec-step]:hover:not(:disabled) {
     background: rgba(255, 255, 255, 0.08);
 }
-#tab-recommendations .as-stepper [data-rec-step]:disabled {
+:is(#tab-recommendations, #tab-tracking) .as-stepper [data-rec-step]:disabled {
     opacity: .35;
     cursor: default;
 }
-#tab-recommendations .as-stepper .as-input {
+:is(#tab-recommendations, #tab-tracking) .as-stepper .as-input {
     width: 2.75rem;
     min-height: 38px;
     height: 38px;
@@ -5227,6 +5214,85 @@ body .as-exclusion-trigger {
     background: rgba(255, 255, 255, 0.03);
     font-weight: 600;
     font-size: var(--as-text-sm);
+}
+.as-stepper-value {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .1rem;
+    height: 38px;
+    padding-inline: .55rem;
+    border-inline: 1px solid var(--as-hairline);
+    background: rgba(255, 255, 255, 0.03);
+}
+:is(#tab-recommendations, #tab-tracking) .as-stepper--unit .as-stepper-value .as-input {
+    width: 2.1ch;
+    min-width: 2.1ch;
+    border-inline: 0;
+    background: transparent;
+    text-align: right;
+    box-shadow: none;
+}
+.as-stepper-unit {
+    color: var(--as-muted-fg);
+    font-size: var(--as-text-xs);
+    font-weight: 600;
+    user-select: none;
+}
+@container (max-width: 34rem) {
+    :is(#tab-recommendations, #tab-tracking) .as-stepper [data-rec-step] {
+        width: 32px;
+        min-width: 32px;
+        min-height: 36px;
+        height: 36px;
+    }
+    :is(#tab-recommendations, #tab-tracking) .as-stepper .as-input,
+    :is(#tab-recommendations, #tab-tracking) .as-stepper-value {
+        min-height: 36px;
+        height: 36px;
+    }
+    :is(#tab-recommendations, #tab-tracking) .as-stepper .as-input {
+        width: 2.3rem;
+    }
+    :is(#tab-recommendations, #tab-tracking) .as-stepper--unit .as-stepper-value {
+        padding-inline: .4rem;
+    }
+    :is(#tab-recommendations, #tab-tracking) .as-stepper--unit .as-stepper-value .as-input {
+        width: 2.1ch;
+    }
+}
+.as-tracking-threshold {
+    transition: opacity .15s ease;
+}
+#playback-events-card:has(#tracking_events_enabled:not(:checked)) .as-tracking-threshold {
+    opacity: .48;
+}
+.as-tracking-apps {
+    display: flex;
+    flex-direction: column;
+    gap: .5rem;
+    margin-top: .25rem;
+    padding: .7rem .85rem;
+    border-radius: 12px;
+    background: var(--as-muted);
+    border: 1px solid var(--as-hairline);
+    font-size: var(--as-text-xs);
+    color: var(--as-muted-fg);
+    line-height: 1.45;
+}
+.as-tracking-app-row {
+    display: flex;
+    align-items: flex-start;
+    gap: .55rem;
+}
+.as-tracking-app-row img {
+    flex: 0 0 auto;
+    margin-top: .12rem;
+    border-radius: 4px;
+}
+.as-tracking-app-row strong {
+    color: var(--as-fg);
+    font-weight: 600;
 }
 .as-aux-note { margin: .25rem .25rem 1rem; }
 /* Bootstrap floats legends and clears only the next sibling; a hidden input there left the

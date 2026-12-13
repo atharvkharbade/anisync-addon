@@ -1,34 +1,10 @@
-{% from "configure/_macros.html" import preference_switch %}
+{% from "configure/_macros.html" import preference_switch, field_row %}
 {% macro rec_stepper(id, min_val, max_val, val, dec_label, inc_label, req=false) -%}
 <div class="as-stepper">
     <button type="button" class="as-btn as-icon-btn" data-rec-step="-1" aria-label="{{ dec_label }}">−</button>
     <input type="number" id="{{ id }}" name="{{ id }}" min="{{ min_val }}" max="{{ max_val }}"{% if req %} required{% endif %}
            value="{{ val }}" class="form-control as-input">
     <button type="button" class="as-btn as-icon-btn" data-rec-step="1" aria-label="{{ inc_label }}">+</button>
-</div>
-{%- endmacro %}
-{% macro rec_field_row(id, icon, title, help) -%}
-<div class="as-row as-field-row">
-    <label for="{{ id }}" class="as-field-label as-rec-row-head">
-        <span class="as-rec-icon" aria-hidden="true"><i class="{{ icon }}"></i></span>
-        <span>
-            <strong>{{ title }}</strong>
-            <span class="as-row-help d-block">{{ help }}</span>
-        </span>
-    </label>
-    <div class="as-field-control">{{ caller() }}</div>
-</div>
-{%- endmacro %}
-{% macro rec_switch_row(id, icon, title, help, checked) -%}
-<div class="as-row form-check form-switch">
-    <label for="{{ id }}" class="form-check-label as-rec-row-head">
-        <span class="as-rec-icon" aria-hidden="true"><i class="{{ icon }}"></i></span>
-        <span>
-            <strong>{{ title }}</strong>
-            <span class="as-row-help d-block">{{ help }}</span>
-        </span>
-    </label>
-    <input class="form-check-input as-switch" type="checkbox" role="switch" id="{{ id }}"{% if checked %} checked{% endif %}>
 </div>
 {%- endmacro %}
 
@@ -46,37 +22,34 @@
             <div class="as-rec-group">
                 <p class="as-rec-subhead">Recommendation rows</p>
                 {% if rec_live_names %}
-                    {% call rec_field_row('rec_item_slots', 'fa-solid fa-clock-rotate-left', 'Because you watched', 'Rows named after shows you recently loved or finished.') %}
+                    {% call field_row('rec_item_slots', 'Because you watched', 'Rows named after shows you recently loved or finished.') %}
                         {{ rec_stepper('rec_item_slots', 1, 3, user.get('rec_item_slots', 2), 'Fewer recommendation rows', 'More recommendation rows') }}
                     {% endcall %}
                 {% else %}
                 <div class="as-row">
-                    <div class="as-rec-row-head">
-                        <span class="as-rec-icon" aria-hidden="true"><i class="fa-solid fa-clock-rotate-left"></i></span>
-                        <div>
-                            <strong>More from your Watchlist</strong>
-                            <span class="as-row-help d-block">Daily picks based on shows you loved or finished. Link Stremio or Nuvio under Accounts to split into per-show rows.</span>
-                        </div>
+                    <div>
+                        <strong>More from your Watchlist</strong>
+                        <span class="as-row-help d-block">Daily picks based on shows you loved or finished. Link Stremio or Nuvio under Accounts to split into per-show rows.</span>
                     </div>
                 </div>
                 {% endif %}
 
                 {% if rec_live_names %}
-                    {% call rec_field_row('rec_theme_rows', 'fa-solid fa-tags', 'Theme rows', 'Rows built around genres and themes you enjoy.') %}
+                    {% call field_row('rec_theme_rows', 'Theme rows', 'Rows built around genres and themes you enjoy.') %}
                         {{ rec_stepper('rec_theme_rows', 0, 3, default_themes, 'Fewer theme rows', 'More theme rows', req=true) }}
                     {% endcall %}
                 {% else %}
                 {% set theme_row_enabled = default_themes > 0 and (user.get('catalogs') is none or 'anisync_theme' in user.get('catalogs', [])) %}
-                {{ rec_switch_row('enable_theme_row', 'fa-solid fa-tags', 'Theme Picks for You', 'Row built around themes from your taste. Link Stremio or Nuvio under Accounts to split into named theme rows.', theme_row_enabled) }}
+                {{ preference_switch('enable_theme_row', 'Theme Picks for You', 'Row built around themes from your taste. Link Stremio or Nuvio under Accounts to split into named theme rows.', theme_row_enabled) }}
                 <input type="hidden" id="rec_theme_rows" name="rec_theme_rows" value="{{ default_themes }}">
                 {% endif %}
 
-                {{ rec_switch_row('recommend-top-picks', 'fa-solid fa-ranking-star', 'Top Picks for You', 'A single row of anime ranked for your taste.', false) }}
+                {{ preference_switch('recommend-top-picks', 'Top Picks for You', 'A single row of anime ranked for your taste.', false) }}
             </div>
 
             <div class="as-rec-group">
                 <p class="as-rec-subhead">Filtering &amp; tuning</p>
-                {{ rec_switch_row('recommendations_filter_watched', 'fa-regular fa-eye-slash', 'Hide shows already on my lists', 'Keep titles from your tracker lists out of recommendations.', user.get('recommendations_filter_watched', true)) }}
+                {{ preference_switch('recommendations_filter_watched', 'Hide shows already on my lists', 'Keep titles from your tracker lists out of recommendations.', user.get('recommendations_filter_watched', true)) }}
 
                 <details class="as-advanced">
                     <summary>Advanced</summary>
