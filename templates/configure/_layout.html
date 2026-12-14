@@ -33,7 +33,7 @@
                 </h3>
                 <p class="as-row-help">
                     {% if user.get('is_guest') %}
-                    <span role="status">Preferences are limited in Guest Mode. {{ guest_settings_notice or "Connect a tracker to sign in to your settings." }}</span> A tracker, Stremio or Nuvio account also unlocks personalized recommendations.
+                    <span role="status">Preferences are limited in Guest Mode. {{ guest_settings_notice or "Connect a tracker to save your configuration." }}</span> A tracker, Stremio or Nuvio account also unlocks personalized recommendations.
                     {% else %}
                     Manage your tracking connections, catalogs, and addon preferences.
                     {% endif %}
@@ -60,9 +60,9 @@
     } %}
     <div class="as-shell" id="settings-shell">
         <aside class="as-sidebar" id="settings-menu">
-            <label for="settings-search" class="visually-hidden">Search settings</label>
+            <label for="settings-search" class="visually-hidden">Search config</label>
             <input class="form-control as-input mb-3" id="settings-search" type="search" autocomplete="off"
-                   placeholder="Search settings…" aria-controls="settings-search-results">
+                   placeholder="Search config…" aria-controls="settings-search-results">
             <ul class="as-search-results" id="settings-search-results" aria-label="Matching settings" hidden></ul>
             <p id="settings-search-status" class="as-row-help" role="status" hidden></p>
             <nav aria-label="Settings sections">
@@ -108,7 +108,7 @@
         </aside>
         <main class="as-content" id="settings-content">
             <div class="as-mobile-header">
-                <button type="button" class="as-btn as-back" id="settings-back">‹ Settings</button>
+                <button type="button" class="as-btn as-back" id="settings-back">‹ Config</button>
                 <h1 class="as-section-head" id="settings-heading" tabindex="-1">Accounts</h1>
             </div>
             <p class="as-section-desc" id="settings-description">{{ section_descriptions.accounts }}</p>

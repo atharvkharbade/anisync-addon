@@ -3,7 +3,7 @@
 RESTART_SIGN_IN = "Restart sign-in on the new AniSync site."
 LEGACY_BROWSER_WRITE = "Open the new AniSync site and try again."
 
-SIGN_IN_TITLE = "Sign in to change settings"
+SIGN_IN_TITLE = "Sign in to configure AniSync"
 SIGN_IN_ADDON_CONTINUES = "Your addon keeps working from this install link."
 SIGN_IN_PREVIOUS_TRACKER = "Connect the tracker you used before."
 SIGN_IN_TO_LINK = "Sign in first to connect another tracker."

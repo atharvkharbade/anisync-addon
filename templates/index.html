@@ -1,5 +1,7 @@
 {% extends 'base.html' %}
 
+{% block title %}Welcome | AniSync{% endblock %}
+
 {% block content %}
 <main class="as-landing">
     <div class="as-landing-grid">
@@ -80,6 +82,11 @@
             </div>
         </div>
     </div>
+    <p class="as-landing-about">
+        <a href="{{ url_for('ui.about_page') }}">
+            <i class="fa-solid fa-circle-info" aria-hidden="true"></i> About
+        </a>
+    </p>
 </main>
 
 {% include 'kitsu_dialog.html' %}

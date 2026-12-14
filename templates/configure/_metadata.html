@@ -75,9 +75,8 @@
             ('earliest', 'Earliest (JP or EN sub)')
         ]) }}
         {% endif %}
-        {% set source_note = ('<a href="' ~ url_for('ui.about_page') ~ '#credits" target="_blank" rel="noopener">Where this data comes from</a>')|safe %}
-        {{ preference_switch('show_filler_tags', 'Label filler episodes', 'Add [Filler] before filler episodes and [Mixed] before episodes that mix canon and filler.', user.get('show_filler_tags', false), note=source_note) }}
-        {{ preference_switch('show_recap_tags', 'Label recap episodes', 'Add [Recap] before recap episode titles.', user.get('show_recap_tags', false), note=source_note) }}
+        {{ preference_switch('show_filler_tags', 'Label filler episodes', 'Add [Filler] before filler episodes and [Mixed] before episodes that mix canon and filler.', user.get('show_filler_tags', false)) }}
+        {{ preference_switch('show_recap_tags', 'Label recap episodes', 'Add [Recap] before recap episode titles.', user.get('show_recap_tags', false)) }}
         {{ preference_switch('skip_filler_episodes', 'Hide filler episodes', 'Leave filler episodes out of the episode list.', user.get('skip_filler_episodes', false)) }}
         {{ preference_switch('skip_mixed_episodes', 'Hide mixed episodes', 'Leave out episodes that mix canon and filler.', user.get('skip_mixed_episodes', false)) }}
         {{ preference_switch('skip_recap_episodes', 'Hide recap episodes', 'Leave recap episodes out of the episode list.', user.get('skip_recap_episodes', false)) }}

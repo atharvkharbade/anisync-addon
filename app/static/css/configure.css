@@ -343,8 +343,8 @@ body .as-tracker-claim {
     padding: .15rem clamp(1rem, 3vw, 1.5rem);
 }
 
-.as-advanced.as-options-card[open],
-.as-section > .as-advanced[open] {
+.as-advanced.as-options-card[open]:not(.is-closing),
+.as-section > .as-advanced[open]:not(.is-closing) {
     padding-bottom: 1rem;
 }
 
@@ -832,13 +832,47 @@ body .modal-content :is(.modal-header, .modal-footer) {
     align-items: start;
 }
 
-/* The menu scrolls with the page; only Save and the reinstall card stay pinned. A sticky
-   menu taller than the window jumped whenever a section grew (opening Advanced, say). */
-.as-sidebar { align-self: stretch; }
-.as-sidebar-save {
+/* Sticky desktop sidebar bounded to viewport height so tabs stay reachable without
+   jumping when a section grows, and Save stays pinned at the bottom of the rail. */
+.as-sidebar {
     position: sticky;
     top: 1rem;
-    z-index: 1;
+    align-self: start;
+    max-height: calc(100dvh - 2rem);
+    display: flex;
+    flex-direction: column;
+}
+
+.as-sidebar > #settings-search,
+.as-sidebar > #settings-search-status {
+    flex-shrink: 0;
+}
+
+.as-sidebar > .as-search-results {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+}
+
+.as-sidebar > nav {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+}
+
+.as-sidebar > nav::-webkit-scrollbar,
+.as-sidebar > .as-search-results::-webkit-scrollbar {
+    display: none;
+}
+
+.as-sidebar-save {
+    flex-shrink: 0;
     background: var(--as-bg);
 }
 
@@ -949,7 +983,16 @@ body .modal-content :is(.modal-header, .modal-footer) {
         display: block;
     }
 
-    .as-sidebar { position: static; }
+    .as-sidebar {
+        position: static;
+        max-height: none;
+        display: block;
+    }
+
+    .as-sidebar > nav,
+    .as-sidebar > .as-search-results {
+        overflow-y: visible;
+    }
 
     .as-shell[data-mobile-menu="false"] .as-sidebar,
     .as-shell[data-mobile-menu="true"] .as-content,
@@ -990,10 +1033,6 @@ body .modal-content :is(.modal-header, .modal-footer) {
     /* Reserve the full bar height, including save status and reinstall notices. */
     html:has(.as-bottom-bar) {
         scroll-padding-bottom: var(--as-bottom-bar-height, calc(7rem + env(safe-area-inset-bottom)));
-    }
-
-    body:has(.as-bottom-bar) footer {
-        padding-bottom: calc(1rem + var(--as-bottom-bar-height, 7rem + env(safe-area-inset-bottom))) !important;
     }
 }
 
@@ -2316,12 +2355,31 @@ body .as-about-links a {
     cursor: pointer;
 }
 
+body:has(.as-signin) > .container {
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+}
+
 .as-signin {
     max-width: 30rem;
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    padding-block: 1.5rem max(1rem, env(safe-area-inset-bottom));
+}
+
+body:has(> .navbar) .as-signin {
+    min-height: calc(100dvh - 60px);
+}
+
+.as-signin .as-landing-about {
+    margin-top: 1.5rem;
 }
 
 .as-signin-card {
     text-align: center;
+    margin-block: auto;
+    padding: clamp(1.5rem, 4vw, 2rem);
 }
 
 .as-signin-card h1 {
@@ -2341,10 +2399,57 @@ body .as-about-links a {
     gap: .5rem;
 }
 
-.as-signin-methods .as-btn {
+body .as-signin-method,
+body .as-signin-card #playback-accounts .as-playback-trigger {
+    display: flex;
+    align-items: center;
+    gap: .65rem;
     width: 100%;
-    min-height: 44px;
-    justify-content: center;
+    min-height: 46px;
+    padding: .65rem 1rem;
+    border: 1px solid var(--as-hairline);
+    border-radius: 12px;
+    background: var(--as-muted);
+    color: var(--as-fg);
+    font-size: var(--as-text-sm);
+    font-weight: 600;
+    text-align: left;
+    text-decoration: none;
+    transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+body .as-signin-method:hover,
+body .as-signin-card #playback-accounts .as-playback-trigger:hover {
+    background: var(--as-hover);
+    border-color: var(--as-hairline-strong);
+    color: var(--as-fg);
+}
+
+.as-signin-method-icon,
+.as-signin-card #playback-accounts :is(.as-nuvio-icon, .as-stremio-icon, .as-playback-icon) {
+    width: 22px;
+    height: 22px;
+    object-fit: contain;
+    border-radius: 5px;
+    flex-shrink: 0;
+}
+
+.as-signin-card #playback-accounts {
+    border: 0;
+    background: transparent;
+    border-radius: 0;
+    overflow: visible;
+    display: grid;
+    gap: .5rem;
+    margin-bottom: 0 !important;
+}
+
+.as-signin-card #playback-accounts .as-playback-provider + .as-playback-provider {
+    border-top: 1px solid var(--as-hairline);
+}
+
+.as-signin-methods + #playback-accounts {
+    margin-top: .5rem;
 }
 
 .as-signin-card .as-playback-accounts,
@@ -2382,29 +2487,13 @@ body .as-configure .artwork-preview-panel {
     display: none !important;
 }
 
-body:has(.as-configure[data-setup-open]) > footer {
-    display: none;
-}
-
-.as-nav-group--about {
-    display: none;
-}
-
 a.as-nav-item {
     text-decoration: none;
 }
 
 @media (max-width: 767.98px) {
-    body:has(.as-configure) > footer {
-        display: none;
-    }
-
     .as-configure:not([data-setup-open]) {
         padding-bottom: calc(5.25rem + env(safe-area-inset-bottom));
-    }
-
-    .as-nav-group--about {
-        display: block;
     }
 }
 
@@ -4033,6 +4122,28 @@ body button.as-watched-drawer-close::after {
     order: 2;
 }
 
+.as-landing-about {
+    margin: 2rem 0 0;
+    text-align: center;
+}
+
+body .as-landing-about a {
+    display: inline-flex;
+    align-items: center;
+    gap: .45rem;
+    min-width: 0;
+    min-height: 0;
+    font-size: var(--as-text-sm);
+    font-weight: 500;
+    color: var(--as-muted-fg);
+    text-decoration: none;
+    transition: color 150ms ease;
+}
+
+body .as-landing-about a:hover {
+    color: var(--as-fg);
+}
+
 .as-landing .auth-card {
     padding: clamp(1rem, 4vw, 2rem);
     border-radius: 14px;
@@ -4227,19 +4338,16 @@ body button.as-watched-drawer-close::after {
     body:has(.as-landing) .container:not(.modal-dialog):not(footer .container) {
         max-width: min(80vw, 1750px) !important;
         width: 80vw !important;
-        padding-left: 0 !important;
-        padding-right: 0 !important;
+        padding: 0 !important;
     }
 
     .as-landing {
         max-width: 100% !important;
         width: 100% !important;
-        min-height: calc(100dvh - 120px);
+        min-height: 100dvh;
         display: flex;
         flex-direction: column;
-        justify-content: center;
-        padding-top: clamp(1rem, 2vh, 2.5rem) !important;
-        padding-bottom: clamp(1rem, 2vh, 2.5rem) !important;
+        padding: 1.5rem 0 1.25rem !important;
     }
 
     .as-landing-grid {
@@ -4253,6 +4361,11 @@ body button.as-watched-drawer-close::after {
         row-gap: 2.25rem;
         align-items: center;
         width: 100%;
+        margin-block: auto;
+    }
+
+    .as-landing-about {
+        margin-top: 1.5rem;
     }
 
     .as-landing-header {
@@ -5715,6 +5828,34 @@ body .as-exclusion-trigger {
 }
 
 @media (max-width: 575.98px) {
+    body .navbar .navbar-brand {
+        min-height: 36px;
+    }
+    body .navbar button.as-btn {
+        position: relative;
+        width: 36px;
+        height: 36px;
+        min-width: 36px;
+        min-height: 36px;
+        padding: 0;
+        justify-content: center;
+        border: 1px solid var(--as-hairline);
+        background: var(--as-muted);
+        border-radius: 10px;
+        color: var(--as-fg);
+        font-size: 0.92rem;
+    }
+    body .navbar button.as-btn::after {
+        content: "";
+        position: absolute;
+        inset: -4px;
+    }
+    body .navbar button.as-btn:hover,
+    body .navbar button.as-btn:active {
+        background: var(--as-hover);
+        border-color: var(--as-hairline-strong);
+        color: var(--as-fg);
+    }
     .as-catalog-card-head {
         flex-direction: column;
         align-items: stretch;

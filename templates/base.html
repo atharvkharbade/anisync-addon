@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <title>{% block title %}AniSync · Configuration{% endblock %}</title>
+    <title>{% block title %}Configuration | AniSync{% endblock %}</title>
     <meta name="description" content="An anime addon offering tracking, rich metadata, recommendations, and much more!">
     <meta name="apple-mobile-web-app-title" content="AniSync">
 
@@ -13,7 +13,7 @@
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" rel="stylesheet">
     <style>
-        body { background-color: var(--as-bg); color: #e0e0e0; min-height: 100vh; font-size: var(--as-text-base); line-height: 1.5; }
+        body { background-color: var(--as-bg); color: #e0e0e0; min-height: 100dvh; font-size: var(--as-text-base); line-height: 1.5; }
         .navbar-brand { font-weight: 700; letter-spacing: 0.03em; font-size: var(--as-text-lg); }
         .github-link { color: #a1a1aa; transition: color 0.2s ease, background-color 0.2s ease, border-color 0.2s ease; text-decoration: none; font-weight: 500; font-size: var(--as-text-sm); }
         .github-link:hover { color: var(--as-fg); }
@@ -212,28 +212,6 @@
     <div class="container pt-2 pt-sm-4 pb-2 {% if session.get('user') %}flash-wrap{% endif %}">
         {% block content %}{% endblock %}
     </div>
-
-    <footer class="text-center py-3 mt-2" style="border-top: 1px solid rgba(255, 255, 255, 0.08); color: #94a3b8;">
-        <div class="container d-flex flex-column align-items-center justify-content-center text-center">
-            <div class="d-flex justify-content-center align-items-center flex-wrap gap-3 w-100 text-center">
-                <a href="https://github.com/atharvkharbade/anisync-addon" target="_blank" rel="noopener noreferrer" class="github-link d-inline-flex align-items-center gap-2">
-                    <i class="fa-brands fa-github fs-6"></i> GitHub
-                </a>
-                <span aria-hidden="true" style="color: var(--as-subtle-fg); font-size: var(--as-text-xs);">•</span>
-                <button type="button" class="kofi-footer-link d-inline-flex align-items-center gap-2" data-bs-toggle="modal" data-bs-target="#supportModal">
-                    <i class="fa-solid fa-mug-hot fs-6" style="color: var(--as-muted-fg);"></i><span>Support</span>
-                </button>
-                <span aria-hidden="true" style="color: var(--as-subtle-fg); font-size: var(--as-text-xs);">•</span>
-                <a href="https://github.com/atharvkharbade/anisync-addon/issues" target="_blank" rel="noopener noreferrer" class="github-link d-inline-flex align-items-center gap-2">
-                    <i class="fa-solid fa-circle-exclamation fs-6"></i> Issues
-                </a>
-                <span aria-hidden="true" style="color: var(--as-subtle-fg); font-size: var(--as-text-xs);">•</span>
-                <a href="{{ url_for('ui.about_page') }}" class="github-link d-inline-flex align-items-center gap-2">
-                    <i class="fa-solid fa-circle-info fs-6"></i> About
-                </a>
-            </div>
-        </div>
-    </footer>
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
     <script>

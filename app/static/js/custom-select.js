@@ -526,25 +526,17 @@
 
         if (isClosing) {
             details._closing = true;
-            details.classList.add('is-closing');
             const startHeight = details.offsetHeight;
-            const cs = getComputedStyle(details);
-            const summaryStyle = getComputedStyle(summary);
-            const isFlushLast = details.matches('.as-card .as-advanced:last-child');
-            const summaryHeight = summary.getBoundingClientRect().height
-                - (isFlushLast ? parseFloat(summaryStyle.paddingBottom) || 0 : 0);
-            const chromeHeight =
-                summaryHeight +
-                parseFloat(cs.paddingTop) +
-                parseFloat(cs.paddingBottom) +
-                parseFloat(cs.borderTopWidth) +
-                parseFloat(cs.borderBottomWidth);
+            details.open = false;
+            const endHeight = details.offsetHeight;
+            details.open = true;
+            details.classList.add('is-closing');
             details.style.overflow = 'hidden';
             contentEls.forEach((el) => {
                 el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150, easing: 'ease-out', fill: 'forwards' });
             });
             const anim = details.animate(
-                [{ height: startHeight + 'px' }, { height: Math.max(0, chromeHeight) + 'px' }],
+                [{ height: startHeight + 'px' }, { height: Math.max(0, endHeight) + 'px' }],
                 { duration: 220, easing: ACCORDION_EASING }
             );
             details._anim = anim;
