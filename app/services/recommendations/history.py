@@ -20,7 +20,9 @@ logger = get_logger("recs")
 ID_FIELDS = ("mal_id", "anilist_id", "kitsu_id", "simkl_id")
 MIN_DATE = datetime.min.replace(tzinfo=UTC)
 MAL_PAGE_SIZE = 1000
-MAL_FETCH_CAP = 3000
+# Only a guard against a paging loop; real lists end long before. A cap below a list's size marks
+# history incomplete, which blocks new theme rows and slot rotation for that user.
+MAL_FETCH_CAP = 50000
 
 
 class HistoryShows(dict):

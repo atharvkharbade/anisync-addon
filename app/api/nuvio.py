@@ -13,7 +13,9 @@ from config import Config
 
 TIMEOUT = httpx.Timeout(7, connect=4, pool=2)
 PAGE_SIZE = 200
-PROGRESS_LIMIT = 200
+# Nuvio returns at most p_limit progress rows; 200 cut off active accounts (368 seen), which left
+# recommendation history permanently incomplete and blocked new theme rows and slot rotation.
+PROGRESS_LIMIT = 2000
 DEFAULT_PROFILE_ID = "default"
 
 

@@ -1,15 +1,22 @@
 """Normalize provider candidates before feature scoring and eligibility checks."""
 
+import re
 from math import log1p
 
 from app.lib.anilist_covers import best_cover
 from app.lib.id_resolver import bulk_resolve_to_kitsu
 from app.routes.catalog.sorting.content_filters import anilist_tags
 from app.services.db import get_cached_ids_by_mal_bulk
+from app.services.recommendations.mal_vocab import split_mal_genres
 from app.services.recommendations.profile import studio_ids
 from app.services.recommendations.shared_cache import get_features
 from app.services.recommendations.utils import clean_html
 
+_CONTINUATION = re.compile(
+    r"\bseason\s*\d+\b|\b\d+(st|nd|rd|th)\s+season\b|\bfinal\s+season\b|\bpart\s*(\d+|[ivx]+)\b"
+    r"|\bmovie\b|\bfilm\b|\bthe\s+final\b|\s(ii|iii|iv|v|vi)\s*$|\s[2-9]\s*$|:\s*(ii|iii|iv)\b",
+    re.IGNORECASE,
+)
 RELATION_TYPES = {"SEQUEL", "PREQUEL", "PARENT", "SIDE_STORY", "SPIN_OFF", "ALTERNATIVE", "SUMMARY", "COMPILATION"}
 ANILIST_SLOT_LIMIT = 15
 CANDIDATES_PER_SEED = 15
@@ -179,6 +186,11 @@ def prepared_items(rows: list[dict], features: dict[int, dict], franchises: dict
         )
         if not name:
             continue
+        # Only MAL/Jikan know this title (AniList had no features for it). Without relations the
+        # later-season checks can't run, so skip titles that read like a continuation.
+        lite = not media and bool(mal)
+        if lite and any(_CONTINUATION.search(title or "") for title in (name, mal.get("title"))):
+            continue
         desc = clean_html(media.get("description") or mal.get("synopsis") or "")
         al_cover = media.get("coverImage") or {}
         mal_cover = mal.get("main_picture") or {}
@@ -186,8 +198,9 @@ def prepared_items(rows: list[dict], features: dict[int, dict], franchises: dict
         poster_mal = mal_cover.get("large") or mal_cover.get("medium")
         format_name = media.get("format") or (mal.get("media_type") or "").upper() or None
         genres = media.get("genres")
+        lite_tags = []
         if genres is None and "genres" in mal:
-            genres = [genre["name"] for genre in (mal["genres"] or []) if genre.get("name")]
+            genres, lite_tags = split_mal_genres([genre["name"] for genre in (mal["genres"] or []) if genre.get("name")])
         results.append(
             {
                 "id": f"mal:{mid}" if mid else f"anilist:{aid}",
@@ -213,10 +226,12 @@ def prepared_items(rows: list[dict], features: dict[int, dict], franchises: dict
                 "format": format_name,
                 "genres": genres,
                 # Hide tags filters rows by these, as it does Discover and search.
-                "tags": anilist_tags(media.get("tags")),
+                "tags": anilist_tags(media.get("tags") or lite_tags),
                 "status": media.get("status") or mal.get("status"),
                 "duration": media.get("duration") or (mal.get("average_episode_duration") or 0) / 60,
-                "franchise": franchises.get(aid),
+                # A lite title is its own franchise; negative IDs never collide with AniList's.
+                "franchise": franchises.get(aid) if not lite else (franchises.get(aid) or (-int(mid) if mid else None)),
+                "lite": lite,
                 "studios": list(studio_ids(media)),
                 "votes": candidate["votes"],
                 "seasonal": candidate.get("seasonal", False),

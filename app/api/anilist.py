@@ -326,7 +326,8 @@ query ($search: String, $limit: Int) {
 """
 
 
-_MAX_LIST_CHUNKS = 20
+# 500 entries per chunk; only a guard against a paging loop (50,000 entries).
+_MAX_LIST_CHUNKS = 100
 
 
 async def get_user_anime_list(token: str, user_id: int, status: str = None) -> dict:

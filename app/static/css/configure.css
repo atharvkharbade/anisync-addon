@@ -800,6 +800,31 @@ body .modal-content :is(.modal-header, .modal-footer) {
     transition: color 120ms ease;
 }
 
+/* Commit and PR references at the end of a release note bullet. */
+.release-body .release-refs {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: .25rem;
+    margin-left: .2rem;
+    vertical-align: .08em;
+}
+.release-body .release-ref {
+    color: var(--as-subtle-fg);
+    font-family: var(--bs-font-monospace, ui-monospace, monospace);
+    font-size: .72rem;
+    line-height: 1.5;
+    padding: 0 .35rem;
+    border: 1px solid var(--as-hairline);
+    border-radius: 5px;
+    background: rgba(255, 255, 255, .03);
+    text-decoration: none;
+    transition: color 120ms ease, border-color 120ms ease;
+}
+.release-body .release-ref:hover {
+    color: var(--as-fg);
+    border-color: rgba(255, 255, 255, .25);
+}
+
 .release-body .release-link:hover {
     color: var(--as-fg);
     text-decoration: underline;
@@ -904,6 +929,17 @@ body .modal-content :is(.modal-header, .modal-footer) {
     display: none;
 }
 
+/* The scrollbar is hidden, so fade the edge that has more to scroll (set by nav.js). */
+.as-sidebar > nav,
+.as-sidebar > .as-search-results {
+    --as-fade-top: 0px;
+    --as-fade-bottom: 0px;
+    -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--as-fade-top), #000 calc(100% - var(--as-fade-bottom)), transparent);
+    mask-image: linear-gradient(to bottom, transparent, #000 var(--as-fade-top), #000 calc(100% - var(--as-fade-bottom)), transparent);
+}
+.as-sidebar > [data-more-above] { --as-fade-top: 2.25rem; }
+.as-sidebar > [data-more-below] { --as-fade-bottom: 2.25rem; }
+
 .as-sidebar-save {
     flex-shrink: 0;
     background: var(--as-bg);
@@ -973,6 +1009,8 @@ body .modal-content :is(.modal-header, .modal-footer) {
 .as-save-status:empty { margin: 0; min-height: 0; }
 
 .as-sidebar-save .as-save-status { text-align: center; }
+/* Keep the line's space while it's empty, so Save doesn't jump up when "Unsaved changes" appears. */
+.as-sidebar-save .as-save-status:empty { margin: .5rem 0 0; min-height: 1.25rem; }
 
 .as-save-status[data-dirty="true"]::before {
     content: "";
@@ -2852,6 +2890,34 @@ body button.as-setup-recap-edit:hover {
     margin: 0 !important;
 }
 
+/* Catalogs: one show/hide switch per catalog group. */
+.as-group-visibility { display: grid; }
+.as-group-visibility-row {
+    display: flex;
+    align-items: center;
+    gap: .75rem;
+    min-height: 48px;
+    padding: .35rem 0;
+    border-top: 1px solid var(--as-hairline);
+    cursor: pointer;
+}
+.as-group-visibility-row:first-child { border-top: 0; }
+.as-group-visibility-name { font-weight: 600; }
+.as-group-visibility-count {
+    margin-left: auto;
+    color: var(--as-subtle-fg);
+    font-size: var(--as-text-sm);
+    font-variant-numeric: tabular-nums;
+}
+.as-group-visibility-row.form-switch .as-switch {
+    flex-shrink: 0;
+    width: 2.75rem;
+    height: 1.5rem;
+    margin: 0 !important;
+}
+.as-group-visibility-row.is-disabled { cursor: default; }
+.as-group-visibility-row.is-disabled .as-group-visibility-name { color: var(--as-subtle-fg); }
+
 .as-setup-status-row {
     margin: 0;
     cursor: default;
@@ -4692,8 +4758,9 @@ body .as-landing-about a:hover {
     clip-path: inset(50%);
 }
 
-.as-setup-groups { align-items: start; }
-.as-setup-groups > section { margin: 0; }
+/* Stack the group cards in two columns so short groups don't leave holes beside tall ones. */
+.as-setup-groups { display: block; columns: 2; column-gap: .75rem; }
+.as-setup-groups > section { display: block; margin: 0 0 .75rem; break-inside: avoid; }
 
 @media (max-width: 767.98px) {
     .as-setup { padding: .25rem 0; }
@@ -4704,6 +4771,10 @@ body .as-landing-about a:hover {
         grid-template-columns: 1fr;
         gap: .5rem;
     }
+    .as-setup-groups { columns: 1; }
+    .as-setup-groups > section { margin-bottom: .5rem; }
+    /* Stacked under the title tiles, the select has nothing to match in height. */
+    .as-setup-language .as-custom-select-trigger { min-height: 44px; padding: .45rem .9rem; }
     .as-setup-lineup-card:not(:has(input:checked)) .as-setup-posters { display: none; }
     .as-setup-card { padding: .65rem .75rem; gap: .25rem; }
     .as-setup-footer { flex-direction: row; align-items: center; flex-wrap: wrap; }
@@ -5208,7 +5279,7 @@ body .as-field-control .as-select {
     padding-block: .3rem;
     font-size: var(--as-text-sm);
 }
-.as-field-control:has(.as-stepper) {
+.as-field-control:has(.as-stepper, .as-field-action) {
     display: flex;
     justify-content: flex-end;
     width: auto;
@@ -5231,11 +5302,11 @@ body .as-number-unit .as-input::-webkit-outer-spin-button {
 }
 .as-number-unit span { color: var(--as-muted-fg); font-weight: 600; }
 @container (max-width: 34rem) {
-    .as-field-row:not(:has(.as-stepper)) { flex-direction: column; align-items: stretch; gap: .5rem; }
-    .as-field-row:not(:has(.as-stepper)) > .as-field-control { width: 100%; }
-    .as-field-row:has(.as-stepper) { flex-direction: row; align-items: center; gap: .65rem; }
-    .as-field-row:has(.as-stepper) > .as-field-label { flex: 1 1 0%; min-width: 0; }
-    .as-field-row:has(.as-stepper) > .as-field-control { width: auto; flex: 0 0 auto; justify-content: flex-end; }
+    .as-field-row:not(:has(.as-stepper, .as-field-action)) { flex-direction: column; align-items: stretch; gap: .5rem; }
+    .as-field-row:not(:has(.as-stepper, .as-field-action)) > .as-field-control { width: 100%; }
+    .as-field-row:has(.as-stepper, .as-field-action) { flex-direction: row; align-items: center; gap: .65rem; }
+    .as-field-row:has(.as-stepper, .as-field-action) > .as-field-label { flex: 1 1 0%; min-width: 0; }
+    .as-field-row:has(.as-stepper, .as-field-action) > .as-field-control { width: auto; flex: 0 0 auto; justify-content: flex-end; }
     .as-search-subrow-control { justify-content: flex-start; }
     .as-number-unit { justify-content: flex-start; }
     #tab-recommendations .as-rec-genre-head { flex-direction: column; align-items: stretch; gap: .6rem; }
@@ -5979,3 +6050,13 @@ body .as-exclusion-trigger {
 }
 
 .as-domain-restart a { color: var(--as-accent-bright); }
+
+/* Catalog editor: names AniSync generates (Because you watched, theme rows) are fixed. */
+body .catalog-modal-input:disabled {
+    background: transparent !important;
+    border-style: dashed !important;
+    color: var(--as-muted-fg) !important;
+    cursor: not-allowed;
+    opacity: 1;
+}
+#modalTitleNote:not([hidden]) { display: block; margin-top: .4rem; }

@@ -283,6 +283,7 @@ def finish_tracker_signin(session_obj, uid, provider, tracker_id, *, created=Fal
     session_obj["user"] = {"uid": uid}
     session_obj[PROOF] = {"uid": uid, "provider": provider, "identity": tracker_id}
     session_obj.pop("install_link_csrf", None)
+    session_obj.pop("rec_refresh_csrf", None)
     session_obj.pop(SETTINGS_ATTEMPT, None)
     session_obj.pop("tracker_attempt_binding", None)
     session_obj.pop(CLAIM_SESSION_KEY, None)

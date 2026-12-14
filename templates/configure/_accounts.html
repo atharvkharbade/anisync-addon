@@ -61,9 +61,12 @@
             {% if activity and activity.at %}
             <p class="as-row-help mb-3">
                 {% if activity.status == 'ok' %}
-                Last synced{% if activity.title %} {{ activity.title }}{% endif %}{% if activity.episode %} · Ep {{ activity.episode }}{% endif %}.
-                {% else %}Last sync {{ 'failed' if activity.status == 'error' else 'incomplete' }}.{% endif %}
-                {{ activity.at.strftime('%d %b %Y, %H:%M UTC') if activity.at.strftime is defined else activity.at }}
+                Last synced{% if activity.title %} {{ activity.title }}{% endif %}{% if activity.episode %} · Ep {{ activity.episode }}{% endif %} ·
+                {% else %}Last sync {{ 'failed' if activity.status == 'error' else 'incomplete' }} ·{% endif %}
+                {% if activity.at.strftime is defined %}
+                {#- The browser rewrites this as "10 minutes ago" in the viewer's timezone; UTC is the fallback. -#}
+                <time datetime="{{ activity.at.strftime('%Y-%m-%dT%H:%M:%SZ') }}" data-relative-time>{{ activity.at.strftime('%d %b %Y, %H:%M UTC') }}</time>
+                {%- else %}{{ activity.at }}{% endif %}
             </p>
             {% endif %}
             {% endif %}

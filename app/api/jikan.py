@@ -1,5 +1,8 @@
 import asyncio
+import time
 from typing import Any, Dict, List, Optional
+
+import httpx
 
 from app.lib.log import get_logger
 from app.services.http import get_client
@@ -16,6 +19,18 @@ JIKAN_PRIMARY_URL = getattr(Config, "JIKAN_PRIMARY_URL", "https://jikanforthewee
 JIKAN_FALLBACK_URL = getattr(Config, "JIKAN_FALLBACK_URL", "https://api.jikan.moe/v4")
 
 _jikan_semaphore: Optional[asyncio.Semaphore] = None
+
+# A mirror that can't be reached (timeout, refused connection) is skipped for this long, so one
+# dead mirror doesn't add a timeout to every request that falls through to it.
+UNREACHABLE_COOLDOWN_SECONDS = 300
+_unreachable_until: dict[str, float] = {}
+
+
+def _reachable(endpoints: List[str]) -> List[str]:
+    now = time.monotonic()
+    live = [url for url in endpoints if _unreachable_until.get(url, 0) <= now]
+    # All cooling down: try them anyway rather than fail without asking.
+    return live or endpoints
 
 
 def get_jikan_semaphore() -> asyncio.Semaphore:
@@ -59,7 +74,7 @@ async def _jikan_request(
 ) -> Optional[Dict[str, Any]]:
     """Execute a rate-limited request to Jikan API using ordered fallback endpoints."""
     clean_endpoint = endpoint.lstrip("/")
-    endpoints = get_jikan_endpoints()
+    endpoints = _reachable(get_jikan_endpoints())
 
     sem = get_jikan_semaphore()
     client = get_client()
@@ -89,6 +104,8 @@ async def _jikan_request(
                 else:
                     logger.debug("Jikan endpoint %s returned status %s, trying next fallback...", base_url, resp.status_code)
             except Exception as e:
+                if isinstance(e, (httpx.TimeoutException, httpx.NetworkError)):
+                    _unreachable_until[base_url] = time.monotonic() + UNREACHABLE_COOLDOWN_SECONDS
                 logger.debug("Jikan endpoint %s exception: %s, trying next fallback...", base_url, type(e).__name__)
 
     if raise_on_error:

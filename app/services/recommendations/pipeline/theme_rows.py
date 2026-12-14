@@ -1,6 +1,7 @@
 """Design and refresh catalog themes inside the recommendation rebuild."""
 
 import re
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from json import dumps
 
@@ -12,6 +13,7 @@ from app.lib.id_resolver import bulk_resolve_to_kitsu
 from app.lib.log import get_logger
 from app.services.recommendations.ai_enhancer import request_theme_design
 from app.services.recommendations.filters import matches_filters
+from app.services.recommendations.jikan_source import jikan_search_media, jikan_search_params
 from app.services.recommendations.profile import (
     Vector,
     build_profile,
@@ -20,7 +22,13 @@ from app.services.recommendations.profile import (
     sample_history,
     top_features,
 )
-from app.services.recommendations.shared_cache import FEATURE_FIELDS, get_discovery
+from app.services.recommendations.shared_cache import (
+    FEATURE_FIELDS,
+    MAX_DISCOVERY_PAGES,
+    continuation_pages,
+    get_discovery_page,
+    mark_degraded,
+)
 from app.services.recommendations.slots import identities
 from app.services.recommendations.themes import ADULT_THEME_GENRES, THEME_IDS, theme_allowed, visible_theme_ids
 
@@ -35,7 +43,10 @@ MIN_THEME_ITEMS = 8
 REPLACEMENT_TRIES = 3
 FOLLOW_UPS = frozenset({"PREQUEL", "PARENT"})
 MIN_TAG_RANK = 60
-THEME_PAGE_SIZE = 50
+# A theme row shows up to this many titles; pages are read until it is full or AniList runs out.
+THEME_ROW_SIZE = 30
+# Titles to gather from Jikan before choosing, when AniList is down.
+JIKAN_THEME_POOL = 100
 THEME_SORT = ("SCORE_DESC", "POPULARITY_DESC")
 THEME_GENRES = (
     frozenset(
@@ -158,8 +169,9 @@ TAG_TITLES = {
 }
 THEME_TITLE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 &'-]{0,39}")
 THEME_QUERY = f"""
-    query ($genre: String, $tag: String, $rank: Int, $adult: Boolean, $sort: [MediaSort], $size: Int) {{
-        Page(page: 1, perPage: $size) {{
+    query ($genre: String, $tag: String, $rank: Int, $adult: Boolean, $sort: [MediaSort], $page: Int, $perPage: Int) {{
+        Page(page: $page, perPage: $perPage) {{
+            pageInfo {{ hasNextPage }}
             media(type: ANIME, genre: $genre, tag: $tag, minimumTagRank: $rank, isAdult: $adult, sort: $sort) {{
                 {FEATURE_FIELDS}
             }}
@@ -284,7 +296,7 @@ def _unique_items(items: list[dict], taken: set) -> list[dict]:
         selected.append(item)
         if franchise is not None:
             franchises.add(franchise)
-        if len(selected) == 30:
+        if len(selected) == THEME_ROW_SIZE:
             break
     return selected
 
@@ -300,20 +312,47 @@ async def _fill_theme(
 ) -> list[dict]:
     genre, tag = _pair(row)
     adult = False if user.get("hide_nsfw", True) else None
-    key = "theme:v1:" + dumps((genre, tag, MIN_TAG_RANK, adult, THEME_SORT, 1, THEME_PAGE_SIZE), separators=(",", ":"))
-    page = await get_discovery(
-        key,
-        THEME_QUERY,
-        {
-            "genre": genre,
-            "tag": tag,
-            "rank": MIN_TAG_RANK,
-            "adult": adult,
-            "sort": list(THEME_SORT),
-            "size": THEME_PAGE_SIZE,
-        },
-        (("Page", "media"),),
-    )
+    key = "theme:v2:" + dumps((genre, tag, MIN_TAG_RANK, adult, THEME_SORT), separators=(",", ":"))
+    variables = {"genre": genre, "tag": tag, "rank": MIN_TAG_RANK, "sort": list(THEME_SORT)}
+    if adult is not None:
+        # AniList reads an explicit null isAdult as a filter that matches nothing; leaving it out means "any".
+        variables["adult"] = adult
+    media = []
+    selected = []
+    # Heavy watchers have seen most of the top results, so keep reading until the row is full.
+    for page in range(1, MAX_DISCOVERY_PAGES + 1):
+        try:
+            with continuation_pages() if page > 1 else nullcontext():
+                batch, has_next = await get_discovery_page(key, THEME_QUERY, variables, ("Page",), "media", page)
+        except (AnilistRecommendationDeferred, httpx.HTTPError):
+            if media:
+                # Pages are cached, so the next rebuild picks up from here.
+                break
+            params = jikan_search_params([genre, tag], hide_nsfw=adult is False, order_by="score")
+            if params is None:
+                raise
+            # AniList can't answer: search Jikan for the same genre and theme instead.
+            mark_degraded("themes")
+            media = await jikan_search_media("/anime", params, lambda found: len(found) >= JIKAN_THEME_POOL)
+            return await _select_theme_items(row, user, watched, prepared, used, other_rows, listed, media)
+        media.extend(batch)
+        selected = await _select_theme_items(row, user, watched, prepared, used, other_rows, listed, media)
+        if len(selected) >= THEME_ROW_SIZE or not has_next:
+            break
+    return selected
+
+
+async def _select_theme_items(
+    row: dict,
+    user: dict,
+    watched: tuple,
+    prepared: PreparedSeeds,
+    used: set,
+    other_rows: set,
+    listed: set[int],
+    page: list[dict],
+) -> list[dict]:
+    genre, tag = _pair(row)
     media = [
         entry
         for entry in page
@@ -393,7 +432,14 @@ async def refresh_theme_rows(
     watched: tuple,
     prepared: PreparedSeeds,
     other_items: list[dict],
+    *,
+    rotate: bool = False,
 ) -> dict:
+    """Refresh the theme rows' titles; with ``rotate``, also give each row a new theme.
+
+    A rotated row avoids its current theme and prefers a genre the other rows don't use. If no
+    new theme fills a row, it keeps its old theme rather than going empty.
+    """
     active = visible_theme_ids(user)
     complete = getattr(history, "complete", True)
     now = datetime.now(UTC)
@@ -406,7 +452,7 @@ async def refresh_theme_rows(
     designing = complete and has_key and user.get("enable_ai_recommendations", True)
     ai = (
         await _ai_themes(user, list(history.values()), prepared.features, genres, now, tags)
-        if (designing and any(catalog not in previous for catalog in active))
+        if (designing and (rotate or any(catalog not in previous for catalog in active)))
         else {}
     )
     updated = dict(previous)
@@ -422,65 +468,71 @@ async def refresh_theme_rows(
         for catalog in active
         if catalog in previous
     }
+    # Rows due a new theme; refreshed as new rows first, then as before if none fills.
+    retiring = {catalog for catalog in active if catalog in previous} if rotate and complete else set()
     # Refresh published rows first. Each active ID gets one query and only new IDs get one retry.
-    for catalog in sorted(active, key=lambda key: key not in previous):
-        pinned = previous.get(catalog)
+    for catalog in sorted(active, key=lambda key: key not in previous or key in retiring):
         kind = THEME_KINDS[catalog]
-        tried = {_pair(row) for row in updated.values()}
-        row = pinned or ai.get(kind)
-        for _ in range(1 if pinned else 2):
-            if not pinned:
-                if not complete:
-                    break
-                while not row or _pair(row) in tried or not theme_allowed(row, user):
-                    if row:
-                        tried.add(_pair(row))
-                    row = _auto_theme(kind, auto_genres, auto_tags, updated, tried)
+        done = False
+        for pinned in ([None, previous[catalog]] if catalog in retiring else [previous.get(catalog)]):
+            if done:
+                break
+            tried = {_pair(row) for row in updated.values()}
+            row = pinned or ai.get(kind)
+            for _ in range(1 if pinned else 2):
+                if not pinned:
+                    if not complete:
+                        break
+                    while not row or _pair(row) in tried or not theme_allowed(row, user):
+                        if row:
+                            tried.add(_pair(row))
+                        row = _auto_theme(kind, auto_genres, auto_tags, updated, tried)
+                        if not row:
+                            break
                     if not row:
                         break
-                if not row:
+                    tried.add(_pair(row))
+                fresh = False
+                # Leave later pins their old items in case their refresh fails.
+                remaining = set().union(*(keys for key, keys in reserved.items() if key != catalog))
+                try:
+                    if not theme_allowed(row, user):
+                        items = []
+                        fresh = True
+                    elif complete:
+                        items = await _fill_theme(row, user, watched, prepared, taken | remaining, other_rows, listed)
+                        fresh = True
+                    else:
+                        raise AnilistRecommendationDeferred("Incomplete recommendation history")
+                except (AnilistRecommendationDeferred, httpx.HTTPError, PyMongoError, ValueError) as error:
+                    if not pinned:
+                        break
+                    logger.debug("Theme refresh deferred: %s", type(error).__name__)
+                    items = _unique_items(
+                        [
+                            item
+                            for item in pinned.get("items") or ()
+                            if matches_filters(item, user, watched, strict_metadata=True)
+                        ],
+                        taken,
+                    )
+                if pinned and fresh and complete and len(items) < MIN_THEME_ITEMS:
+                    # Filters changed under a pinned row: swap in a theme that fills, else keep the pin.
+                    swap = await _replacement(
+                        kind, auto_genres, auto_tags, updated, catalog, tried | {_pair(pinned)},
+                        lambda candidate: _fill_theme(
+                            candidate, user, watched, prepared, taken | remaining, other_rows, listed
+                        ),
+                        user,
+                    )
+                    if swap:
+                        pinned, (row, items) = None, swap
+                if pinned or len(items) >= MIN_THEME_ITEMS:
+                    assigned = pinned or {**row, "assigned_at": now}
+                    updated[catalog] = {**assigned, "items": items}
+                    taken.update(key for item in items for key in _item_keys(item))
+                    done = True
                     break
-                tried.add(_pair(row))
-            fresh = False
-            # Leave later pins their old items in case their refresh fails.
-            remaining = set().union(*(keys for key, keys in reserved.items() if key != catalog))
-            try:
-                if not theme_allowed(row, user):
-                    items = []
-                    fresh = True
-                elif complete:
-                    items = await _fill_theme(row, user, watched, prepared, taken | remaining, other_rows, listed)
-                    fresh = True
-                else:
-                    raise AnilistRecommendationDeferred("Incomplete recommendation history")
-            except (AnilistRecommendationDeferred, httpx.HTTPError, PyMongoError, ValueError) as error:
-                if not pinned:
-                    break
-                logger.debug("Theme refresh deferred: %s", type(error).__name__)
-                items = _unique_items(
-                    [
-                        item
-                        for item in pinned.get("items") or ()
-                        if matches_filters(item, user, watched, strict_metadata=True)
-                    ],
-                    taken,
-                )
-            if pinned and fresh and complete and len(items) < MIN_THEME_ITEMS:
-                # Filters changed under a pinned row: swap in a theme that fills, else keep the pin.
-                swap = await _replacement(
-                    kind, auto_genres, auto_tags, updated, catalog, tried | {_pair(pinned)},
-                    lambda candidate: _fill_theme(
-                        candidate, user, watched, prepared, taken | remaining, other_rows, listed
-                    ),
-                    user,
-                )
-                if swap:
-                    pinned, (row, items) = None, swap
-            if pinned or len(items) >= MIN_THEME_ITEMS:
-                assigned = pinned or {**row, "assigned_at": now}
-                updated[catalog] = {**assigned, "items": items}
-                taken.update(key for item in items for key in _item_keys(item))
-                break
-            row = None
+                row = None
         reserved.pop(catalog, None)
     return updated

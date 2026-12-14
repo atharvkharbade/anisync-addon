@@ -11,8 +11,10 @@ from app.services.recommendations.cache import (
     is_fresh,
     recommendation_signature,
     recommendations_cache_collection,
+    rotation_signature,
 )
 from app.services.recommendations.history import fetch_user_watchlist_history
+from app.services.recommendations.shared_cache import degraded_reasons
 from app.services.recommendations.slots import identities, publish_slot_snapshot, union_slot_items, visible_slot_ids
 from app.services.recommendations.themes import publish_theme_map, read_theme_map, visible_theme_ids
 
@@ -36,6 +38,24 @@ async def _promote_candidates(user: dict, history: list[dict], groups: dict[str,
     return groups
 
 
+FAVORITES_MIN = 15
+
+
+def fill_favorites(own: list[dict], shown: list[dict], fallback_pool: list[dict]) -> list[dict]:
+    """Favorites without Top Picks' titles, padded to 15 when short."""
+    def unshown(item):
+        return len(union_slot_items([shown, [item]])) > len(shown)
+
+    favorites = [item for item in own if unshown(item)]
+    if len(favorites) >= FAVORITES_MIN:
+        return favorites
+    pool = [item for item in fallback_pool if unshown(item)]
+    fresh = pool[FAVORITES_MIN:] + pool[:FAVORITES_MIN]
+    # Still short (thin data, AniList down): repeat its own Top Picks titles rather than show a
+    # near-empty row.
+    return union_slot_items([favorites, fresh, own])[:FAVORITES_MIN]
+
+
 async def _update_recommendations_cache_impl(user_id: str, force: bool = False, *, lease_owner: str | None = None):
     import app.services.recommendations.pipeline as pipeline_pkg
 
@@ -46,6 +66,7 @@ async def _update_recommendations_cache_impl(user_id: str, force: bool = False, 
     signature = recommendation_signature(user)
     if not force and is_fresh(existing, signature=signature):
         return
+    rotation = rotation_signature(user)
 
     history, *watched_sets = await fetch_user_watchlist_history(user, user_id)
     if getattr(history, "failed", False) and existing.get("rec_items"):
@@ -98,11 +119,7 @@ async def _update_recommendations_cache_impl(user_id: str, force: bool = False, 
     top_picks = diverse_top_picks(groups["top_picks"], fallback_pool)
     # Each title appears in one generic row only; Top Picks keeps it.
     shown = union_slot_items([top_picks])
-    favorites = [item for item in groups["loved_items"] if len(union_slot_items([shown, [item]])) > len(shown)]
-    fallback_pool = [item for item in fallback_pool if len(union_slot_items([shown, [item]])) > len(shown)]
-    if len(favorites) < 15:
-        fresh = fallback_pool[15:] + fallback_pool[:15]
-        favorites = union_slot_items([favorites, fresh])[:15]
+    favorites = fill_favorites(groups["loved_items"], shown, fallback_pool)
 
     sorting = user.get("rec_sorting_order", "default")
     fields = {
@@ -110,7 +127,18 @@ async def _update_recommendations_cache_impl(user_id: str, force: bool = False, 
         "settings_signature": signature,
         "rec_items": apply_sorting_order(top_picks, sorting)[:30],
         "loved_items": apply_sorting_order(favorites, sorting)[:30],
+        # Non-empty when some AniList data was missing; such a rebuild goes stale sooner.
+        "degraded": degraded_reasons(),
+        "rotation_signature": rotation,
+        "rotate_pending": False,
     }
+    previous_rotation = existing.get("rotation_signature")
+    rotating = bool(existing.get("rotate_pending") or (previous_rotation and previous_rotation != rotation))
+    if rotating:
+        # "Refresh my rows" or a change to what rows are picked by: "Because you watched" rows get
+        # new shows from this rebuild's candidates the next time the manifest is read (the push
+        # after the rebuild reads it); theme rows get new themes below.
+        fields["rotate_requested_at"] = datetime.now(UTC)
     published = publish_slot_snapshot(
         user_id, lease_owner, fields, history, prepared.slot_candidates, prepared.assigned_rows
     )
@@ -118,6 +146,9 @@ async def _update_recommendations_cache_impl(user_id: str, force: bool = False, 
         return {}
     counts = {"anisync_rec": len(fields["rec_items"]), "anisync_loved": len(fields["loved_items"])}
     counts.update({key: len(row["items"]) for key, row in published["slot_map"].items()})
+    # Titles shown from MAL/Jikan data only; logged so beta shows when the backups fill rows.
+    if lite := sum(bool(item.get("lite")) for row in published["slot_map"].values() for item in row["items"]):
+        counts["lite_titles"] = lite
     if active_themes := visible_theme_ids(user):
         try:
             previous = read_theme_map(user_id)
@@ -126,7 +157,9 @@ async def _update_recommendations_cache_impl(user_id: str, force: bool = False, 
                 *(item for slot in visible_slot_ids(user)
                   for item in (published["slot_map"].get(slot) or {}).get("items", [])),
             ]
-            refreshed = await refresh_theme_rows(user, previous, history, watched, prepared, other_items)
+            refreshed = await refresh_theme_rows(
+                user, previous, history, watched, prepared, other_items, rotate=rotating,
+            )
             if publish_theme_map(user_id, lease_owner, signature, previous, refreshed):
                 counts.update({key: len(refreshed[key]["items"]) for key in active_themes if key in refreshed})
         except Exception as error:

@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import nullcontext
 import re
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
@@ -15,7 +16,13 @@ from app.lib.log import get_logger
 from app.services.db import db, get_user
 from app.services.db.playback_grants import source_links
 from app.services.db.write_leases import claim_write_lease, release_write_lease
-from app.services.recommendations.shared_cache import AniListBudget
+from app.services.recommendations.jikan_source import jikan_rebuild_budget
+from app.services.recommendations.shared_cache import (
+    AniListBudget,
+    continuation_pages,
+    degraded_reasons,
+    tracking_degraded,
+)
 from app.services.recommendations.utils import is_proper_anime
 
 logger = get_logger("recs")
@@ -34,8 +41,12 @@ _NESTED_LEGACY_REASON = re.compile(
 _background_tasks: set[asyncio.Task] = set()
 _pending: dict[str, bool] = {}
 POPULAR_POOL_ID = "recommendation_pool"
+# 500 titles; pages after the first use the extra-pages allowance.
+POPULAR_POOL_PAGES = 10
 REBUILD_LEASE_SECONDS = 600
 FRESH_FOR = timedelta(hours=24)
+# A rebuild that ran without some AniList data is retried sooner.
+DEGRADED_FRESH_FOR = timedelta(hours=1)
 REBUILD_PREFERENCES = (
     "title_language", "hide_nsfw", "rec_language", "rec_year_min", "rec_year_max", "rec_popularity",
     "rec_excluded_movie_genres", "rec_excluded_series_genres", "recommendations_filter_watched",
@@ -46,6 +57,54 @@ REBUILD_PREFERENCES = (
     # Top Picks and Favorites are padded past what these hide.
     "hide_unreleased_series_catalogs", "hide_unreleased_movies_catalogs",
 )
+
+
+# Settings the "Because you watched" rows are picked by. A change gives the rows new shows at the
+# next rebuild instead of keeping ones picked for the old settings. Display settings (title
+# language, sorting, AI ranking) only refresh the rows' contents.
+ROTATION_PREFERENCES = (
+    "hide_nsfw", "rec_year_min", "rec_year_max", "rec_popularity",
+    "rec_excluded_movie_genres", "rec_excluded_series_genres", "recommendations_filter_watched",
+    "anilist_enabled", "mal_enabled", "simkl_enabled", "kitsu_enabled",
+    "excluded_genres", "excluded_tags", "excluded_keywords",
+)
+# "Refresh my rows" can be used once in this window.
+MANUAL_REFRESH_COOLDOWN = timedelta(minutes=5)
+
+
+def rotation_signature(user: dict) -> str:
+    preferences = {key: user.get(key) for key in ROTATION_PREFERENCES}
+    preferences["linked"] = [bool(user.get(key)) for key in ("mal_access_token", "anilist_token", "simkl_access_token")]
+    if user.get("uid") and (links := source_links(str(user["uid"]))):
+        preferences["playback_links"] = links
+    return sha256(dumps(preferences, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def request_row_refresh(user: dict, now: datetime | None = None) -> tuple[str, int]:
+    """Ask for new "Because you watched" shows at the next rebuild, and start that rebuild.
+
+    ``("started", 0)``, ``("cooldown", seconds_left)`` or ``("off", 0)`` when recommendations are off.
+    """
+    if user.get("is_guest") or not user.get("enable_recommendations", False):
+        return "off", 0
+    uid = str(user["uid"])
+    now = now or datetime.now(UTC)
+    # Claim the window atomically so two clicks can't both start a rebuild.
+    claimed = recommendations_cache_collection.update_one(
+        {"uid": uid, "$or": [
+            {"manual_refresh_at": {"$exists": False}},
+            {"manual_refresh_at": {"$lte": now - MANUAL_REFRESH_COOLDOWN}},
+        ]},
+        {"$set": {"manual_refresh_at": now, "rotate_pending": True}},
+    )
+    if not claimed.matched_count:
+        current = recommendations_cache_collection.find_one({"uid": uid}, {"manual_refresh_at": 1})
+        if current is not None:
+            last = current["manual_refresh_at"].replace(tzinfo=UTC)
+            return "cooldown", max(1, int((last + MANUAL_REFRESH_COOLDOWN - now).total_seconds()))
+        # No rows yet: the first rebuild picks them, nothing to rotate.
+    trigger_recommendation_update_background(uid, force=True)
+    return "started", 0
 
 
 def get_cached_recommendations(user_id: str) -> dict | None:
@@ -97,7 +156,8 @@ def is_fresh(cache: dict | None, *, schema_version: int = CACHE_SCHEMA_VERSION, 
     if signature is not None and cache.get("settings_signature") != signature:
         return False
     last_updated = cache.get("last_updated")
-    return bool(last_updated and datetime.now(UTC) - last_updated.replace(tzinfo=UTC) < FRESH_FOR)
+    window = DEGRADED_FRESH_FOR if cache.get("degraded") else FRESH_FOR
+    return bool(last_updated and datetime.now(UTC) - last_updated.replace(tzinfo=UTC) < window)
 
 
 def publish_recommendations(
@@ -128,10 +188,11 @@ def get_popular_fallbacks() -> list[dict]:
 
 
 async def update_popular_fallbacks_cache():
-    """Fetch the top 80 most popular anime from AniList and cache them in MongoDB."""
+    """Fetch the most popular anime from AniList (up to 500) and cache them in MongoDB."""
     query = """
-    query {
-      Page(page: 1, perPage: 50) {
+    query ($page: Int) {
+      Page(page: $page, perPage: 50) {
+        pageInfo { hasNextPage }
         media(type: ANIME, sort: POPULARITY_DESC, isAdult: false) {
           id
           idMal
@@ -166,8 +227,20 @@ async def update_popular_fallbacks_cache():
     """
     try:
         logger.debug("Updating popular fallbacks cache from AniList...")
-        res = await anilist_api._gql(None, query)
-        data = res.get("data", {}).get("Page", {}).get("media", [])
+        data = []
+        # One shared pool for everyone, so read deep: heavy watchers have seen the top few hundred.
+        for page in range(1, POPULAR_POOL_PAGES + 1):
+            try:
+                with continuation_pages() if page > 1 else nullcontext():
+                    res = await anilist_api._gql(None, query, {"page": page})
+            except (anilist_api.AnilistRecommendationDeferred, httpx.HTTPError):
+                if not data:
+                    raise
+                break
+            page_data = (res.get("data") or {}).get("Page") or {}
+            data.extend(page_data.get("media") or [])
+            if not (page_data.get("pageInfo") or {}).get("hasNextPage"):
+                break
         if data:
             from app.routes.catalog.sorting.content_filters import anilist_tags
 
@@ -341,10 +414,13 @@ async def update_recommendations_cache(user_id: str, force: bool = False):
     started_at = monotonic()
     counts = {}
     outcome = None
+    degraded = []
     try:
         from app.services.recommendations.engine import _update_recommendations_cache_impl
 
-        counts = await _update_recommendations_cache_impl(uid, force, lease_owner=owner)
+        with tracking_degraded(), jikan_rebuild_budget():
+            counts = await _update_recommendations_cache_impl(uid, force, lease_owner=owner)
+            degraded = degraded_reasons()
         if counts is not None:
             outcome = "published" if counts else "superseded"
     except (anilist_api.AnilistRecommendationDeferred, httpx.HTTPError):
@@ -360,8 +436,10 @@ async def update_recommendations_cache(user_id: str, force: bool = False):
             logger.warning("Recommendation lease release failed uid_ref=%s", uid_ref)
         if outcome:
             logger.info(
-                "Rebuild %s uid_ref=%s duration_ms=%d AniList_attempts=%d cache_hits=%d/%d row_counts=%s",
-                outcome, uid_ref, (monotonic() - started_at) * 1000, budget.attempts, budget.hits, budget.lookups, counts,
+                "Rebuild %s uid_ref=%s duration_ms=%d AniList_attempts=%d+%d_paged cache_hits=%d/%d "
+                "degraded=%s row_counts=%s",
+                outcome, uid_ref, (monotonic() - started_at) * 1000, budget.attempts, budget.continuation_attempts,
+                budget.hits, budget.lookups, ",".join(degraded) or "no", counts,
             )
     if outcome == "published":
         from app.services.stremio_catalog_push import request_push

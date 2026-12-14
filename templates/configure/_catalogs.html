@@ -18,20 +18,14 @@
         {% if not user.get('is_guest') %}
         <details class="as-advanced">
             <summary>Change a group’s visibility</summary>
-            <div class="d-flex flex-column flex-sm-row align-items-sm-end gap-2">
-                <div class="flex-grow-1">
-                    <label for="catalog-visibility-group" class="form-label mb-1">Catalog group</label>
-                    <select class="form-select as-select" id="catalog-visibility-group">
-                        <option value="discovery">Discover</option>
-                        <option value="watchlists">Your lists</option>
-                        <option value="rec">Recommendations</option>
-                        <option value="custom">Custom</option>
-                    </select>
-                </div>
-                <div class="d-flex flex-shrink-0 gap-2">
-                    <button type="button" class="as-btn" data-catalog-visibility="on">All on</button>
-                    <button type="button" class="as-btn" data-catalog-visibility="off">All off</button>
-                </div>
+            <div class="as-group-visibility" id="catalog-visibility-groups">
+                {% for key, label in [('discovery', 'Discover'), ('watchlists', 'Your lists'), ('rec', 'Recommendations'), ('custom', 'Custom')] %}
+                <label class="as-group-visibility-row form-switch" data-visibility-group="{{ key }}">
+                    <span class="as-group-visibility-name">{{ label }}</span>
+                    <span class="as-group-visibility-count" aria-live="polite"></span>
+                    <input type="checkbox" class="form-check-input as-switch" role="switch" aria-label="Show all {{ label }} rows">
+                </label>
+                {% endfor %}
             </div>
         </details>
         {% endif %}

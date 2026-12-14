@@ -46,6 +46,24 @@ def slot_count(value) -> int:
         return 2
 
 
+def live_row_apps(uid) -> list[str]:
+    """The linked apps that re-read AniSync's row names ("Stremio", "Nuvio"); see live_row_names."""
+    if not uid:
+        return []
+    from app.services.db.install_links import STREMIO_ELIGIBLE
+    from app.services.db.playback_grants import grants
+
+    apps = []
+    try:
+        if grants("stremio").find_one({"_id": str(uid), **STREMIO_ELIGIBLE}, {"_id": 1}):
+            apps.append("Stremio")
+        if grants("nuvio").find_one({"_id": str(uid), "expired": {"$ne": True}}, {"_id": 1}):
+            apps.append("Nuvio")
+    except Exception:
+        return apps
+    return apps
+
+
 def live_row_names(uid) -> bool:
     """Whether the user's app re-reads AniSync's row names after install.
 
@@ -164,11 +182,16 @@ def choose_slot_map(user: dict, cache: dict, now: datetime) -> dict:
     incomplete = cache.get("history_complete") is False
     protected = []
     assignable = []
+    # Set by "Refresh my rows" or a change to the settings rows are picked by: rows assigned
+    # before it are due now rather than when their lifetime ends.
+    requested = cache.get("rotate_requested_at")
     for slot in slots:
         row = previous.get(slot)
         unsafe = row and user.get("hide_nsfw", True) and row.get("is_adult")
         if row and not unsafe:
-            if incomplete or (not row.get("invalid") and now - _utc(row["assigned_at"]) < SLOT_LIFETIME):
+            assigned = _utc(row["assigned_at"])
+            fresh = now - assigned < SLOT_LIFETIME and not (requested and assigned < _utc(requested))
+            if incomplete or (not row.get("invalid") and fresh):
                 protected.append(row)
                 continue
         assignable.append(slot)
@@ -213,7 +236,10 @@ def read_or_assign_slots(user: dict) -> dict:
     if not uid or not visible_slot_ids(user):
         return {}
     selector = {"uid": str(uid)}
-    fields = {"slot_map": 1, "slot_candidates": 1, "history_complete": 1, "map_revision": 1, "rebuild_revision": 1}
+    fields = {
+        "slot_map": 1, "slot_candidates": 1, "history_complete": 1, "map_revision": 1, "rebuild_revision": 1,
+        "rotate_requested_at": 1,
+    }
     current = recommendations_cache_collection.find_one(selector, fields)
     if not current:
         return {}

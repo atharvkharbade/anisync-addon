@@ -11,7 +11,7 @@
 {% block scripts %}
 {% include 'configure/_init_data.html' %}
 <script defer src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.6/Sortable.min.js"></script>
-{% for script in ('nav', 'form-state', 'catalog-editor', 'install', 'settings', 'recommendations', 'preview', 'settings-search', 'setup', 'custom-catalogs') %}
+{% for script in ('nav', 'form-state', 'catalog-editor', 'install', 'settings', 'recommendations', 'preview', 'settings-search', 'setup', 'custom-catalogs', 'relative-time') %}
 <script defer src="{{ static_asset('js/configure/' ~ script ~ '.js') }}"></script>
 {% endfor %}
 {% endblock %}

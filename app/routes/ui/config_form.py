@@ -20,6 +20,7 @@ from app.services.db.kitsu_grants import KITSU_CATALOGS, get_kitsu_grant
 from app.services.db.playback_grants import LinkConflict, account_lock
 from app.services.db.users import observed_user_fields, user_document_selector
 from app.services.progress_sync import tracking_threshold
+from app.services.recommendations.cache import recommendation_signature
 from app.services.recommendations.slots import (
     LEGACY_LIKED_ID,
     SLOT_IDS,
@@ -401,6 +402,8 @@ async def handle_configure_form(loaded_user: dict, form):
     temp_id_map = {}
     previous_mdb_key = user.get("mdblist_api_key") or ""
     old_catalogs = tuple(loaded_user.get(key) for key in _MANIFEST_CATALOG_FIELDS)
+    old_rec_signature = recommendation_signature(loaded_user)
+    recs_were_on = bool(loaded_user.get("enable_recommendations"))
     kitsu_link_id = user.get("kitsu_link_id")
     edit_kitsu = bool(
         kitsu_link_id and form.get("kitsu_prefs_link_id") == kitsu_link_id and get_kitsu_grant(user, {"_id": 1})
@@ -825,8 +828,12 @@ async def handle_configure_form(loaded_user: dict, form):
     manifest_url = build_manifest_url(user)
     manifest_magnet = f"stremio://{Config.REDIRECT_URL}/{token_or_uid}/manifest.json"
 
+    # Save sends the whole form, so rebuild only when something recommendations depend on changed
+    # (or they were just turned on, or a theme row was added), not on every Save.
     if user.get("enable_recommendations") and (
-        "enable_recommendations" in form or new_theme_count > old_theme_count
+        not recs_were_on
+        or new_theme_count > old_theme_count
+        or recommendation_signature(user) != old_rec_signature
     ):
         from app.services.recommendations import trigger_recommendation_update_background
 

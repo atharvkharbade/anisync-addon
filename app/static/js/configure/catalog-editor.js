@@ -77,25 +77,45 @@ function initCatalogEditor(list, updateOrder) {
         announceMove(row);
     });
 
-    const group = document.getElementById('catalog-visibility-group');
+    // One switch per catalog group: shows "n of m shown"; on only when every row is shown.
     const watchlists = ['mal', 'anilist', 'simkl', 'kitsu', 'combined'];
-    document.querySelectorAll('[data-catalog-visibility]').forEach(button => {
-        button.addEventListener('click', () => {
-            const sources = group.value === 'watchlists' ? watchlists : [group.value];
-            const rows = [...list.querySelectorAll('.catalog-order-item:not(.d-none)')]
-                .filter(row => sources.includes(row.dataset.source));
-            const show = button.dataset.catalogVisibility === 'on';
+    const groupRows = key => [...list.querySelectorAll(rowSelector)]
+        .filter(row => (key === 'watchlists' ? watchlists : [key]).includes(row.dataset.source));
+    const groupSwitches = [...document.querySelectorAll('[data-visibility-group]')];
+
+    function syncGroupSwitches() {
+        for (const line of groupSwitches) {
+            const rows = groupRows(line.dataset.visibilityGroup);
+            const shown = rows.filter(row => row.querySelector('.catalog-checkbox').checked).length;
+            const toggle = line.querySelector('input');
+            const count = line.querySelector('.as-group-visibility-count');
+            const text = rows.length
+                ? `${shown} of ${rows.length} shown`
+                : (line.dataset.visibilityGroup === 'custom' ? 'No catalogs yet' : 'Turned off in settings');
+            if (count.textContent !== text) count.textContent = text;
+            toggle.checked = rows.length > 0 && shown === rows.length;
+            toggle.disabled = rows.length === 0;
+            line.classList.toggle('is-disabled', rows.length === 0);
+        }
+    }
+
+    for (const line of groupSwitches) {
+        line.querySelector('input').addEventListener('change', event => {
+            const show = event.target.checked;
+            const rows = groupRows(line.dataset.visibilityGroup);
             rows.forEach(row => { row.querySelector('.catalog-checkbox').checked = show; });
-            if (rows.length) {
-                status.textContent = (show ? 'Enabled ' : 'Disabled ') + rows.length + ' catalogs.';
-                document.dispatchEvent(new Event('configure:changed'));
-            } else {
-                status.textContent = group.value === 'custom'
-                    ? 'Add a catalog first. Custom catalogs appear in this group.'
-                    : 'Enable this catalog group before changing its rows.';
-            }
+            status.textContent = (show ? 'Showing ' : 'Hiding ') + rows.length + ' catalogs.';
+            syncGroupSwitches();
+            document.dispatchEvent(new Event('configure:changed'));
         });
-    });
+    }
+    if (groupSwitches.length) {
+        list.addEventListener('change', syncGroupSwitches);
+        document.addEventListener('configure:changed', syncGroupSwitches);
+        new MutationObserver(syncGroupSwitches)
+            .observe(list, {childList: true, subtree: true, attributes: true, attributeFilter: ['class']});
+        syncGroupSwitches();
+    }
 
     if (window.Sortable) {
         const touch = window.matchMedia('(any-pointer: coarse)').matches;

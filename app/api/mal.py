@@ -216,6 +216,15 @@ async def _mal_public_get(path: str, params: dict, *, retries: int = 2) -> dict:
     for attempt in range(retries):
         try:
             resp = await client.get(url, headers=headers, params=params, timeout=TIMEOUT, follow_redirects=False)
+            # MAL often answers /anime/{id} with a 307 to itself. Follow that, but never a redirect
+            # to another host: it would carry AniSync's client ID with it.
+            for _hop in range(2):
+                if not resp.is_redirect:
+                    break
+                target = resp.next_request.url if resp.next_request else None
+                if target is None or target.host != httpx.URL(BASE_URL).host or target.scheme != "https":
+                    break
+                resp = await client.get(target, headers=headers, timeout=TIMEOUT, follow_redirects=False)
             if resp.status_code == 429 and attempt < retries - 1:
                 await asyncio.sleep(0.5 * (attempt + 1))
                 continue

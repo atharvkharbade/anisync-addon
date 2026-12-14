@@ -254,3 +254,20 @@ document.addEventListener('DOMContentLoaded', () => {
         else switchTab(activeSection, {historyEntry: false});
     });
 });
+
+// Sidebar lists scroll with a hidden scrollbar: mark which edges have more, so CSS fades them.
+document.addEventListener('DOMContentLoaded', () => {
+    const lists = document.querySelectorAll('.as-sidebar > nav, .as-sidebar > .as-search-results');
+    const update = list => {
+        list.toggleAttribute('data-more-above', list.scrollTop > 2);
+        list.toggleAttribute('data-more-below', list.scrollTop + list.clientHeight < list.scrollHeight - 2);
+    };
+    const observer = new ResizeObserver(entries => entries.forEach(entry => update(entry.target)));
+    lists.forEach(list => {
+        list.addEventListener('scroll', () => update(list), {passive: true});
+        observer.observe(list);
+        // Content changes (search results, starter rows) don't resize the box itself.
+        new MutationObserver(() => update(list)).observe(list, {childList: true, subtree: true});
+        update(list);
+    });
+});

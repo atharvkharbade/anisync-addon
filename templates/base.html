@@ -276,6 +276,22 @@
                 .replace(/`([^`]+)`/g, '<code class="release-code" style="background: rgba(255, 255, 255, 0.07); color: #e2e8f0; border: 1px solid rgba(255, 255, 255, 0.12); padding: 2px 6px; border-radius: 5px; font-family: monospace; font-size: var(--as-text-xs); font-weight: 500;">$1</code>');
         }
 
+        const RELEASE_REPO = 'https://github.com/atharvkharbade/anisync-addon';
+        function releaseRefChips(list) {
+            const chips = [];
+            for (const match of list.matchAll(/\[?(#\d+|[0-9a-f]{7,40})\]?(?:\(([^)]*)\))?/gi)) {
+                const ref = match[1];
+                const given = match[2] || '';
+                // Only link to the project's own GitHub pages; otherwise build the link from the ref.
+                const url = given.startsWith(RELEASE_REPO + '/')
+                    ? given
+                    : ref.startsWith('#') ? `${RELEASE_REPO}/issues/${ref.slice(1)}` : `${RELEASE_REPO}/commit/${ref}`;
+                const label = ref.startsWith('#') ? ref : ref.slice(0, 7);
+                chips.push(`<a href="${url}" target="_blank" rel="noopener noreferrer" class="release-ref" title="${ref.startsWith('#') ? 'Pull request ' + ref : 'Commit ' + ref}">${label}</a>`);
+            }
+            return chips.length ? ` <span class="release-refs">${chips.join('')}</span>` : '';
+        }
+
         let releasesLoaded = false;
         function parseReleaseMarkdown(md) {
             if (!md) return '';
@@ -304,11 +320,13 @@
                         out += '<ul class="ps-3 mb-2 d-flex flex-column gap-1.5" style="line-height: 1.6;">';
                         inList = true;
                     }
-                    // Strip trailing commit/PR hash citations like ([9d072fe](...), [#30](...)) or (9d072fe, #30)
-                    const cleanBullet = trimmed
-                        .replace(/^[\*\-]\s*/, '')
-                        .replace(/\s*\((?:(?:\[?(?:#\d+|[0-9a-f]{7,40})\]?(?:\([^)]*\))?)(?:,\s*)?)+\)\s*$/i, '');
+                    // Trailing commit/PR citations like ([9d072fe](...), [#30](...)) or (9d072fe, #30)
+                    // become small reference chips after the text.
+                    const bullet = trimmed.replace(/^[\*\-]\s*/, '');
+                    const citation = bullet.match(/\s*\(((?:\[?(?:#\d+|[0-9a-f]{7,40})\]?(?:\([^)]*\))?(?:,\s*)?)+)\)\s*$/i);
+                    const cleanBullet = citation ? bullet.slice(0, citation.index) : bullet;
                     let itemText = formatMarkdownInline(cleanBullet);
+                    if (citation) itemText += releaseRefChips(citation[1]);
                     out += `<li class="text-secondary small" style="color: #a1a1aa !important;">${itemText}</li>`;
                     return;
                 }

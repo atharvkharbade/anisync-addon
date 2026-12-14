@@ -3,7 +3,14 @@
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from app.services.recommendations.fetchers import get_anilist_recommendations_bulk, get_mal_recommendations_for_id
+import httpx
+
+from app.api.anilist import AnilistRecommendationDeferred
+from app.services.recommendations.fetchers import (
+    MalBudget,
+    get_anilist_recommendations_bulk,
+    get_mal_recommendations_for_id,
+)
 from app.services.recommendations.filters import matches_filters
 from app.services.recommendations.history import ID_FIELDS
 from app.services.recommendations.profile import (
@@ -14,7 +21,8 @@ from app.services.recommendations.profile import (
     profile_score,
     sample_history,
 )
-from app.services.recommendations.shared_cache import get_features
+from app.services.recommendations.jikan_source import current_budget, jikan_seed_recommendations
+from app.services.recommendations.shared_cache import get_features, mark_degraded
 from app.routes.catalog.sorting.content_filters import excluded_by_user
 from app.services.recommendations.slots import MIN_SLOT_ITEMS, identities
 
@@ -111,7 +119,8 @@ def _slot_row(
         [
             item
             for item in items
-            if item.get("anilist_id")
+            # Lite titles (MAL/Jikan data only) have no AniList ID but a franchise of their own.
+            if (item.get("anilist_id") or item.get("lite"))
             and item.get("franchise") is not None
             and item["franchise"] != group
             and not (identities(item) & identities(seed))
@@ -122,7 +131,7 @@ def _slot_row(
     ranked = sorted(
         eligible,
         key=lambda item: (
-            -(0.6 * item["votes"] + 0.4 * profile_score(profile, features.get(int(item["anilist_id"]), {})))
+            -(0.6 * item["votes"] + 0.4 * profile_score(profile, features.get(int(item["anilist_id"] or 0), {})))
         ),
     )
     return {
@@ -192,7 +201,28 @@ async def prepare_seed_recommendations(
     seeds = [*candidates, *(show for show in generic_pool if show not in candidates)][:ANILIST_SLOT_LIMIT]
     seeds = [*pinned, *(show for show in seeds if not any(identities(show) & identities(old) for old in pinned))]
     anilist_ids = list(dict.fromkeys(int(show["anilist_id"]) for show in seeds if show.get("anilist_id")))
-    al_recs = await get_anilist_recommendations_bulk(None, anilist_ids, by_seed=True)
+    filter_watched = user.get("recommendations_filter_watched", True)
+
+    def wants_more(recs: list[dict]) -> bool:
+        # Heavy watchers have seen most of a seed's first page; read on until it has fresh titles.
+        unseen = [
+            rec for rec in recs
+            if (media := rec.get("mediaRecommendation") or {}).get("id")
+            and str(media["id"]) not in watched[1]
+            and not (media.get("idMal") and str(media["idMal"]) in watched[0])
+        ]
+        return len(unseen) < CANDIDATES_PER_SEED
+
+    try:
+        al_recs = await get_anilist_recommendations_bulk(
+            None, anilist_ids, by_seed=True, wants_more=wants_more if filter_watched else None,
+        )
+        anilist_down = False
+    except (AnilistRecommendationDeferred, httpx.HTTPError):
+        # Build from MAL, then Jikan, instead of skipping the whole rebuild.
+        mark_degraded("anilist_seeds")
+        al_recs = {}
+        anilist_down = True
     mal_seeds = [*pinned, *new_seeds, *generic_pool[:5]]
     mal_ids = list(dict.fromkeys(show["mal_id"] for show in mal_seeds if show.get("mal_id")))
     token = None
@@ -201,7 +231,19 @@ async def prepare_seed_recommendations(
 
         # The history read may just have refreshed it, so the loaded user's token can be stale.
         token = (await get_or_refresh_mal_token(str(user["uid"])) if user.get("uid") else None) or user["mal_access_token"]
-    mal_recs = {mid: await get_mal_recommendations_for_id(token, mid) for mid in mal_ids}
+    mal_budget = MalBudget()
+    if anilist_down:
+        # Every seed then relies on MAL: ask for all of them, in seed order (Favorites seeds come
+        # first), with room for each one.
+        mal_ids = list(dict.fromkeys([*(show["mal_id"] for show in seeds if show.get("mal_id")), *mal_ids]))
+        mal_budget.calls = max(mal_budget.calls, len(mal_ids))
+    mal_recs = {mid: await get_mal_recommendations_for_id(token, mid, mal_budget) for mid in mal_ids}
+    if anilist_down:
+        jikan_budget = current_budget()  # shared with the rebuild's Jikan searches
+        seen_mal = watched[0] if filter_watched else set()
+        for mid in mal_ids:
+            if not mal_recs.get(mid):
+                mal_recs[mid] = await jikan_seed_recommendations(str(mid), seen_mal, jikan_budget)
     groups = [
         community_candidates(
             al_recs.get(int(seed.get("anilist_id") or 0), []),
@@ -210,18 +252,24 @@ async def prepare_seed_recommendations(
         for seed in seeds
     ]
     # Give both providers room in the per-seed shortlist before hydrating.
-    filter_watched = user.get("recommendations_filter_watched", True)
     groups = [_shortlist(_unwatched(group, watched, filter_watched)) for group in groups]
-    discovered, seasonal = await discover_top_picks(profile, now, hide_nsfw=hide_nsfw)
+    try:
+        discovered, seasonal = await discover_top_picks(
+            profile, now, hide_nsfw=hide_nsfw, listed=watched[1] if filter_watched else frozenset(),
+        )
+    except (AnilistRecommendationDeferred, httpx.HTTPError):
+        mark_degraded("discovery")
+        discovered, seasonal = [], []
     discover_group = [
         *(anime_candidate(media, "discovery") for media in discovered),
         *(anime_candidate(media, "seasonal") for media in seasonal),
     ]
     features.update({media["id"]: media for media in [*discovered, *seasonal]})
+    # Drop listed titles before taking 30, or heavy watchers get 30 shows they've already seen.
     fallback_group = [
         {"source": "fallback", "media": {}, "anilist_id": int(item["anilist_id"]), "mal_id": None}
         for item in fallbacks
-        if item.get("anilist_id")
+        if item.get("anilist_id") and not (filter_watched and str(item["anilist_id"]) in watched[1])
     ][:30]
     await hydrate_candidates([*groups, discover_group, fallback_group], features)
     franchises = franchise_groups(features)

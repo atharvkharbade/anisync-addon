@@ -4,9 +4,15 @@ from collections import Counter
 from datetime import datetime
 from json import dumps
 
+import httpx
+
+from app.api.anilist import AnilistRecommendationDeferred
+
 from app.services.recommendations.filters import matches_filters
+from app.services.recommendations.jikan_source import jikan_search_media, jikan_search_params
+from app.services.recommendations.mal_vocab import mal_id_for
 from app.services.recommendations.profile import Vector, profile_score, top_features
-from app.services.recommendations.shared_cache import FEATURE_FIELDS, get_discovery
+from app.services.recommendations.shared_cache import FEATURE_FIELDS, collect_discovery, mark_degraded
 from app.services.recommendations.slots import union_slot_items
 
 SEASONS = ("WINTER", "SPRING", "SUMMER", "FALL")
@@ -21,15 +27,57 @@ def seasons(now: datetime) -> tuple[tuple[int, str], tuple[int, str]]:
     return (now.year, SEASONS[quarter]), (now.year - (quarter == 0), SEASONS[quarter - 1])
 
 
-async def discover_top_picks(profile: Vector, now: datetime, *, hide_nsfw: bool) -> tuple[list[dict], list[dict]]:
+# Unseen titles wanted from each discovery query. Pages are read until there are this many titles the
+# user hasn't listed (or AniList runs out), so heavy watchers get as many fresh candidates as anyone.
+DISCOVERY_TARGETS = {"genre": 18, "tag": 18, "studio": 18, "season": 12}
+
+
+def _jikan_fallback(endpoint: str, params: dict | None):
+    if params is None:
+        return None
+
+    async def search(enough):
+        return await jikan_search_media(endpoint, params, enough)
+
+    return search
+
+
+async def _discover(*args) -> list[dict]:
+    """One discovery search; a failure loses only that search, not the others."""
+    try:
+        return await collect_discovery(*args)
+    except (AnilistRecommendationDeferred, httpx.HTTPError):
+        mark_degraded("discovery")
+        return []
+
+
+def _first_mapped(values: list[str]) -> list[str]:
+    """The first value with a MAL match, for a Jikan search; empty when none has one."""
+    return next(([value] for value in values if mal_id_for(value)), [])
+
+
+def _unseen_enough(listed: set[str], target: int):
+    def enough(items: list[dict]) -> bool:
+        return sum(str(item.get("id")) not in listed for item in items) >= target
+
+    return enough
+
+
+async def discover_top_picks(
+    profile: Vector, now: datetime, *, hide_nsfw: bool, listed: set[str] = frozenset(),
+) -> tuple[list[dict], list[dict]]:
+    """``listed`` holds the AniList IDs on the user's lists, as strings."""
+    # AniList reads an explicit null isAdult as a filter that matches nothing, so leave it out instead.
+    adult = {"adult": False} if hide_nsfw else {}
     discovered = []
-    for feature, filter_name, count in (("genre", "genre_in", 2), ("tag", "tag_in", 2)):
-        values = top_features(profile, feature, count)
+    for feature, filter_name in (("genre", "genre_in"), ("tag", "tag_in")):
+        values = top_features(profile, feature, 2)
         if not values:
             continue
         query = f"""
-            query ($values: [String], $adult: Boolean) {{
-                Page(perPage: 18) {{
+            query ($values: [String], $adult: Boolean, $page: Int, $perPage: Int) {{
+                Page(page: $page, perPage: $perPage) {{
+                    pageInfo {{ hasNextPage }}
                     media(type: ANIME, {filter_name}: $values, isAdult: $adult, sort: POPULARITY_DESC) {{
                         {FEATURE_FIELDS}
                     }}
@@ -37,62 +85,64 @@ async def discover_top_picks(profile: Vector, now: datetime, *, hide_nsfw: bool)
             }}
         """
         discovered.extend(
-            await get_discovery(
-                dumps((feature, sorted(values), hide_nsfw)),
+            await _discover(
+                "top:v2:" + dumps((feature, sorted(values), hide_nsfw)),
                 query,
-                {"values": values, "adult": False if hide_nsfw else None},
-                (("Page", "media"),),
+                {"values": values, **adult},
+                ("Page",),
+                "media",
+                _unseen_enough(listed, DISCOVERY_TARGETS[feature]),
+                _jikan_fallback("/anime", jikan_search_params(_first_mapped(values), hide_nsfw=hide_nsfw, order_by="members")),
             )
         )
     studio = top_features(profile, "studio", 1)
     if studio:
         query = f"""
-            query ($id: Int) {{
+            query ($id: Int, $page: Int, $perPage: Int) {{
                 Studio(id: $id) {{
-                    media(perPage: 18, isMain: true, sort: POPULARITY_DESC) {{
+                    media(page: $page, perPage: $perPage, isMain: true, sort: POPULARITY_DESC) {{
+                        pageInfo {{ hasNextPage }}
                         nodes {{ {FEATURE_FIELDS} }}
                     }}
                 }}
             }}
         """
         discovered.extend(
-            await get_discovery(
-                f"studio:{studio[0]}",
+            await _discover(
+                f"studio:v2:{studio[0]}",
                 query,
                 {"id": int(studio[0])},
-                (("Studio", "media", "nodes"),),
+                ("Studio", "media"),
+                "nodes",
+                _unseen_enough(listed, DISCOVERY_TARGETS["studio"]),
             )
         )
     if not profile:
         return discovered, []
 
-    (year, season), (last_year, last_season) = seasons(now)
     query = f"""
-        query ($year: Int, $season: MediaSeason, $lastYear: Int, $lastSeason: MediaSeason, $adult: Boolean) {{
-            current: Page(perPage: 12) {{
+        query ($year: Int, $season: MediaSeason, $adult: Boolean, $page: Int, $perPage: Int) {{
+            Page(page: $page, perPage: $perPage) {{
+                pageInfo {{ hasNextPage }}
                 media(type: ANIME, season: $season, seasonYear: $year, isAdult: $adult, sort: POPULARITY_DESC) {{
-                    {FEATURE_FIELDS}
-                }}
-            }}
-            last: Page(perPage: 12) {{
-                media(type: ANIME, season: $lastSeason, seasonYear: $lastYear, isAdult: $adult, sort: POPULARITY_DESC) {{
                     {FEATURE_FIELDS}
                 }}
             }}
         }}
     """
-    recent = await get_discovery(
-        f"season:{year}:{season}:{hide_nsfw}",
-        query,
-        {
-            "year": year,
-            "season": season,
-            "lastYear": last_year,
-            "lastSeason": last_season,
-            "adult": False if hide_nsfw else None,
-        },
-        (("current", "media"), ("last", "media")),
-    )
+    recent = []
+    for year, season in seasons(now):
+        recent.extend(
+            await _discover(
+                f"season:v2:{year}:{season}:{hide_nsfw}",
+                query,
+                {"year": year, "season": season, **adult},
+                ("Page",),
+                "media",
+                _unseen_enough(listed, DISCOVERY_TARGETS["season"]),
+                _jikan_fallback(f"/seasons/{year}/{season.lower()}", {"sfw": "true"} if hide_nsfw else {}),
+            )
+        )
     return discovered, recent
 
 

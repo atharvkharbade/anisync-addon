@@ -167,6 +167,7 @@ def _start_guest_settings(user: dict) -> None:
     session["user"] = {"uid": str(user["uid"]), "is_guest": True}
     session[PROOF] = guest_settings_proof(user)
     session.pop("install_link_csrf", None)
+    session.pop("rec_refresh_csrf", None)
     session.pop(SETTINGS_ATTEMPT, None)
     session.pop("tracker_attempt_binding", None)
     session.pop(CLAIM_SESSION_KEY, None)
@@ -275,7 +276,7 @@ async def configure(user_id: str = ""):
     ):
         simkl_reconnect_reason = "legacy_login"
 
-    from app.services.recommendations.slots import normalize_slot_settings
+    from app.services.recommendations.slots import live_row_apps, normalize_slot_settings
     from app.services.recommendations.themes import normalize_theme_settings, theme_count
 
     kitsu_grant = get_kitsu_grant(user, {"token_expired": 1})
@@ -410,6 +411,8 @@ async def configure(user_id: str = ""):
             playback_grants=playback_grants,
             playback_owner=playback_owner,
             install_reset_csrf=session.setdefault("install_link_csrf", secrets.token_urlsafe(32)) if playback_owner else None,
+            rec_refresh_csrf=session.setdefault("rec_refresh_csrf", secrets.token_urlsafe(32)) if playback_owner else None,
+            rec_refresh_apps=" or ".join(live_row_apps(uid)) if rec_live_names else "",
             install_reset_label=RESET_INSTALL_LINK,
             install_reset_confirmation=RESET_CONFIRMATION,
             install_delivery_labels=INSTALL_DELIVERY_LABELS,
@@ -464,6 +467,32 @@ async def reset_install_link():
     response = redirect(url_for("ui.configure"), code=303)
     response.headers["Cache-Control"] = "no-store"
     return response
+
+
+@ui_bp.post("/configure/refresh-rows")
+@rate_limit(limit=10, period_seconds=60)
+async def refresh_recommendation_rows():
+    """"Refresh my rows": new shows for the "Because you watched" rows now, not at the daily rotation."""
+    headers = {"Cache-Control": "no-store"}
+    owner = owning_user(session)
+    if not owner:
+        return {"status": "error", "message": SIGN_IN_TITLE}, 403, headers
+    supplied = (await request.form).get("csrf_token", "")
+    expected = session.get("rec_refresh_csrf")
+    if not expected or not supplied.isascii() or not compare_digest(supplied, expected):
+        return {"status": "error", "message": "Reload the page and try again."}, 403, headers
+    from app.services.recommendations import request_row_refresh
+
+    try:
+        status, wait = request_row_refresh(owner)
+    except Exception as error:
+        logger.warning("Row refresh failed: %s", type(error).__name__)
+        return {"status": "error", "message": "Couldn't refresh right now. Try again in a moment."}, 503, headers
+    if status == "off":
+        return {"status": "error", "message": "Turn on recommendations and save first."}, 409, headers
+    if status == "cooldown":
+        return {"status": "cooldown", "retry_after": wait}, 429, headers
+    return {"status": "started"}, 202, headers
 
 
 @ui_bp.route("/delete-account", methods=["POST"])

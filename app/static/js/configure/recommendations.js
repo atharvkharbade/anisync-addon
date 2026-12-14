@@ -161,3 +161,51 @@ document.addEventListener('DOMContentLoaded', () => {
     document.addEventListener('configure:changed', syncTopPicks);
     syncTopPicks();
 });
+
+document.addEventListener('DOMContentLoaded', () => {
+    const button = document.getElementById('rec-refresh-btn');
+    const status = document.getElementById('rec-refresh-status');
+    if (!button || !status) return;
+    const minutes = seconds => Math.max(1, Math.ceil(seconds / 60));
+    const coolDown = seconds => {
+        button.disabled = true;
+        button.textContent = 'Refreshed';
+        setTimeout(() => {
+            button.disabled = false;
+            button.textContent = 'Refresh';
+        }, seconds * 1000);
+    };
+
+    button.addEventListener('click', async () => {
+        button.disabled = true;
+        button.textContent = 'Refreshing…';
+        status.textContent = '';
+        const body = new FormData();
+        body.append('csrf_token', button.dataset.csrf || '');
+        let data = {};
+        let response;
+        try {
+            response = await fetch('/configure/refresh-rows', {
+                method: 'POST', body, credentials: 'same-origin', headers: {'Accept': 'application/json'},
+            });
+            data = await response.json().catch(() => ({}));
+        } catch {
+            response = null;
+        }
+        if (response?.status === 202) {
+            const apps = button.dataset.apps;
+            status.textContent = apps
+                ? `Picking new shows and themes for your rows. Reopen ${apps} in about a minute to see them.`
+                : 'Picking new shows and themes for your rows. They update in about a minute.';
+            coolDown(300);
+        } else if (response?.status === 429 && data.retry_after) {
+            const wait = minutes(data.retry_after);
+            status.textContent = `Refreshed just now. You can refresh again in ${wait} minute${wait === 1 ? '' : 's'}.`;
+            coolDown(data.retry_after);
+        } else {
+            status.textContent = data.message || "Couldn't refresh right now. Try again in a moment.";
+            button.disabled = false;
+            button.textContent = 'Refresh';
+        }
+    });
+});

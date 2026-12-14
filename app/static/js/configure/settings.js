@@ -397,6 +397,18 @@
                 nameInput.value = !nameInput.disabled && cfg.title?.trim() || defName;
                 nameInput.placeholder = defName;
             }
+            // Rows named after their show or theme can't be renamed; say why instead of a dead field.
+            const titleReset = document.getElementById('modalResetTitleBtn');
+            if (titleReset) titleReset.hidden = hasGeneratedCatalogName(catId);
+            const titleNote = document.getElementById('modalTitleNote');
+            if (titleNote) {
+                titleNote.hidden = !hasGeneratedCatalogName(catId);
+                titleNote.textContent = catId.startsWith('anisync_theme')
+                    ? 'Named after its theme. It changes when the row refreshes.'
+                    : catId === 'anisync_liked'
+                        ? 'Named by AniSync from your watchlist.'
+                        : 'Named after the show this row is based on. It changes when the row refreshes.';
+            }
 
             // Placement
             const placementSec = document.getElementById('modalPlacementSection');
