@@ -44,8 +44,10 @@ async def handle_subtitles(user_id: str, content_type: str, content_id: str):
     if access.notice_only:
         return await respond_with(empty)
 
+    from app.services.db.events import tracking_events_enabled
+
     user = access.user
-    if user.get("tracking_events_enabled") is True:
+    if tracking_events_enabled(user):
         if content_type in ("anime", "series", "movie") and any(
             progress_sync_enabled(user, tracker) for tracker in TRACKER_TOKENS
         ):

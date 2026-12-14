@@ -122,6 +122,11 @@ def insert_user(user_details: dict) -> bool:
     if "manifest_token" not in user_details:
         user_details["manifest_token"] = secrets.token_urlsafe(16)
         user_details["allow_legacy_uid"] = False
+    if not user_details.get("is_guest"):
+        if "tracking_events_enabled" not in user_details:
+            user_details["tracking_events_enabled"] = True
+        if not user_details.get("tracking_events_revision"):
+            user_details["tracking_events_revision"] = secrets.token_hex(12)
     try:
         return users_collection.insert_one(user_details).acknowledged
     except DuplicateKeyError:

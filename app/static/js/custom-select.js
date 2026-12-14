@@ -87,15 +87,166 @@
             return select.disabled || Boolean(select.closest('fieldset:disabled'));
         }
 
+        const SEARCH_THRESHOLD = 10;
+        let searchInput = null;
+        let emptyEl = null;
+        let typeBuffer = '';
+        let typeTimer = null;
+
+        function getVisibleEnabledIndices() {
+            const optionEls = menu.querySelectorAll('.as-custom-select-option');
+            const indices = [];
+            optionEls.forEach((el) => {
+                if (el.hidden) return;
+                const idx = Number(el.dataset.index);
+                if (!Number.isNaN(idx) && select.options[idx] && !select.options[idx].disabled) {
+                    indices.push(idx);
+                }
+            });
+            return indices;
+        }
+
+        function applyFilter(rawQuery) {
+            const query = (rawQuery || '').trim().toLowerCase();
+            const optionEls = menu.querySelectorAll('.as-custom-select-option');
+            let firstMatch = -1;
+            let visibleCount = 0;
+            optionEls.forEach((el) => {
+                const idx = Number(el.dataset.index);
+                const text = (select.options[idx]?.text || '').toLowerCase();
+                const matches = !query || text.includes(query);
+                el.hidden = !matches;
+                if (matches) {
+                    visibleCount++;
+                    if (firstMatch === -1 && !select.options[idx]?.disabled) {
+                        firstMatch = idx;
+                    }
+                }
+            });
+            if (emptyEl) {
+                emptyEl.hidden = visibleCount > 0;
+            }
+            if (query) {
+                focusedIndex = firstMatch;
+            } else if (select.selectedIndex >= 0 && !select.options[select.selectedIndex]?.disabled) {
+                focusedIndex = select.selectedIndex;
+            } else {
+                focusedIndex = firstMatch;
+            }
+            updateFocusedOption();
+            if (focusedIndex >= 0) {
+                scrollOptionIntoView(focusedIndex);
+            }
+        }
+
+        function moveFocus(step) {
+            const visible = getVisibleEnabledIndices();
+            if (!visible.length) return;
+            const pos = visible.indexOf(focusedIndex);
+            let nextPos;
+            if (pos === -1) {
+                nextPos = step > 0 ? 0 : visible.length - 1;
+            } else {
+                nextPos = Math.max(0, Math.min(visible.length - 1, pos + step));
+            }
+            focusedIndex = visible[nextPos];
+            updateFocusedOption();
+            scrollOptionIntoView(focusedIndex);
+        }
+
+        function handleTypeahead(char, isOpen) {
+            clearTimeout(typeTimer);
+            const ch = char.toLowerCase();
+            const repeated = typeBuffer.length === 1 && typeBuffer === ch;
+            typeBuffer = repeated ? ch : typeBuffer + ch;
+            typeTimer = setTimeout(() => { typeBuffer = ''; }, 600);
+
+            const options = Array.from(select.options);
+            const total = options.length;
+            if (!total) return;
+
+            const startIdx = repeated
+                ? ((isOpen ? focusedIndex : select.selectedIndex) + 1) % total
+                : 0;
+
+            let matchIdx = -1;
+            let containsIdx = -1;
+            for (let i = 0; i < total; i++) {
+                const idx = (startIdx + i) % total;
+                const opt = options[idx];
+                if (opt.disabled) continue;
+                const text = opt.text.trim().toLowerCase();
+                if (text.startsWith(typeBuffer)) {
+                    matchIdx = idx;
+                    break;
+                }
+                if (containsIdx === -1 && text.includes(typeBuffer)) {
+                    containsIdx = idx;
+                }
+            }
+            const target = matchIdx !== -1 ? matchIdx : containsIdx;
+            if (target === -1) return;
+
+            if (isOpen) {
+                focusedIndex = target;
+                updateFocusedOption();
+                scrollOptionIntoView(focusedIndex);
+            } else {
+                selectOption(target);
+            }
+        }
+
         function updateFromSelect() {
             trigger.disabled = isSelectDisabled();
 
             // Rebuild option list
             menu.replaceChildren();
+            searchInput = null;
+            emptyEl = null;
             const options = Array.from(select.options);
             const selectedOption = select.selectedOptions[0] || options[0];
 
             labelSpan.textContent = selectedOption ? selectedOption.text : 'Select...';
+
+            if (options.length > SEARCH_THRESHOLD) {
+                const searchWrap = document.createElement('div');
+                searchWrap.className = 'as-custom-select-search-wrap';
+                searchInput = document.createElement('input');
+                searchInput.type = 'search';
+                searchInput.className = 'as-custom-select-search';
+                searchInput.placeholder = 'Search\u2026';
+                searchInput.autocomplete = 'off';
+                searchInput.spellcheck = false;
+                searchInput.setAttribute('aria-label', 'Filter options');
+                searchInput.addEventListener('input', () => {
+                    applyFilter(searchInput.value);
+                });
+                searchInput.addEventListener('keydown', (e) => {
+                    if (e.key === 'ArrowDown') {
+                        e.preventDefault();
+                        moveFocus(1);
+                    } else if (e.key === 'ArrowUp') {
+                        e.preventDefault();
+                        moveFocus(-1);
+                    } else if (e.key === 'Enter') {
+                        e.preventDefault();
+                        if (focusedIndex >= 0) {
+                            selectOption(focusedIndex);
+                            close();
+                            trigger.focus();
+                        }
+                    } else if (e.key === 'Escape') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        close();
+                        trigger.focus();
+                    } else if (e.key === 'Tab') {
+                        close();
+                    }
+                });
+                searchWrap.appendChild(searchInput);
+                menu.appendChild(searchWrap);
+            }
 
             options.forEach((opt, idx) => {
                 const optEl = document.createElement('div');
@@ -132,6 +283,14 @@
 
                 menu.appendChild(optEl);
             });
+
+            if (options.length > SEARCH_THRESHOLD) {
+                emptyEl = document.createElement('div');
+                emptyEl.className = 'as-custom-select-empty';
+                emptyEl.textContent = 'No matches';
+                emptyEl.hidden = true;
+                menu.appendChild(emptyEl);
+            }
         }
 
         function selectOption(index) {
@@ -150,6 +309,7 @@
 
         // Prevent focus from leaving the trigger (or tripping Bootstrap modal focus traps) when interacting with menu
         menu.addEventListener('mousedown', (e) => {
+            if (e.target.closest('.as-custom-select-search')) return;
             e.preventDefault();
         });
 
@@ -161,9 +321,9 @@
                 activeClose();
             }
 
-            // Portal menu to <body> (or closest <dialog>) so ancestor transforms/filters
-            // inside modals can never offset position: fixed coordinates.
-            const portalHost = wrap.closest('dialog') || document.body;
+            // Portal menu to closest <dialog> or Bootstrap .modal (so modal FocusTrap allows
+            // typing in the search input) or <body> so ancestor transforms never offset fixed coords.
+            const portalHost = wrap.closest('dialog, .modal') || document.body;
             if (menu.parentNode !== portalHost) {
                 portalHost.appendChild(menu);
             }
@@ -172,6 +332,10 @@
             if (menu._onCloseEnd) {
                 menu.removeEventListener('transitionend', menu._onCloseEnd);
                 menu._onCloseEnd = null;
+            }
+            if (searchInput && searchInput.value) {
+                searchInput.value = '';
+                applyFilter('');
             }
             menu.classList.remove('is-closing');
             wrap.classList.add('is-open');
@@ -184,6 +348,14 @@
             focusedIndex = select.selectedIndex;
             updateFocusedOption();
             scrollOptionIntoView(focusedIndex);
+
+            if (searchInput && !window.matchMedia('(pointer: coarse)').matches) {
+                requestAnimationFrame(() => {
+                    if (wrap.classList.contains('is-open') && searchInput) {
+                        searchInput.focus({ preventScroll: true });
+                    }
+                });
+            }
         }
 
         function onViewportChange(e) {
@@ -210,7 +382,7 @@
             const spaceBelow = Math.floor(viewportHeight - rect.bottom - gap - margin);
             const spaceAbove = Math.floor(rect.top - gap - margin);
             const naturalHeight = Math.min(280, Math.floor(viewportHeight * 0.42), menu.scrollHeight + 2);
-            const openUpward = spaceBelow < naturalHeight && spaceAbove > spaceBelow;
+            const openUpward = spaceBelow < Math.min(naturalHeight, 180) && spaceAbove > spaceBelow;
 
             const width = rect.width;
             const left = Math.max(margin, Math.min(rect.left, viewportWidth - width - margin));
@@ -324,26 +496,14 @@
                 if (!isOpen) {
                     open();
                 } else {
-                    let next = focusedIndex + 1;
-                    while (next < total && select.options[next]?.disabled) next++;
-                    if (next < total) {
-                        focusedIndex = next;
-                        updateFocusedOption();
-                        scrollOptionIntoView(focusedIndex);
-                    }
+                    moveFocus(1);
                 }
             } else if (e.key === 'ArrowUp') {
                 e.preventDefault();
                 if (!isOpen) {
                     open();
                 } else {
-                    let prev = focusedIndex - 1;
-                    while (prev >= 0 && select.options[prev]?.disabled) prev--;
-                    if (prev >= 0) {
-                        focusedIndex = prev;
-                        updateFocusedOption();
-                        scrollOptionIntoView(focusedIndex);
-                    }
+                    moveFocus(-1);
                 }
             } else if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
@@ -363,6 +523,13 @@
                 }
             } else if (e.key === 'Tab') {
                 if (isOpen) close();
+            } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                if (isOpen && searchInput) {
+                    searchInput.focus({ preventScroll: true });
+                } else {
+                    e.preventDefault();
+                    handleTypeahead(e.key, isOpen);
+                }
             }
         });
 

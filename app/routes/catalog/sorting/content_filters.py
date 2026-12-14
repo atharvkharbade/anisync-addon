@@ -53,8 +53,15 @@ def _matches_exclusions(meta, genres, tags, keywords):
 
 
 def _keyword_pattern(user):
-    words = [re.escape(word) for word in user.get("excluded_keywords") or () if word]
-    return re.compile(r"\b(?:" + "|".join(words) + r")\b", re.IGNORECASE) if words else None
+    parts = []
+    for word in user.get("excluded_keywords") or ():
+        if not word:
+            continue
+        escaped = re.escape(word)
+        prefix = r"(?<!\w)" if re.match(r"\w", word[0]) else ""
+        suffix = r"(?!\w)" if re.match(r"\w", word[-1]) else ""
+        parts.append(f"{prefix}{escaped}{suffix}")
+    return re.compile("|".join(parts), re.IGNORECASE) if parts else None
 
 
 def excluded_by_user(meta: dict, user: dict) -> bool:

@@ -19,7 +19,7 @@
                 <input type="hidden" id="kitsu_sync_progress_val" name="kitsu_sync_progress" value="{{ 'true' if user.get('kitsu_sync_progress', True) else 'false' }}">
                 {% endif %}
                 <input type="hidden" id="tracking_events_enabled_val" name="tracking_events_enabled"
-                    value="{{ 'true' if user.get('tracking_events_enabled', False) else 'false' }}">
+                    value="{{ 'true' if (not user.get('is_guest')) and (user.get('tracking_events_enabled') is sameas true) else 'false' }}">
                 <input type="hidden" id="sync_unlisted_val" name="sync_unlisted"
                     value="{{ 'true' if user.get('sync_unlisted', True) else 'false' }}">
                 <input type="hidden" id="rewatch_completed_val" name="rewatch_completed"

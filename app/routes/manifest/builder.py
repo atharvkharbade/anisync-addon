@@ -38,9 +38,11 @@ def build_user_manifest(user_id: str, user: dict | None, *, schedule_recommendat
 
     enable_recommendations = not user.get("is_guest") and user.get("enable_recommendations", False)
 
+    from app.services.db.events import tracking_events_enabled
+
     user_manifest_data = MANIFEST.copy()
     resources = ["subtitles"]
-    if user.get("tracking_events_enabled") is True:
+    if tracking_events_enabled(user):
         resources.extend(
             {"name": name, "types": MANIFEST["types"].copy(), "idPrefixes": ["kitsu:", "mal:", "anilist:", "simkl:"]}
             for name in ("player", "library")

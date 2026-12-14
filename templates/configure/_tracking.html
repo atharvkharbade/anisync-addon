@@ -10,14 +10,14 @@
     {% endif %}
     <div class="as-card as-options-card" id="playback-events-card">
         <h2>Playback events</h2>
-        {{ preference_switch('tracking_events_enabled', 'Enable playback events', 'Auto-track episode progress directly from Stremio or Nuvio.', user.get('tracking_events_enabled', false)) }}
+        {{ preference_switch('tracking_events_enabled', 'Enable playback events', 'Auto-track episode progress directly from Stremio or Nuvio.', (not user.get('is_guest')) and (user.get('tracking_events_enabled') is sameas true)) }}
         <p class="as-row-help" id="playback-events-availability" hidden>Enable progress sync for a tracker in Accounts to use playback events.</p>
         {% call field_row('tracking_events_threshold', 'Watched threshold', 'Progress to count as watched.', row_class='as-tracking-threshold') %}
         <div class="as-stepper as-stepper--unit" data-step-size="5">
             <button type="button" class="as-btn as-icon-btn" data-rec-step="-1" aria-label="Decrease watched threshold">−</button>
             <span class="as-stepper-value">
                 <input class="form-control as-input" type="number" id="tracking_events_threshold" name="tracking_events_threshold"
-                       min="50" max="95" step="1" value="{{ user.get('tracking_events_threshold', 80) }}">
+                       min="50" max="95" step="1" value="{{ user.get('tracking_events_threshold', 75) }}">
                 <span class="as-stepper-unit" aria-hidden="true">%</span>
             </span>
             <button type="button" class="as-btn as-icon-btn" data-rec-step="1" aria-label="Increase watched threshold">+</button>

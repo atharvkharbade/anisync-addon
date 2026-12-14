@@ -413,6 +413,8 @@ async def _run_claimed(uid: str, provider: str, key: str, owner: str) -> None:
             from app.services.stremio_renewal import renew_stremio_session
             new_key = await renew_stremio_session(grant)
             if new_key:
+                result = result.carry_writes()
+                status = "ok"
                 # The retry handles errors like the first attempt: only a rejected key is terminal.
                 try:
                     async with asyncio.timeout_at(deadline):

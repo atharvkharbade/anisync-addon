@@ -426,14 +426,17 @@ async def handle_configure_form(loaded_user: dict, form):
         user["combine_watchlists"] = form.get("combine_watchlists") == "true"
     disable_tracking = False
     previous_consent = user.get("tracking_events_revision")
-    if "tracking_events_enabled" in form:
+    if "tracking_events_enabled" in form and not user.get("is_guest"):
+        from app.services.db.events import tracking_events_enabled
+
         enabled = form.get("tracking_events_enabled") == "true"
-        was_enabled = user.get("tracking_events_enabled") is True
-        if enabled != was_enabled:
+        was_enabled = tracking_events_enabled(user)
+        if enabled != was_enabled or "tracking_events_enabled" not in user:
             user["tracking_events_enabled"] = enabled
-            user["tracking_events_revision"] = token_hex(12)
-            disable_tracking = not enabled
-    if "tracking_events_threshold" in form:
+            if enabled != was_enabled or not user.get("tracking_events_revision"):
+                user["tracking_events_revision"] = token_hex(12)
+            disable_tracking = not enabled and was_enabled
+    if "tracking_events_threshold" in form and not user.get("is_guest"):
         user["tracking_events_threshold"] = tracking_threshold(form.get("tracking_events_threshold"))
     if "sync_unlisted" in form:
         user["sync_unlisted"] = form.get("sync_unlisted") == "true"

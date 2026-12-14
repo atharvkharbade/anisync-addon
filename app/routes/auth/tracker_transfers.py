@@ -1,9 +1,11 @@
 """Resume authorized account transfers across single-document Mongo writes."""
 
+import asyncio
 import time
 from contextlib import ExitStack, contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
+from app.lib.log import get_logger
 from app.lib.simkl_credentials import SIMKL_V2_GRANT_FIELDS
 from app.routes.auth.helpers import (
     _PREFIXES,
@@ -46,10 +48,15 @@ from app.services.db.playback_grants import (
     transfer_in_progress as _transfer_in_progress,
 )
 from app.services.db.users import observed_user_fields, user_document_selector
-from app.services.simkl_auth import schedule_simkl_revocation
+from app.services.db.write_leases import claim_write_lease, release_write_lease, renew_write_lease
+from app.services.simkl_auth import collect_simkl_revocations, schedule_simkl_revocation
 from app.services.simkl_membership import SIMKL_MEMBERSHIP_COLLECTION
 
+logger = get_logger("auth")
 TRANSFERS = TRACKER_TRANSFERS
+_SWEEP_LEASE_KEY = "sweep:stale_tracker_transfers"
+_SWEEP_LEASE_SECONDS = 120
+_SWEEP_INTERVAL_SECONDS = 600
 _PROFILE_FIELDS = {
     "mal": ("name", "mal_picture", "mal_refresh_token", "mal_expires_at", "mal_refresh_lock_owner"),
     "anilist": ("anilist_username", "anilist_picture"),
@@ -154,6 +161,10 @@ def _move_fields(user, provider, identity):
     return fields
 
 
+def _utc_now() -> datetime:
+    return datetime.now(UTC).replace(tzinfo=None)
+
+
 def prepare_transfer(claim, winner, loser, action, moves, keys):
     provider = claim["provider"]
     guards = {"manifest_token", "kitsu_link_id"}
@@ -167,6 +178,7 @@ def prepare_transfer(claim, winner, loser, action, moves, keys):
         "loser_guard_fields": sorted(guards), "cache_keys": account_cache_keys(loser),
         "provider": provider, "tracker_id": claim["tracker_id"],
         "moves": {tracker: _move_fields(loser, tracker, identity) for tracker, identity in moves.items()},
+        "created_at": _utc_now(),
     }
     if action in ("keep", "move"):
         job["fields"] = claim["fields"]
@@ -365,6 +377,104 @@ def complete_transfer(job):
     return winner
 
 
+def _job_lock_args(job):
+    winner = job["winner"]["uid"]
+    loser = job["loser"]["uid"]
+    kitsu_targets = (winner, loser) if job.get("provider") == "kitsu" else loser
+    return job["keys"], (winner, loser), kitsu_targets
+
+
+def _resume_transfer_job(job, transfers) -> bool:
+    """Lock, re-read, and complete a saved transfer job. Returns True when completed."""
+    keys, accounts, kitsu_targets = _job_lock_args(job)
+    with transfer_locks(keys, accounts, kitsu_targets):
+        current = transfers.find_one({"_id": job["_id"]})
+        if not current:
+            return False
+        complete_transfer(current)
+        return True
+
+
+def resume_stale_transfers(older_than_seconds: int = 300, *, revocations: set[str] | None = None) -> int:
+    """Finish saved tracker transfers left behind by interrupted requests.
+
+    Pass `revocations` when running in a worker thread: discarded Simkl grants are added to it so the
+    caller can revoke them on the event loop.
+    """
+    if revocations is not None:
+        with collect_simkl_revocations(revocations):
+            return resume_stale_transfers(older_than_seconds)
+    owner = claim_write_lease(_SWEEP_LEASE_KEY, duration=_SWEEP_LEASE_SECONDS, database=db)
+    if not owner:
+        return 0
+    finished = 0
+    try:
+        transfers = db.get_collection(TRANSFERS)
+        cutoff = _utc_now() - timedelta(seconds=older_than_seconds)
+        query = {
+            "$or": [
+                {"created_at": {"$exists": False}},
+                {"created_at": None},
+                {"created_at": {"$lt": cutoff}},
+            ],
+        }
+        for job in list(transfers.find(query)):
+            if not renew_write_lease(_SWEEP_LEASE_KEY, owner, _SWEEP_LEASE_SECONDS, database=db):
+                logger.warning("Stale tracker transfer sweep lost its lease")
+                break
+            try:
+                if _resume_transfer_job(job, transfers):
+                    finished += 1
+            except (TrackerAccountConflict, LinkConflict) as error:
+                winner_uid = (job.get("winner") or {}).get("uid") if isinstance(job, dict) else None
+                loser_uid = (job.get("loser") or {}).get("uid") if isinstance(job, dict) else None
+                logger.warning(
+                    "Stale tracker transfer deferred (%s, provider=%s, action=%s, winner=%s, loser=%s)",
+                    type(error).__name__,
+                    job.get("provider") if isinstance(job, dict) else None,
+                    job.get("action") if isinstance(job, dict) else None,
+                    identity_digest(winner_uid)[:12] if winner_uid else "unknown",
+                    identity_digest(loser_uid)[:12] if loser_uid else "unknown",
+                )
+            except Exception:
+                logger.exception(
+                    "Stale tracker transfer failed (provider=%s, action=%s)",
+                    job.get("provider") if isinstance(job, dict) else None,
+                    job.get("action") if isinstance(job, dict) else None,
+                )
+        return finished
+    finally:
+        try:
+            release_write_lease(_SWEEP_LEASE_KEY, owner, database=db)
+        except Exception as error:
+            logger.warning("Stale transfer sweep lease release failed: %s", type(error).__name__)
+
+
+async def run_stale_transfer_sweep(older_than_seconds: int = 300) -> int:
+    """Run the sweep in a worker thread, then revoke discarded Simkl grants back on the event loop."""
+    revocations: set[str] = set()
+    try:
+        return await asyncio.to_thread(
+            resume_stale_transfers, older_than_seconds=older_than_seconds, revocations=revocations,
+        )
+    finally:
+        if revocations:
+            schedule_simkl_revocation(*revocations)
+
+
+async def sweep_stale_transfers(
+    interval_seconds: int = _SWEEP_INTERVAL_SECONDS,
+    *,
+    older_than_seconds: int = 300,
+) -> None:
+    while True:
+        await asyncio.sleep(interval_seconds)
+        try:
+            await run_stale_transfer_sweep(older_than_seconds)
+        except Exception:
+            logger.exception("Stale tracker transfer sweep failed")
+
+
 @contextmanager
 def tracker_signin_lock(key, lock):
     """Finish a saved transfer before resolving an affected freshly verified identity."""
@@ -378,13 +488,8 @@ def tracker_signin_lock(key, lock):
         job = transfers.find_one({"keys": key})
         if not job:
             continue
-        loser = job["loser"]["uid"]
-        kitsu_targets = (job["winner"]["uid"], loser) if job.get("provider") == "kitsu" else loser
-        with transfer_locks(job["keys"], (job["winner"]["uid"], loser), kitsu_targets):
-            current = transfers.find_one({"_id": job["_id"]})
-            if current:
-                try:
-                    complete_transfer(current)
-                except TrackerAccountConflict:
-                    if transfers.find_one({"_id": job["_id"]}, {"_id": 1}):
-                        raise
+        try:
+            _resume_transfer_job(job, transfers)
+        except TrackerAccountConflict:
+            if transfers.find_one({"_id": job["_id"]}, {"_id": 1}):
+                raise

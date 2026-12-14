@@ -57,10 +57,11 @@ def create_app() -> App:
     watched_sweep = None
     afl_sweep = None
     schedule_sweep = None
+    transfer_sweep = None
 
     @app_.before_serving
     async def startup():
-        nonlocal event_sweep, push_sweep, watched_sweep, afl_sweep, schedule_sweep
+        nonlocal event_sweep, push_sweep, watched_sweep, afl_sweep, schedule_sweep, transfer_sweep
         # The CLI configures worker logging before importing run:app. Reapply at
         # startup for launchers which configure uvicorn after importing the app.
         setup_logging()
@@ -104,6 +105,14 @@ def create_app() -> App:
         except Exception:
             _http_logger.exception("Failed to finish interrupted account deletions")
 
+        from app.routes.auth.tracker_transfers import run_stale_transfer_sweep, sweep_stale_transfers
+
+        try:
+            await run_stale_transfer_sweep()
+        except Exception:
+            _http_logger.exception("Failed to finish interrupted tracker transfers")
+        transfer_sweep = asyncio.create_task(sweep_stale_transfers())
+
         # Ensure Fribb mappings are populated and schema is up-to-date in the background
         from app.lib.id_resolver import ensure_fribb_mappings
         from app.services.http import get_client
@@ -136,7 +145,11 @@ def create_app() -> App:
 
     @app_.after_serving
     async def shutdown():
-        sweeps = [task for task in (event_sweep, push_sweep, watched_sweep, afl_sweep, schedule_sweep) if task]
+        sweeps = [
+            task
+            for task in (event_sweep, push_sweep, watched_sweep, afl_sweep, schedule_sweep, transfer_sweep)
+            if task
+        ]
         for task in sweeps:
             task.cancel()
         if sweeps:

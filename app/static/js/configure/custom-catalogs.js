@@ -32,6 +32,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const mdbKeyModal = document.getElementById('cc-mdb-apikey');
     const mdbKeyHidden = document.getElementById('mdblist_api_key');
     const mdbKeySaved = document.getElementById('cc-mdb-saved');
+    const tmdbRegionSelect = document.getElementById('cc-tmdb-region');
     const tmdbProviderSelect = document.getElementById('cc-tmdb-provider');
     const tmdbMediaSelect = document.getElementById('cc-tmdb-media');
     const contentRegionSelect = document.getElementById('content_region');
@@ -167,8 +168,26 @@ document.addEventListener('DOMContentLoaded', () => {
             if (selectedKind === 'tmdb_streaming') loadTmdbProviders();
         });
     }
+    if (tmdbRegionSelect) {
+        tmdbRegionSelect.addEventListener('change', () => {
+            if (contentRegionSelect && contentRegionSelect.value !== tmdbRegionSelect.value) {
+                contentRegionSelect.value = tmdbRegionSelect.value;
+                contentRegionSelect.dispatchEvent(new Event('change', {bubbles: true}));
+                return;
+            }
+            if (modalEl.classList.contains('show') && selectedKind === 'tmdb_streaming') {
+                resetPreview();
+                loadTmdbProviders();
+            }
+        });
+    }
     if (contentRegionSelect) {
         contentRegionSelect.addEventListener('change', () => {
+            if (tmdbRegionSelect && tmdbRegionSelect.value !== contentRegionSelect.value) {
+                tmdbRegionSelect.value = contentRegionSelect.value;
+                tmdbRegionSelect.dispatchEvent(new Event('change', {bubbles: true}));
+                return;
+            }
             if (modalEl.classList.contains('show') && selectedKind === 'tmdb_streaming') {
                 resetPreview();
                 loadTmdbProviders();
@@ -259,7 +278,13 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         nameInput.value = '';
         nameEdited = false;
-        if (kind === 'tmdb_streaming') loadTmdbProviders();
+        if (kind === 'tmdb_streaming') {
+            if (tmdbRegionSelect && contentRegionSelect && tmdbRegionSelect.value !== contentRegionSelect.value) {
+                tmdbRegionSelect.value = contentRegionSelect.value;
+                tmdbRegionSelect.dispatchEvent(new Event('change', {bubbles: true}));
+            }
+            loadTmdbProviders();
+        }
         if (kind === 'anilist_search') {
             resetGenrePicker();
             resetTagPicker();

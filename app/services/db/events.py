@@ -20,9 +20,21 @@ def utc_now() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
 
 
+def tracking_events_enabled(user: dict | None) -> bool:
+    if not user or user.get("is_guest"):
+        return False
+    # Existing accounts that never chose stay off; new accounts are created with it on.
+    return user.get("tracking_events_enabled") is True
+
+
 def active_user(uid: str, consent: str | None) -> dict | None:
     return users_collection.find_one(
-        {"uid": uid, "tracking_events_enabled": True, "tracking_events_revision": consent}
+        {
+            "uid": uid,
+            "is_guest": {"$ne": True},
+            "tracking_events_enabled": True,
+            "tracking_events_revision": consent,
+        }
     )
 
 

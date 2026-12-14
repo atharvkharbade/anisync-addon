@@ -168,6 +168,7 @@ def _new_user(uid: str) -> dict:
         "uid": uid, "manifest_token": token_urlsafe(24), "allow_legacy_uid": False,
         "created_at": datetime.now(UTC).replace(tzinfo=None), "enable_catalogs": True,
         "enable_recommendations": False, "enable_discovery_catalogs": False, "sync_unlisted": True,
+        "tracking_events_enabled": True, "tracking_events_revision": token_hex(12),
         "show_filler_tags": False, "show_recap_tags": False, "show_airing_in_synopsis": False, "show_tracking_in_synopsis": False,
     }
 

@@ -124,8 +124,10 @@ def _accept(event):
         access = resolve_install(event.credential)
         if not access or access.notice_only:
             return [], None
+        from app.services.db.events import tracking_events_enabled
+
         user = access.user
-        if user.get("tracking_events_enabled") is not True:
+        if not tracking_events_enabled(user):
             return [], None
         if event.resource == "player":
             job_ids, mirror = accept_player(user, event.content_type, event.parsed, event.action, event.position, event.duration)

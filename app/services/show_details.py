@@ -319,17 +319,17 @@ async def get_show_details(anilist_id: int | str | None, mal_id: int | str | Non
         except anilist_api.AnilistRecommendationDeferred:
             return _empty_details(degraded=True)
         except httpx.HTTPStatusError as exc:
-            if exc.response is not None and exc.response.status_code == 429:
-                return _empty_details(degraded=True)
-            logger.warning("Failed to fetch AniList show details for %s: HTTP %s", cache_key, exc.response.status_code if exc.response else "?")
-            empty = _empty_details()
-            _write_cache(cache_key, empty, _ttl_for_anilist_status(None, is_empty=True))
-            return empty
+            status = exc.response.status_code if exc.response is not None else None
+            if status == 404:
+                empty = _empty_details()
+                _write_cache(cache_key, empty, _ttl_for_anilist_status(None, is_empty=True))
+                return empty
+            if status != 429:
+                logger.warning("Failed to fetch AniList show details for %s: HTTP %s", cache_key, status if status is not None else "?")
+            return _empty_details(degraded=True)
         except Exception as exc:
             logger.warning("Failed to fetch AniList show details for %s: %s", cache_key, type(exc).__name__)
-            empty = _empty_details()
-            _write_cache(cache_key, empty, _ttl_for_anilist_status(None, is_empty=True))
-            return empty
+            return _empty_details(degraded=True)
         finally:
             anilist_api.recommendation_attempt_budget.reset(budget_token)
 
@@ -371,10 +371,10 @@ async def get_mal_cast(mal_id: int | str | None, *, is_finished: bool = False) -
 
     async def _do_fetch() -> list[dict]:
         try:
-            rows = await jikan_api.get_anime_characters(mal_str)
+            rows = await jikan_api.get_anime_characters(mal_str, raise_on_error=True)
         except Exception as exc:
             logger.warning("Failed to fetch MAL characters for mal_id=%s: %s", mal_str, type(exc).__name__)
-            rows = None
+            return []
 
         if not isinstance(rows, list):
             _write_cache(cache_key, [], _ttl_for_cast(is_finished=is_finished, is_empty=True))
@@ -454,16 +454,20 @@ async def get_kitsu_cast(kitsu_id: int | str | None, *, is_finished: bool = Fals
         client = get_client()
         try:
             resp = await client.get(url, params=params, headers=headers, timeout=8)
-            if resp.status_code == 429:
+            if resp.status_code == 429 or resp.status_code >= 500:
+                if resp.status_code >= 500:
+                    logger.warning("Failed to fetch Kitsu castings for kitsu_id=%s: HTTP %s", kitsu_str, resp.status_code)
                 return {"characters": [], "degraded": True}
-            if resp.status_code != 200:
+            if resp.status_code == 404:
                 _write_cache(cache_key, [], _ttl_for_cast(is_finished=is_finished, is_empty=True))
                 return {"characters": []}
+            if resp.status_code != 200:
+                logger.warning("Failed to fetch Kitsu castings for kitsu_id=%s: HTTP %s", kitsu_str, resp.status_code)
+                return {"characters": [], "degraded": True}
             payload = resp.json()
         except Exception as exc:
             logger.warning("Failed to fetch Kitsu castings for kitsu_id=%s: %s", kitsu_str, type(exc).__name__)
-            _write_cache(cache_key, [], _ttl_for_cast(is_finished=is_finished, is_empty=True))
-            return {"characters": []}
+            return {"characters": [], "degraded": True}
 
         if not isinstance(payload, dict):
             _write_cache(cache_key, [], _ttl_for_cast(is_finished=is_finished, is_empty=True))

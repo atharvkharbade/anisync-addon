@@ -74,7 +74,7 @@
 {% if not grant.login_enabled or playback_owner %}
 <div class="as-row form-check form-switch as-auth-option">
     <label class="form-check-label" for="{{ provider }}-watched">
-        <strong>Mark watched episodes from my trackers</strong>
+        <strong>Mark episodes watched when my trackers update</strong>
     </label>
     <input class="form-check-input as-switch" role="switch" type="checkbox" id="{{ provider }}-watched"
            {% if grant.watched_sync_enabled is sameas true %}checked{% endif %}

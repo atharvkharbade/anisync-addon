@@ -683,7 +683,7 @@ def _localize_meta_titles(metas: list[dict], title_lang: str) -> list[dict]:
     return localized
 
 
-PREVIEW_POSTER_LIMIT = 12
+PREVIEW_POSTER_LIMIT = 10
 
 
 async def _mdblist_preview_posters(metas: list[dict], hide_adult: bool) -> list[str]:

@@ -201,12 +201,12 @@ def _title_words(value: str) -> str:
     return " ".join(re.findall(r"\w+", value.casefold()))
 
 
-def _validate_ai(data: dict | None, genres: frozenset, history: list[dict]) -> dict[str, dict]:
+def _validate_ai(data: dict | None, genres: frozenset, history: list[dict], tags: frozenset = THEME_TAGS) -> dict[str, dict]:
     rows = data.get("themes") if isinstance(data, dict) else None
     if not isinstance(rows, list) or len(rows) > len(THEME_IDS):
         return {}
     genre_names = {genre.casefold(): genre for genre in genres}
-    tag_names = {tag.casefold(): tag for tag in THEME_TAGS}
+    tag_names = {tag.casefold(): tag for tag in tags}
     show_titles = {
         f" {_title_words(title)} "
         for show in history
@@ -239,7 +239,9 @@ def _validate_ai(data: dict | None, genres: frozenset, history: list[dict]) -> d
     return result
 
 
-async def _ai_themes(user: dict, history: list[dict], features: dict, genres: frozenset, now: datetime) -> dict:
+async def _ai_themes(
+    user: dict, history: list[dict], features: dict, genres: frozenset, now: datetime, tags: frozenset = THEME_TAGS,
+) -> dict:
     hide_nsfw = user.get("hide_nsfw", True)
     sample = sample_history([row for row in history if not row.get("playback_only")], now, hide_nsfw=hide_nsfw)
     if hide_nsfw:
@@ -250,10 +252,10 @@ async def _ai_themes(user: dict, history: list[dict], features: dict, genres: fr
     history_input = sorted(sample, key=lambda show: -item_weight(show, now))[:10]
     context = {
         "genres": {key: profile["genre", key] for key in _facets(profile, "genre", genres, 10)},
-        "tags": {key: profile["tag", key] for key in _facets(profile, "tag", THEME_TAGS, 40)},
+        "tags": {key: profile["tag", key] for key in _facets(profile, "tag", tags, 40)},
         "history": [{key: show.get(key) for key in ("title", "rating", "status")} for show in history_input],
         "allowed_genres": sorted(genres),
-        "allowed_tags": sorted(THEME_TAGS),
+        "allowed_tags": sorted(tags),
     }
     prompt = (
         'Return {"themes": [{"title": "...", "genre": "...", "tag": "...", "kind": "core"}]}. '
@@ -261,7 +263,7 @@ async def _ai_themes(user: dict, history: list[dict], features: dict, genres: fr
         "Use distinct pairs and English titles up to 40 characters with no show titles. Taste data follows.\n"
         + dumps(context, ensure_ascii=False)
     )
-    return _validate_ai(await request_theme_design(user, prompt), genres, history)
+    return _validate_ai(await request_theme_design(user, prompt), genres, history, tags=tags)
 
 
 def _item_keys(item: dict) -> set[tuple[str, str]]:
@@ -373,6 +375,8 @@ async def _replacement(kind, genres, tags, assigned, catalog, tried, fill, user)
         if not candidate:
             return None
         tried.add(_pair(candidate))
+        if not theme_allowed(candidate, user):
+            continue
         try:
             items = await fill(candidate)
         except (AnilistRecommendationDeferred, httpx.HTTPError, PyMongoError, ValueError):
@@ -395,12 +399,13 @@ async def refresh_theme_rows(
     now = datetime.now(UTC)
     genres = THEME_GENRES - ADULT_THEME_GENRES if user.get("hide_nsfw", True) else THEME_GENRES
     genres -= {*(user.get("rec_excluded_series_genres") or ()), *(user.get("excluded_genres") or ())}
+    tags = THEME_TAGS - set(user.get("excluded_tags") or ())
     auto_genres = _facets(prepared.profile, "genre", genres, len(genres))
-    auto_tags = _facets(prepared.profile, "tag", THEME_TAGS, len(THEME_TAGS))
+    auto_tags = _facets(prepared.profile, "tag", tags, len(tags))
     has_key = bool(user.get("gemini_api_key") or user.get("deepseek_api_key"))
     designing = complete and has_key and user.get("enable_ai_recommendations", True)
     ai = (
-        await _ai_themes(user, list(history.values()), prepared.features, genres, now)
+        await _ai_themes(user, list(history.values()), prepared.features, genres, now, tags)
         if (designing and any(catalog not in previous for catalog in active))
         else {}
     )
@@ -427,8 +432,12 @@ async def refresh_theme_rows(
             if not pinned:
                 if not complete:
                     break
-                if not row or _pair(row) in tried:
+                while not row or _pair(row) in tried or not theme_allowed(row, user):
+                    if row:
+                        tried.add(_pair(row))
                     row = _auto_theme(kind, auto_genres, auto_tags, updated, tried)
+                    if not row:
+                        break
                 if not row:
                     break
                 tried.add(_pair(row))

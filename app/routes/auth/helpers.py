@@ -1,7 +1,11 @@
 import secrets
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from urllib.parse import urlsplit
 
+from quart import request
+
+from app.api.kitsu import origin as kitsu_origin
 from app.lib.simkl_credentials import SIMKL_V2_GRANT_FIELDS
 from app.routes.auth.access import (
     CONFIGURE_STARTER,
@@ -23,6 +27,23 @@ from app.services.db.playback_grants import (
     remember_tracker_authority,
 )
 from app.services.db.users import insert_user, observed_user_fields, update_user_fields
+from config import Config
+
+
+def same_origin() -> bool:
+    expected = kitsu_origin(f"{Config.PROTOCOL}://{request.host}")
+    permitted = {kitsu_origin(f"{Config.PROTOCOL}://{host}") for host in (Config.REDIRECT_URL, *Config.ADDON_LEGACY_HOSTS)}
+    supplied = request.headers.get("Origin")
+    if supplied is None:
+        supplied = request.headers.get("Referer", "")
+    else:
+        try:
+            parts = urlsplit(supplied)
+            if parts.path or parts.query or parts.fragment:
+                return False
+        except ValueError:
+            return False
+    return expected is not None and expected in permitted and kitsu_origin(supplied) == expected
 
 _ATTEMPTS = "tracker_signin_attempts"
 CLAIMS = "tracker_account_claims"

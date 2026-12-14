@@ -40,11 +40,13 @@ from .fetchers import (
     resolve_external_ids,
 )
 from .headers import (
+    _normalize_total_episodes,
     build_expired_trackers_notice,
     build_filler_arc_header,
     build_next_airing_header,
     build_user_status_header,
     lookup_kitsu_status,
+    resolve_user_status,
 )
 from .stremio import is_root_tvdb_entry, map_kitsu_to_stremio
 
@@ -234,39 +236,46 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
         watched_progress = 0
         canonical_total_episodes = None
         kitsu_tracking = {"kitsu_id": kitsu_id} if kitsu_id and user and user.get("kitsu_link_id") else {}
-        kitsu_lookup_attempted = False
+        cached_status = None
         if user_id:
             from app.services.db import get_user_anime_meta_status, get_user_watch_progress
 
-            status_info = get_user_anime_meta_status(
+            cached_status = get_user_anime_meta_status(
                 user_id, mal_id=mal_id, anilist_id=anilist_id, simkl_id=simkl_id, **kitsu_tracking,
             )
-            if not status_info and kitsu_tracking and need_progress:
-                kitsu_lookup_attempted = True
-                status_info = await lookup_kitsu_status(user, kitsu_id)
-            if status_info:
+            if cached_status:
                 if need_progress:
-                    watched_progress = status_info.get("progress") or 0
-                canonical_total_episodes = status_info.get("total_episodes")
+                    watched_progress = cached_status.get("progress") or 0
+                canonical_total_episodes = _normalize_total_episodes(cached_status.get("total_episodes"))
             elif need_progress:
                 watched_progress = get_user_watch_progress(
                     user_id, mal_id=mal_id, anilist_id=anilist_id, simkl_id=simkl_id, **kitsu_tracking,
                 )
 
-        # The synopsis status header may look the title up live and cache it. Build it before the episodes
-        # are mapped so watched labels, the synopsis and spoiler protection all use the same progress.
+        # Run live status lookups concurrently with enrichment so slow trackers cannot starve the
+        # metadata budget, then resolve the result before episodes are mapped.
         user_status_hdr = None
-        if show_tracking and user_id:
-            user_status_hdr = await build_user_status_header(
-                user, user_id, mal_id=mal_id, anilist_id=anilist_id, simkl_id=simkl_id,
-                **(kitsu_tracking if not kitsu_lookup_attempted or status_info else {}),
-            )
-            if user_status_hdr and not status_info and need_progress and not watched_progress:
-                looked_up = get_user_anime_meta_status(
-                    user_id, mal_id=mal_id, anilist_id=anilist_id, simkl_id=simkl_id, **kitsu_tracking,
+        need_status_task = bool(user_id and (show_tracking or (not cached_status and kitsu_tracking and need_progress)))
+
+        async def _fetch_user_status():
+            prog = watched_progress
+            total_eps = canonical_total_episodes
+            if show_tracking:
+                hdr, chosen, failed = await resolve_user_status(
+                    user, user_id, mal_id=mal_id, anilist_id=anilist_id, simkl_id=simkl_id, **kitsu_tracking,
                 )
-                if looked_up:
-                    watched_progress = looked_up.get("progress") or 0
+                if chosen:
+                    if need_progress:
+                        prog = chosen.get("progress") or 0
+                    total_eps = _normalize_total_episodes(chosen.get("total_episodes"))
+                return hdr, prog, total_eps, failed
+            failures = []
+            if not cached_status and kitsu_tracking and need_progress:
+                status_info = await lookup_kitsu_status(user, kitsu_id, on_failure=lambda: failures.append(True))
+                if status_info:
+                    prog = status_info.get("progress") or 0
+                    total_eps = _normalize_total_episodes(status_info.get("total_episodes"))
+            return None, prog, total_eps, bool(failures)
 
         title_lang = user.get("title_language", "english") if user else "english"
         effective_provs = get_effective_meta_providers(user)
@@ -383,6 +392,12 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             else _noop(None)
         )
 
+        status_coro = (
+            _shielded(_fetch_user_status(), _budget(1.5))
+            if need_status_task
+            else _noop((None, watched_progress, canonical_total_episodes, False))
+        )
+
         (
             cinemeta_res,
             fanart_res,
@@ -394,6 +409,7 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             details_res,
             mal_cast_res,
             kitsu_cast_res,
+            status_res,
         ) = await asyncio.gather(
             cinemeta_coro,
             fanart_coro,
@@ -405,6 +421,7 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             details_coro,
             mal_cast_coro,
             kitsu_cast_coro,
+            status_coro,
             return_exceptions=True,
         )
         if any(
@@ -412,10 +429,19 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             for r in (
                 cinemeta_res, fanart_res, tvdb_art_res, overrides_res,
                 tvdb_trans_res, tvdb_posters_res, tvdb_eps_res,
-                details_res, mal_cast_res, kitsu_cast_res,
+                details_res, mal_cast_res, kitsu_cast_res, status_res,
             )
         ):
             degraded = True
+
+        if isinstance(status_res, Exception):
+            logger.warning("Failed to fetch user status in handle_meta: %s", type(status_res).__name__)
+            degraded = True
+            user_status_hdr = None
+        else:
+            user_status_hdr, watched_progress, canonical_total_episodes, status_failed = status_res
+            if status_failed:
+                degraded = True
 
         show_details = details_res if isinstance(details_res, dict) else None
         if isinstance(show_details, dict) and show_details.get("degraded"):

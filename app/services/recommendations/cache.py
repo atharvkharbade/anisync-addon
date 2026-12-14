@@ -141,6 +141,10 @@ async def update_popular_fallbacks_cache():
           episodes
           averageScore
           genres
+          tags {
+            name
+            rank
+          }
           isAdult
           popularity
           startDate {
@@ -165,6 +169,8 @@ async def update_popular_fallbacks_cache():
         res = await anilist_api._gql(None, query)
         data = res.get("data", {}).get("Page", {}).get("media", [])
         if data:
+            from app.routes.catalog.sorting.content_filters import anilist_tags
+
             new_items = []
             for media in data:
                 if media.get("status") == "NOT_YET_RELEASED":
@@ -205,6 +211,7 @@ async def update_popular_fallbacks_cache():
                     "popularity": int(media.get("popularity") or 0),
                     "description": desc,
                     "genres": media.get("genres"),
+                    "tags": anilist_tags(media.get("tags")),
                     "is_adult": media.get("isAdult") is True,
                     "adult_known": isinstance(media.get("isAdult"), bool),
                     "format": m_format,
@@ -372,20 +379,24 @@ async def _update_after_jitter(uid: str) -> None:
 
 
 def trigger_recommendation_update_background(user_id: str, force: bool = False):
-    user = get_user(user_id, provision_guest=False)
-    if not user or user.get("is_guest") or not user.get("enable_recommendations", False):
-        return
-    uid = str(user["uid"])
-    if uid in _pending:
-        _pending[uid] |= force
-        return
-    if not force:
-        cached = recommendations_cache_collection.find_one(
-            {"uid": uid}, {"last_updated": 1, "schema_version": 1, "settings_signature": 1},
-        )
-        if is_fresh(cached, signature=recommendation_signature(user)):
+    try:
+        user = get_user(user_id, provision_guest=False)
+        if not user or user.get("is_guest") or not user.get("enable_recommendations", False):
             return
-    _pending[uid] = force
-    task = asyncio.create_task(_update_after_jitter(uid))
-    _background_tasks.add(task)
-    task.add_done_callback(_background_tasks.discard)
+        uid = str(user["uid"])
+        if uid in _pending:
+            _pending[uid] |= force
+            return
+        if not force:
+            cached = recommendations_cache_collection.find_one(
+                {"uid": uid}, {"last_updated": 1, "schema_version": 1, "settings_signature": 1},
+            )
+            if is_fresh(cached, signature=recommendation_signature(user)):
+                return
+        _pending[uid] = force
+        task = asyncio.create_task(_update_after_jitter(uid))
+        _background_tasks.add(task)
+        task.add_done_callback(_background_tasks.discard)
+    except PyMongoError as exc:
+        logger.warning("Failed to schedule recommendation update: %s", type(exc).__name__)
+        return

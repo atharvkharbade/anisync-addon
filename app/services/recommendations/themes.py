@@ -88,8 +88,19 @@ def theme_allowed(row: dict, user: dict) -> bool:
     if user.get("hide_nsfw", True) and row.get("genre") in ADULT_THEME_GENRES:
         return False
     # A "Philosophy Comedy" row reads wrong once Comedy is hidden, even if a few items still pass.
-    hidden = {*(user.get("rec_excluded_series_genres") or ()), *(user.get("excluded_genres") or ())}
-    return row.get("genre") not in hidden
+    hidden_genres = {*(user.get("rec_excluded_series_genres") or ()), *(user.get("excluded_genres") or ())}
+    if row.get("genre") in hidden_genres:
+        return False
+    hidden_tags = set(user.get("excluded_tags") or ())
+    if row.get("tag") in hidden_tags:
+        return False
+    from app.routes.catalog.sorting.content_filters import _keyword_pattern
+
+    keywords = _keyword_pattern(user)
+    title = row.get("title")
+    if keywords and isinstance(title, str) and keywords.search(title):
+        return False
+    return True
 
 
 def read_theme_map(uid: str) -> dict:

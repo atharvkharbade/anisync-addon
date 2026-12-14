@@ -1,6 +1,7 @@
 import asyncio
 import datetime
 import random
+from time import monotonic as _monotonic
 
 from quart import request
 
@@ -24,17 +25,27 @@ logger = get_logger("catalog")
 
 async def discovery_catalogs_loop():
     """Background loop to periodically pre-fetch and update discovery catalogs cache."""
+    global _discovery_refresh_in_flight, _discovery_last_finished_at
+    wake = _get_discovery_wake_event()
     # Wait a short bit after startup to avoid overloading AniList API during other startup tasks
     await asyncio.sleep(5)
     while True:
+        _discovery_refresh_in_flight = True
         try:
             logger.info("Pre-fetching discovery catalogs cache...")
             await update_discovery_catalogs_cache()
             logger.info("Discovery catalogs cache successfully updated.")
         except Exception as e:
             logger.error("Error in discovery catalogs pre-fetch loop: %s", type(e).__name__)
-        # Sleep for 12 hours (matching 12h cache TTL) minus a 5-minute buffer
-        await asyncio.sleep(12 * 3600 - 300)
+        finally:
+            _discovery_last_finished_at = _monotonic()
+            _discovery_refresh_in_flight = False
+            wake.clear()
+        # Sleep for 12 hours (matching 12h cache TTL) minus a 5-minute buffer, or until woken.
+        try:
+            await asyncio.wait_for(wake.wait(), timeout=12 * 3600 - 300)
+        except TimeoutError:
+            pass
 
 
 async def fribb_mappings_loop():
@@ -53,16 +64,46 @@ async def fribb_mappings_loop():
         await asyncio.sleep(6 * 3600)
 
 
+_DISCOVERY_WAKE_COOLDOWN_SECONDS = 600.0
 _discovery_prefetch_task = None
 _fribb_refresh_task = None
+_discovery_wake_event: asyncio.Event | None = None
+_discovery_wake_loop: asyncio.AbstractEventLoop | None = None
+_discovery_refresh_in_flight = False
+_discovery_last_finished_at: float | None = None
 
 
-def trigger_discovery_catalogs_prefetch():
+def _get_discovery_wake_event() -> asyncio.Event:
+    global _discovery_wake_event, _discovery_wake_loop
+    loop = asyncio.get_running_loop()
+    if _discovery_wake_event is None or _discovery_wake_loop is not loop:
+        _discovery_wake_event = asyncio.Event()
+        _discovery_wake_loop = loop
+    return _discovery_wake_event
+
+
+def trigger_discovery_catalogs_prefetch(*, wake: bool = False):
     """Start background discovery catalogs prefetch and daily Fribb mappings loops if not already running."""
     global _discovery_prefetch_task, _fribb_refresh_task
-    if _discovery_prefetch_task is None or _discovery_prefetch_task.done():
+    loop = asyncio.get_running_loop()
+    running = (
+        _discovery_prefetch_task is not None
+        and not _discovery_prefetch_task.done()
+        and _discovery_prefetch_task.get_loop() is loop
+    )
+    if not running:
         _discovery_prefetch_task = asyncio.create_task(discovery_catalogs_loop())
-    if _fribb_refresh_task is None or _fribb_refresh_task.done():
+    elif wake and not _discovery_refresh_in_flight:
+        if (
+            _discovery_last_finished_at is None
+            or (_monotonic() - _discovery_last_finished_at) >= _DISCOVERY_WAKE_COOLDOWN_SECONDS
+        ):
+            _get_discovery_wake_event().set()
+    if (
+        _fribb_refresh_task is None
+        or _fribb_refresh_task.done()
+        or _fribb_refresh_task.get_loop() is not loop
+    ):
         _fribb_refresh_task = asyncio.create_task(fribb_mappings_loop())
 
 
@@ -127,27 +168,25 @@ async def handle_discovery_catalog(user, user_id, catalog_type, catalog_id, filt
         logger.error("Failed to query discovery_catalogs_cache: %s", type(e).__name__)
 
     metas = []
+    expired_computed = False
     cached_exp = cached.get("expires_at") if cached else None
     base_exp = base_cached.get("expires_at") if base_cached else None
 
     if cached and (cached.get("metas") or cached.get("computed")) and (cached_exp is None or cached_exp > now):
         metas = cached["metas"]
+    elif cached and cached.get("computed"):
+        metas = cached.get("metas", [])
+        expired_computed = True
+        if (cached_exp is not None and cached_exp <= now) or (base_exp is not None and base_exp <= now):
+            trigger_discovery_catalogs_prefetch(wake=True)
     elif base_cached and base_cached.get("metas"):
         # Serve parent base catalog immediately — zero latency stall for invalid/missing genres!
         metas = (cached or {}).get("metas") or base_cached["metas"]
-        if base_exp is not None and base_exp <= now:
-            trigger_discovery_catalogs_prefetch()
+        if (cached_exp is not None and cached_exp <= now) or (base_exp is not None and base_exp <= now):
+            trigger_discovery_catalogs_prefetch(wake=True)
     else:
-        try:
-            all_metas = await update_discovery_catalogs_cache()
-            rebuilt, rebuilt_base = read_catalog()
-            metas = (
-                (rebuilt or {}).get("metas") or (rebuilt_base or {}).get("metas")
-                or all_metas.get(cache_key) or all_metas.get(catalog_id, [])
-            )
-        except Exception as e:
-            logger.error("Failed to update discovery catalogs from AniList: %s", type(e).__name__)
-            metas = []
+        trigger_discovery_catalogs_prefetch(wake=True)
+        return await respond_with({"metas": []}, max_age=30)
 
     # Filter to only dubbed anime if user has enabled dubbed for this catalog or globally
     metas = await apply_catalog_dub_filter(metas, user, catalog_id)
@@ -201,6 +240,8 @@ async def handle_discovery_catalog(user, user_id, catalog_type, catalog_id, filt
 
     metas = metas[offset : offset + page_limit]
     formatted_metas = await format_catalog_metas_async(metas, user, catalog_type, catalog_id)
+    if expired_computed:
+        return await respond_with({"metas": formatted_metas}, max_age=30)
     return await respond_with(
         {"metas": formatted_metas},
         max_age=300 if pending else 3600,

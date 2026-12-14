@@ -78,6 +78,19 @@ class PushResult:
         if title.kitsu_id not in self._checked_idx:
             self.record_checked(title, "synced", "Already synced")
 
+    def carry_writes(self) -> "PushResult":
+        """A fresh result for a retry that keeps what this attempt already wrote.
+
+        Per-run counters (skips, totals) reset because the retry counts them again.
+        """
+        carried = PushResult(written=self.written, titles_updated=self.titles_updated)
+        for entry in self.updated_items:
+            carried._updated_idx[entry["id"]] = len(carried.updated_items)
+            carried.updated_items.append(dict(entry))
+            carried._checked_idx[entry["id"]] = len(carried.checked_items)
+            carried.checked_items.append({**entry, "status": "updated"})
+        return carried
+
     def items_payload(self) -> dict[str, list[dict]]:
         return {
             "checked": list(self.checked_items),

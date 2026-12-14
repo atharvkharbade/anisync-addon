@@ -1,5 +1,7 @@
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from quart import current_app
 
@@ -8,6 +10,8 @@ from app.lib.log import get_logger
 from app.lib.simkl_credentials import simkl_version_for_token
 
 logger = get_logger("auth")
+# Set while synchronous code runs in a worker thread, where Quart background tasks can't be started.
+_revocation_sink: ContextVar[set[str] | None] = ContextVar("simkl_revocation_sink", default=None)
 
 
 class SimklTokenUnavailableError(Exception):
@@ -67,8 +71,22 @@ async def _revoke_simkl_grants(refresh_tokens: set[str]) -> None:
             logger.warning("Simkl grant revocation failed: %s", type(error).__name__)
 
 
+@contextmanager
+def collect_simkl_revocations(sink: set[str]) -> Iterator[set[str]]:
+    """Collect revocations into `sink` instead of scheduling them; schedule them later on the event loop."""
+    token = _revocation_sink.set(sink)
+    try:
+        yield sink
+    finally:
+        _revocation_sink.reset(token)
+
+
 def schedule_simkl_revocation(*tokens: str | None) -> None:
     refresh_tokens = {token for token in tokens if token and token.startswith("simkl_rt_")}
+    sink = _revocation_sink.get()
+    if refresh_tokens and sink is not None:
+        sink.update(refresh_tokens)
+        return
     if refresh_tokens:
         try:
             current_app.add_background_task(_revoke_simkl_grants, refresh_tokens)

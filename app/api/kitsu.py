@@ -23,7 +23,7 @@ ENTRY_FIELDS = (
     "updatedAt",
     "ratingTwenty",
 )
-ANIME_FIELDS = ("canonicalTitle", "titles", "posterImage", "episodeCount", "subtype", "startDate", "ageRating")
+ANIME_FIELDS = ("canonicalTitle", "titles", "posterImage", "episodeCount", "subtype", "startDate", "ageRating", "nsfw")
 LIBRARY_FIELDS = {
     "include": "anime",
     "fields[libraryEntries]": ",".join((*ENTRY_FIELDS, "anime")),

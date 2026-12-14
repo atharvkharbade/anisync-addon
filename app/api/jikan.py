@@ -8,6 +8,10 @@ from config import Config
 logger = get_logger("catalog")
 
 
+class JikanRequestError(Exception):
+    """Raised when every Jikan endpoint fails or errors and raise_on_error is set."""
+
+
 JIKAN_PRIMARY_URL = getattr(Config, "JIKAN_PRIMARY_URL", "https://jikanfortheweebs.midnightignite.me/v4")
 JIKAN_FALLBACK_URL = getattr(Config, "JIKAN_FALLBACK_URL", "https://api.jikan.moe/v4")
 
@@ -47,7 +51,12 @@ def get_jikan_endpoints() -> List[str]:
     return unique_endpoints
 
 
-async def _jikan_request(endpoint: str, params: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+async def _jikan_request(
+    endpoint: str,
+    params: Optional[Dict[str, Any]] = None,
+    *,
+    raise_on_error: bool = False,
+) -> Optional[Dict[str, Any]]:
     """Execute a rate-limited request to Jikan API using ordered fallback endpoints."""
     clean_endpoint = endpoint.lstrip("/")
     endpoints = get_jikan_endpoints()
@@ -82,6 +91,8 @@ async def _jikan_request(endpoint: str, params: Optional[Dict[str, Any]] = None)
             except Exception as e:
                 logger.debug("Jikan endpoint %s exception: %s, trying next fallback...", base_url, type(e).__name__)
 
+    if raise_on_error:
+        raise JikanRequestError(f"All Jikan endpoints failed for {clean_endpoint}")
     return None
 
 
@@ -91,9 +102,9 @@ async def get_anime_by_id(mal_id: int | str) -> Optional[Dict[str, Any]]:
     return res.get("data") if res else None
 
 
-async def get_anime_characters(mal_id: int | str) -> list[dict[str, Any]] | None:
+async def get_anime_characters(mal_id: int | str, *, raise_on_error: bool = False) -> list[dict[str, Any]] | None:
     """Fetch character and voice actor credits for an anime by MAL ID."""
-    res = await _jikan_request(f"/anime/{mal_id}/characters")
+    res = await _jikan_request(f"/anime/{mal_id}/characters", raise_on_error=raise_on_error)
     return res.get("data") if res else None
 
 

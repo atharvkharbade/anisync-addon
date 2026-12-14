@@ -53,7 +53,7 @@ def invalidate_kitsu_token() -> None:
         logger.warning("Failed to delete kitsu_auth from Mongo: %s", type(e).__name__)
 
 
-async def get_kitsu_token(force_refresh: bool = False) -> str | None:
+async def get_kitsu_token(force_refresh: bool = False, rejected_token: str | None = None) -> str | None:
     """
     Retrieves a valid Kitsu Bearer token.
     Checks in-memory fast path, MongoDB (kitsu_auth), and renews/authenticates via OAuth.
@@ -107,6 +107,12 @@ async def get_kitsu_token(force_refresh: bool = False) -> str | None:
                     _mem_exp = exp
                     return _mem_token
 
+        rejected = None
+        if force_refresh:
+            rejected = rejected_token or _mem_token or (
+                str(doc["access_token"]) if doc and doc.get("access_token") else None
+            )
+
         # 4. Multi-worker lease coordination
         now_ts = time.time()
         lease_acquired = False
@@ -139,12 +145,14 @@ async def get_kitsu_token(force_refresh: bool = False) -> str | None:
                 try:
                     doc = col.find_one({"_id": "auth_token"})
                     if doc and doc.get("access_token") and doc.get("expires_at"):
-                        exp = _to_naive_utc(doc["expires_at"])
-                        now = datetime.now(UTC).replace(tzinfo=None)
-                        if exp and (exp - now) > timedelta(days=3):
-                            _mem_token = str(doc["access_token"])
-                            _mem_exp = exp
-                            return _mem_token
+                        candidate = str(doc["access_token"])
+                        if not (rejected and candidate == rejected):
+                            exp = _to_naive_utc(doc["expires_at"])
+                            now = datetime.now(UTC).replace(tzinfo=None)
+                            if exp and (exp - now) > timedelta(days=3):
+                                _mem_token = candidate
+                                _mem_exp = exp
+                                return _mem_token
                     # If lock has expired or released, try taking it
                     if not doc or not doc.get("refresh_lock_until") or doc["refresh_lock_until"] < time.time():
                         break
@@ -257,7 +265,7 @@ async def kitsu_authed_get(url: str, params: dict | None = None, timeout: float 
         resp = await client.get(url, params=params, headers=headers, timeout=timeout)
         if resp.status_code == 401:
             logger.info("Kitsu returned 401 Unauthorized: refreshing token and retrying once")
-            new_token = await get_kitsu_token(force_refresh=True)
+            new_token = await get_kitsu_token(force_refresh=True, rejected_token=token)
             if not new_token:
                 return None
             headers["Authorization"] = f"Bearer {new_token}"

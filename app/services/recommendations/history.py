@@ -191,7 +191,7 @@ def _kitsu_show(entry: dict, language: str) -> dict:
         progress=_int(entry.get("progress")),
         repeat=_int(entry.get("reconsumeCount")),
         episodes=_int(media.get("episodeCount")),
-        is_adult=media.get("ageRating") == "R18",
+        is_adult=bool(media.get("nsfw")) or media.get("ageRating") == "R18",
     )
 
 

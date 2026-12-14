@@ -61,7 +61,7 @@
                             </span>
                             <span class="as-cc-kind-copy">
                                 <strong class="as-cc-kind-title">Streaming service</strong>
-                                <span class="as-row-help">Browse anime available on platforms in your region (Catalogs &rarr; Release region).</span>
+                                <span class="as-row-help">Browse anime available on streaming platforms in your region.</span>
                             </span>
                             <i class="fa-solid fa-chevron-right as-cc-kind-arrow" aria-hidden="true"></i>
                         </button>
@@ -298,12 +298,20 @@
 
                     <!-- Kind: tmdb_streaming -->
                     <div class="cc-kind-fields" data-cc-fields="tmdb_streaming" hidden>
-                        <div class="row g-2 mb-3">
-                            <div class="col-12 col-sm-7">
+                        <div class="row g-2 mb-2">
+                            <div class="col-12 col-sm-4">
+                                <label class="form-label small fw-semibold" for="cc-tmdb-region">Region</label>
+                                <select class="form-select as-select as-field-control" id="cc-tmdb-region">
+                                    {% for code, label in content_regions %}
+                                    <option value="{{ code }}"{% if code == content_region %} selected{% endif %}>{{ label }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            <div class="col-12 col-sm-5">
                                 <label class="form-label small fw-semibold" for="cc-tmdb-provider">Service</label>
                                 <select class="form-select as-select as-field-control" id="cc-tmdb-provider"></select>
                             </div>
-                            <div class="col-12 col-sm-5">
+                            <div class="col-12 col-sm-3">
                                 <label class="form-label small fw-semibold" for="cc-tmdb-media">Type</label>
                                 <select class="form-select as-select as-field-control" id="cc-tmdb-media">
                                     <option value="series">Series</option>
@@ -311,6 +319,7 @@
                                 </select>
                             </div>
                         </div>
+                        <p class="as-row-help mb-3">Changing Region also updates Release region in Content filters.</p>
                     </div>
 
                     <div id="cc-error" class="as-note as-note--warn mb-3" role="alert" hidden></div>

@@ -1,11 +1,9 @@
 """Session and request checks shared by the playback integrations."""
 from hashlib import sha256
 from hmac import new as hmac_digest
-from urllib.parse import urlsplit
 
 from quart import request, session, url_for
 
-from app.api.kitsu import origin
 from app.lib.log import get_logger
 from app.routes.auth.access import (
     CONFIGURE_STARTER,
@@ -15,6 +13,7 @@ from app.routes.auth.access import (
     session_uid,
     settings_target,
 )
+from app.routes.auth.helpers import same_origin as _same_origin
 from app.routes.auth.kitsu import _consume_attempt
 from app.routes.utils import get_remote_ip
 from app.services.db.kitsu_grants import get_kitsu_grant
@@ -27,22 +26,6 @@ FAILURE = "Sign-in or connection failed. Check your credentials and try again."
 
 def response(status: int = 200, **data):
     return (data if status < 400 else {"ok": False, "error": FAILURE}), status, {"Cache-Control": "no-store"}
-
-
-def _same_origin() -> bool:
-    expected = origin(f"{Config.PROTOCOL}://{request.host}")
-    permitted = {origin(f"{Config.PROTOCOL}://{host}") for host in (Config.REDIRECT_URL, *Config.ADDON_LEGACY_HOSTS)}
-    supplied = request.headers.get("Origin")
-    if supplied is None:
-        supplied = request.headers.get("Referer", "")
-    else:
-        try:
-            parts = urlsplit(supplied)
-            if parts.path or parts.query or parts.fragment:
-                return False
-        except ValueError:
-            return False
-    return expected is not None and expected in permitted and origin(supplied) == expected
 
 
 async def payload() -> dict:

@@ -469,6 +469,10 @@ async def reset_install_link():
 @ui_bp.route("/delete-account", methods=["POST"])
 @rate_limit(limit=10, period_seconds=60)
 async def delete_account():
+    from app.routes.auth.helpers import same_origin
+
+    if not same_origin():
+        return "Forbidden", 403
     owner = owning_user(session)
     if not owner:
         await flash(SIGN_IN_TITLE, "warning")

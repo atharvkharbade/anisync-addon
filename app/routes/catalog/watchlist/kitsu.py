@@ -197,6 +197,8 @@ async def handle_kitsu_catalog(user, user_id, catalog_type, catalog_id, filters,
                 "poster": poster or "",
                 "kitsu_id": kitsu_id,
                 "ageRating": anime.get("ageRating"),
+                "nsfw": bool(anime.get("nsfw")),
+                "is_adult": bool(anime.get("nsfw")) or anime.get("ageRating") == "R18",
                 "description": desc,
                 **fields,
             }

@@ -11,6 +11,7 @@ from app.services.db import events as store
 from app.services.db import get_user_anime_meta_status
 from app.services.db.write_leases import claim_write_lease, release_write_lease
 from app.services.progress_sync import (
+    DEFAULT_TRACKING_THRESHOLD,
     TRACKER_TOKENS,
     ParsedId,
     ResolvedIds,
@@ -394,7 +395,7 @@ def _enqueue_recoveries():
     for played in candidates:
         uid, consent = played["uid"], played.get("consent")
         user = store.active_user(uid, consent)
-        threshold = tracking_threshold(user.get("tracking_events_threshold")) if user else 95
+        threshold = tracking_threshold(user.get("tracking_events_threshold")) if user else DEFAULT_TRACKING_THRESHOLD
         if user and reaches(played["current_time"], played["duration"], max(90, threshold)):
             store.enqueue(
                 uid, played["video"], played["revision"], "recovery", consent, now=now,

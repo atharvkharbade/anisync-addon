@@ -114,6 +114,11 @@ async def refresh_mal():
 @auth_bp.route("/disconnect-mal", methods=["GET", "POST"])
 @rate_limit(limit=10, period_seconds=60)
 async def disconnect_mal():
+    if request.method == "POST":
+        from app.routes.auth.helpers import same_origin
+
+        if not same_origin():
+            return "Forbidden", 403
     user = owning_user(session)
     if not user:
         return redirect(url_for("ui.index"))

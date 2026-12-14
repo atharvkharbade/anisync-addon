@@ -1,4 +1,5 @@
 import random
+from datetime import date
 
 from quart import request
 
@@ -92,8 +93,9 @@ async def handle_recommendations_catalog(user, user_id, catalog_type, catalog_id
             rows.append(await apply_catalog_dub_filter(items, user, theme))
         metas = union_slot_items(rows)
     elif catalog_id in THEME_IDS:
+        user = normalize_theme_settings(user)
         row = read_theme_map(user_id).get(catalog_id) or {}
-        if not theme_allowed(row, user):
+        if not row or not theme_allowed(row, user):
             return await respond([])
         metas = [item for item in row.get("items") or () if matches_filters(item, user, strict_metadata=True)]
     elif catalog_id in SLOT_IDS:
@@ -158,10 +160,11 @@ async def handle_recommendations_catalog(user, user_id, catalog_type, catalog_id
     if is_custom_sort:
         metas = sort_watchlist_items(metas, sort_by, sort_order, tracker_type="stremio", title_lang=resolve_title_lang(user))
 
-    # Shuffle if enabled (only when not custom sorted)
+    # Shuffle if enabled (only when not custom sorted; deterministic daily seed for stable paging)
     if is_catalog_shuffle_enabled(user, catalog_id) and (not is_custom_sort or sort_by == "default"):
         metas = list(metas)
-        random.shuffle(metas)
+        seed_key = f"{user_id}_{catalog_id}_{date.today().isoformat()}"
+        random.Random(seed_key).shuffle(metas)
 
     # Handle pagination skip
     try:

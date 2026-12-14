@@ -37,13 +37,16 @@ class ResolvedIds:
     simkl_id: str | None
 
 
+DEFAULT_TRACKING_THRESHOLD = 75
+
+
 def tracking_threshold(value) -> int:
     if type(value) not in (int, str):
-        return 80
+        return DEFAULT_TRACKING_THRESHOLD
     try:
         return min(95, max(50, int(value)))
     except (TypeError, ValueError):
-        return 80
+        return DEFAULT_TRACKING_THRESHOLD
 
 
 def clean_content_id(content_id: str) -> str:

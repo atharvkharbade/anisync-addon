@@ -220,6 +220,42 @@ def _index_tvdb_episodes(
     return by_id, by_se, by_abs
 
 
+def _match_tvdb_episode_with_source(
+    anizp_ep: dict,
+    ep_num: int,
+    ep_season: int | None,
+    is_likely_sequel: bool,
+    by_id: dict[int, dict],
+    by_se: dict[tuple[int, int], dict],
+    by_abs: dict[int, dict],
+    *,
+    allow_season_one_fallback: bool,
+    episode_airdate: str | None,
+) -> tuple[dict | None, bool]:
+    tvdb_ep_id = anizp_ep.get("tvdbId")
+    if by_id and tvdb_ep_id is not None:
+        try:
+            matched = by_id.get(int(tvdb_ep_id))
+            if matched is not None:
+                return matched, True
+        except (ValueError, TypeError):
+            pass
+    return (
+        _match_tvdb_episode(
+            anizp_ep,
+            ep_num,
+            ep_season,
+            is_likely_sequel,
+            by_id,
+            by_se,
+            by_abs,
+            allow_season_one_fallback=allow_season_one_fallback,
+            episode_airdate=episode_airdate,
+        ),
+        False,
+    )
+
+
 def _match_tvdb_episode(
     anizp_ep: dict,
     ep_num: int,
@@ -831,7 +867,7 @@ def map_kitsu_to_stremio(
 
             ep_season, cinemeta_thumb = episode_context[ep_num]
 
-            tvdb_ep = _match_tvdb_episode(
+            tvdb_ep, tvdb_matched_by_id = _match_tvdb_episode_with_source(
                 anizp_ep,
                 ep_num,
                 ep_season,
@@ -847,11 +883,12 @@ def map_kitsu_to_stremio(
                 # The season-number guess above can't see split cours (Part 2 ep 1 = TVDB ep 13), so the plan wins.
                 tvdb_ep = tvdb_by_se.get((tvdb_title_plan["season"], tvdb_title_plan["offset"] + ep_num))
                 planned_tvdb = tvdb_ep is not None
+                tvdb_matched_by_id = False
             if not planned_tvdb and not anizp_ep:
                 # No plan (TVDB numbering differs, or more episodes than TVDB lists): pair by AniList air date.
                 dated = _tvdb_episode_by_air_date(tvdb_by_se, anilist_air_times.get(ep_num))
                 if dated is not None:
-                    tvdb_ep, planned_tvdb = dated, True
+                    tvdb_ep, planned_tvdb, tvdb_matched_by_id = dated, True, False
 
             release_date, delayed = releases.get(ep_num, (baseline_dates[ep_num], False))
             if release_date and (
@@ -877,7 +914,7 @@ def map_kitsu_to_stremio(
                     cinemeta_thumb = None
 
             # A matched TVDB screencap beats Cinemeta's Metahub link, which is guessed and 404s on new seasons.
-            tvdb_thumb = (tvdb_ep.get("image") or None) if planned_tvdb else None
+            tvdb_thumb = (tvdb_ep.get("image") or None) if (tvdb_ep and (planned_tvdb or tvdb_matched_by_id)) else None
             if episodes_provider == "kitsu":
                 base_overview = attrs.get("synopsis") or anizp_ep.get("overview") or anizp_ep.get("summary") or ""
                 thumbnail = (

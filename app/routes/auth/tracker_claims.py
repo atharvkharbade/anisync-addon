@@ -201,7 +201,8 @@ async def tracker_account_choice():
         plan = _plan(claim, other, owner, session)
         loser_uid = {"keep": other["uid"], "move": other["uid"], "delete-current": owner["uid"]}.get(action)
         kitsu_targets = (
-            (owner["uid"], other["uid"]) if claim["provider"] == "kitsu" and action in ("switch", "keep", "move")
+            (owner["uid"], other["uid"])
+            if claim["provider"] == "kitsu" and action in ("switch", "keep", "move", "delete-current")
             else loser_uid
         )
         with transfer_locks(plan["keys"], (owner["uid"], other["uid"]), kitsu_targets):

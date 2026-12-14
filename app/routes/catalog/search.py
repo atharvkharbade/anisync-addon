@@ -3,6 +3,7 @@ import random
 import re
 
 from app.lib.anilist_covers import best_cover, is_expiring_url, stable_image
+from app.lib.anilist_vocab import ANILIST_GENRE_SET
 from app.lib.id_resolver import kitsu_id_from_kitsu_mappings
 from app.lib.id_resolver.resolvers import gather_within
 from app.lib.log import get_logger
@@ -16,6 +17,28 @@ from app.services.http import get_client
 from config import Config, kitsu_login_enabled
 
 logger = get_logger("catalog")
+
+_KITSU_CATEGORY_TO_ANILIST_GENRE: dict[str, str] = {
+    "Science Fiction": "Sci-Fi",
+    "Magical Girl": "Mahou Shoujo",
+}
+
+
+def _kitsu_item_genres(item: dict, category_titles: dict[str, str]) -> list[str]:
+    rels = ((item.get("relationships") or {}).get("categories") or {}).get("data") or ()
+    genres: list[str] = []
+    seen: set[str] = set()
+    for ref in rels:
+        if not isinstance(ref, dict) or ref.get("id") is None:
+            continue
+        raw = category_titles.get(str(ref["id"]))
+        if not raw:
+            continue
+        mapped = _KITSU_CATEGORY_TO_ANILIST_GENRE.get(raw, raw)
+        if mapped in ANILIST_GENRE_SET and mapped not in seen:
+            seen.add(mapped)
+            genres.append(mapped)
+    return genres
 
 
 async def _process_search_metas(raw_metas, user, catalog_id, filters):
@@ -56,7 +79,13 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
         cached = cache_col.find_one(search_cache_query)
         if cached and cached.get("expires_at") > now:
             c_metas = cached.get("metas") or []
-            if c_metas and all(m.get("date_val") is not None and m.get("score") is not None and m.get("year") is not None for m in c_metas):
+            if c_metas and all(
+                m.get("date_val") is not None
+                and m.get("score") is not None
+                and m.get("year") is not None
+                and isinstance(m.get("genres"), list)
+                for m in c_metas
+            ):
                 processed_metas = await _process_search_metas(c_metas, user, catalog_id, filters)
                 formatted_metas = await format_catalog_metas_async(processed_metas, user, catalog_type, catalog_id)
                 return await respond_with(
@@ -79,7 +108,13 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
     # 1. Primary Pass: Query Kitsu API directly for fast search results
     try:
         url = f"{Config.KITSU_API_BASE}/anime"
-        params = {"filter[text]": search_query, "page[limit]": 20, "page[offset]": offset}
+        params = {
+            "filter[text]": search_query,
+            "page[limit]": 20,
+            "page[offset]": offset,
+            "include": "categories",
+            "fields[categories]": "title",
+        }
         headers = {
             "Accept": "application/vnd.api+json",
             "Content-Type": "application/vnd.api+json",
@@ -94,7 +129,16 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
             resp = await client.get(url, params=params, headers=headers, timeout=10)
         if resp.status_code == 200:
 
-            data = resp.json().get("data", [])
+            payload = resp.json()
+            data = payload.get("data", [])
+            category_titles = {
+                str(inc["id"]): title
+                for inc in payload.get("included") or ()
+                if isinstance(inc, dict)
+                and inc.get("type") == "categories"
+                and inc.get("id") is not None
+                and isinstance((title := (inc.get("attributes") or {}).get("title")), str)
+            }
             for item in data:
                 attrs = item.get("attributes", {})
                 subtype = (attrs.get("subtype") or "tv").lower()
@@ -154,6 +198,7 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
                         "description": synopsis[:200] + "..." if len(synopsis) > 200 else synopsis,
                         "ageRating": attrs.get("ageRating"),
                         "nsfw": attrs.get("nsfw"),
+                        "genres": _kitsu_item_genres(item, category_titles),
                         "score": score_val,
                         "year": year_val,
                         "date_val": date_val,

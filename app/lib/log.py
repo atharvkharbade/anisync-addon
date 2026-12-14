@@ -12,7 +12,7 @@ user_id_var: ContextVar[str | None] = ContextVar("user_id", default=None)
 # Match both plain text and the escaped form of quoted values in JSON logs.
 _SECRET_FIELD = (
     r"(?:\b|(?<=%22)|(?<=%27)|(?<=%3f)|(?<=%26))"
-    r"(?:access_token|refresh_token|client_secret|(?:mdblist_)?api[-_]?key|password|manifest_token|auth_?key|pin)"
+    r"(?:(?:[a-z0-9_-]*_)?(?:access_token|refresh_token|client_secret|api[-_]?key|password|manifest_token|auth_?key|pin|code_verifier)|[a-z0-9_-]+_token)"
     r'(?:\\?"|\x27|%22|%27)?\s*(?:=|:|%3d|%3a)\s*'
 )
 _SECRET_VALUE = (
@@ -65,6 +65,11 @@ _REDACTION_RULES = (
     (
         "Token, secret, API key, password and manifest token fields",
         re.compile(rf"(?i)({_SECRET_FIELD}){_SECRET_VALUE}"),
+        r"\1[redacted]",
+    ),
+    (
+        "API keys in query strings",
+        re.compile(rf"(?i)((?:[?&]|%3f|%26)key(?:=|%3d)){_SECRET_VALUE}"),
         r"\1[redacted]",
     ),
     (

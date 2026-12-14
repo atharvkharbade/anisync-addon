@@ -1,3 +1,4 @@
+import asyncio
 import datetime
 import re
 
@@ -447,6 +448,28 @@ def _write_raw_cache(cache_key: str, items: list[dict]) -> None:
         logger.warning("Failed to write show_page_catalog_cache for %s: %s", cache_key, type(exc).__name__)
 
 
+_REQUEST_WAIT_SECONDS = 2.8
+_inflight_fetches: dict[str, asyncio.Task] = {}
+
+
+def _get_or_start_fetch_task(cache_key: str, coro_factory) -> asyncio.Task:
+    loop = asyncio.get_running_loop()
+    existing = _inflight_fetches.get(cache_key)
+    if existing is not None and not existing.done() and existing.get_loop() is loop:
+        return existing
+    task = asyncio.create_task(coro_factory())
+    _inflight_fetches[cache_key] = task
+
+    def _cleanup(done_task: asyncio.Task) -> None:
+        if _inflight_fetches.get(cache_key) is done_task:
+            _inflight_fetches.pop(cache_key, None)
+        if not done_task.cancelled():
+            done_task.exception()
+
+    task.add_done_callback(_cleanup)
+    return task
+
+
 async def handle_show_page_catalog(user: dict, user_id: str, catalog_type: str, catalog_id: str, filters: dict, extras: str = ""):
     if catalog_id == "anisync_genre":
         if catalog_type != "anime":
@@ -501,10 +524,19 @@ async def handle_show_page_catalog(user: dict, user_id: str, catalog_type: str, 
 
     raw_items = _read_raw_cache(cache_key)
     if raw_items is None:
-        raw_items, deferred, failed = await fetcher_fn(*fetcher_arg)
+        async def _fetch_and_cache() -> tuple[list[dict], bool, bool]:
+            items, deferred, failed = await fetcher_fn(*fetcher_arg)
+            if not deferred and not failed:
+                _write_raw_cache(cache_key, items)
+            return items, deferred, failed
+
+        task = _get_or_start_fetch_task(cache_key, _fetch_and_cache)
+        try:
+            raw_items, deferred, failed = await asyncio.wait_for(asyncio.shield(task), timeout=_REQUEST_WAIT_SECONDS)
+        except TimeoutError:
+            return await respond_with({"metas": []}, max_age=30)
         if deferred or failed:
-            return await respond_with({"metas": []}, max_age=300, stale_while_revalidate=600)
-        _write_raw_cache(cache_key, raw_items)
+            return await respond_with({"metas": []}, max_age=30)
 
     hide_nsfw = user.get("hide_nsfw", True)
     candidates = [

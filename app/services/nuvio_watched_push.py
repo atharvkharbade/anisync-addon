@@ -4,19 +4,23 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 
 from app.api import nuvio
+from app.lib.log import get_logger
 from app.services import nuvio_user_auth
 from app.services.watched_titles import PushResult, WatchedTitle
+
+logger = get_logger("sync")
 
 PAGE_LIMIT = 100
 CHUNK_SIZE = 200
 WRITE_LIMIT = 2_000
 
 
-async def _read_watched(token: str, grant: dict, kinds: dict[str, str]) -> tuple[int, set] | None:
+async def _read_watched(token: str, grant: dict, kinds: dict[str, str]) -> tuple[int, set, set[str]] | None:
     profiles = await nuvio.profiles(token, grant["account_id"])
     profile = nuvio_user_auth.linked_profile(profiles, grant)
     cursor = await nuvio.watched_cursor(token, profile.index)
     watched = set()
+    unsafe: set[str] = set()
     row_ids = set()
     for page in range(1, PAGE_LIMIT + 1):
         rows = await nuvio.watched_page(token, profile.index, page)
@@ -33,7 +37,7 @@ async def _read_watched(token: str, grant: dict, kinds: dict[str, str]) -> tuple
                     return None
                 row_ids.add(row_id)
             content_id = row.get("content_id")
-            if not isinstance(content_id, str) or content_id not in kinds:
+            if not isinstance(content_id, str) or content_id not in kinds or content_id in unsafe:
                 continue
             kind = kinds[content_id]
             season, episode = row.get("season"), row.get("episode")
@@ -46,10 +50,13 @@ async def _read_watched(token: str, grant: dict, kinds: dict[str, str]) -> tuple
                 if season == 1:
                     watched.add((content_id, episode))
             else:
-                return None
+                unsafe.add(content_id)
+                logger.debug("Skipping Nuvio watched sync for %s: unexpected row shape", content_id)
         if len(rows) < nuvio.PAGE_SIZE:
             if await nuvio.watched_cursor(token, profile.index) == cursor:
-                return profile.index, watched
+                if unsafe:
+                    watched = {pair for pair in watched if pair[0] not in unsafe}
+                return profile.index, watched, unsafe
             return None
     return None
 
@@ -69,7 +76,7 @@ async def push(
     if snapshot is None:
         result.partial = result.retry = True
         return
-    profile_index, watched = snapshot
+    profile_index, watched, unsafe = snapshot
     changes = []
     confirmed = {}
     updated_titles: set[str] = set()
@@ -115,6 +122,9 @@ async def push(
 
     now = datetime.now(UTC)
     for idx, (title, start) in enumerate(pending):
+        if title.content_id in unsafe:
+            result.record_skipped(title, "Skipped: unexpected Nuvio watch data")
+            continue
         for episode in range(start + 1, title.progress + 1):
             if (title.content_id, episode) not in watched:
                 if result.written + len(changes) >= WRITE_LIMIT:

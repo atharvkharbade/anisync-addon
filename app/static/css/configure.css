@@ -1,3 +1,36 @@
+/* Inter (SIL OFL 1.1, see /static/fonts/Inter-OFL.txt), self-hosted so no third-party font requests. */
+@font-face {
+    font-family: "Inter Variable";
+    font-style: normal;
+    font-display: swap;
+    font-weight: 100 900;
+    src: url("../fonts/inter-latin-wght-normal.woff2") format("woff2");
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+    font-family: "Inter Variable";
+    font-style: normal;
+    font-display: swap;
+    font-weight: 100 900;
+    src: url("../fonts/inter-latin-ext-wght-normal.woff2") format("woff2");
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+:root {
+    --as-font-sans: "Inter Variable", "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --bs-body-font-family: var(--as-font-sans);
+    --bs-font-sans-serif: var(--as-font-sans);
+}
+
+body {
+    font-family: var(--as-font-sans);
+    /* Inter's alternate digits and disambiguated l/I read cleaner at small sizes. */
+    font-feature-settings: "cv11", "ss01";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+}
+
 :root[data-bs-theme="dark"] {
     /* Apple TV+ / Cinema Glass: true zinc obsidian surfaces */
     --as-bg: #09090b;
@@ -10,8 +43,8 @@
 
     /* Foreground colors */
     --as-fg: #f4f4f5;
-    --as-muted-fg: #a1a1aa;
-    --as-subtle-fg: #71717a;
+    --as-muted-fg: #b4b4bd;
+    --as-subtle-fg: #8b8b95;
 
     /* Crisp Hairlines */
     --as-hairline: rgba(255, 255, 255, 0.08);
@@ -4852,6 +4885,46 @@ select[multiple]:is(.as-select, .form-select) option:checked {
 .as-custom-select-menu::-webkit-scrollbar-thumb {
     background-color: rgba(255, 255, 255, 0.16);
     border-radius: 9999px;
+}
+
+.as-custom-select-search-wrap {
+    position: sticky;
+    top: -5px;
+    z-index: 2;
+    padding: 4px 2px 6px;
+    margin: -5px -2px 4px;
+    background: rgba(20, 20, 24, 0.96);
+    border-bottom: 1px solid var(--as-hairline);
+}
+
+.as-custom-select-search {
+    width: 100%;
+    height: 32px;
+    min-height: 32px !important;
+    padding: 0 .6rem;
+    border-radius: 8px;
+    border: 1px solid var(--as-hairline);
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--as-fg);
+    font-size: var(--as-text-xs);
+    outline: none;
+}
+
+.as-custom-select-search::placeholder {
+    color: var(--as-subtle-fg);
+}
+
+.as-custom-select-search:focus {
+    border-color: var(--as-hairline-strong);
+    background: rgba(255, 255, 255, 0.08);
+    outline: none !important;
+}
+
+.as-custom-select-empty {
+    padding: .5rem .65rem;
+    font-size: var(--as-text-xs);
+    color: var(--as-muted-fg);
+    text-align: center;
 }
 
 .as-custom-select-wrap.is-open .as-custom-select-menu,

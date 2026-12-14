@@ -1,7 +1,6 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
-from urllib.parse import urlsplit
 
 from pymongo.errors import DuplicateKeyError
 from quart import flash, redirect, request, session, url_for
@@ -9,6 +8,7 @@ from quart import flash, redirect, request, session, url_for
 from app.api import kitsu as kitsu_api
 from app.lib.log import get_logger
 from app.routes.auth.access import PROOF, owning_user, refresh_proof_after_disconnect, settings_target
+from app.routes.auth.helpers import same_origin as _same_origin
 from app.routes.utils import get_remote_ip
 from app.services.db.kitsu_grants import (
     KITSU_USER_FIELDS,
@@ -18,8 +18,7 @@ from app.services.db.kitsu_grants import (
     link_kitsu,
     unlink_kitsu,
 )
-from app.services.db.playback_grants import has_login
-from config import Config
+from app.services.db.playback_grants import LinkConflict, has_login
 
 from .blueprint import auth_bp
 
@@ -29,21 +28,6 @@ LINKED_ELSEWHERE = (
     "This Kitsu account is already connected to another AniSync account. "
     "Sign in with Kitsu to open those settings, or disconnect Kitsu there first."
 )
-
-
-def _same_origin() -> bool:
-    expected = kitsu_api.origin(f"{Config.PROTOCOL}://{Config.REDIRECT_URL}")
-    supplied = request.headers.get("Origin")
-    if supplied is None:
-        supplied = request.headers.get("Referer", "")
-    else:
-        try:
-            parts = urlsplit(supplied)
-            if parts.path or parts.query or parts.fragment:
-                return False
-        except ValueError:
-            return False
-    return expected is not None and kitsu_api.origin(supplied) == expected
 
 
 def _consume_attempt(collection, key: str) -> bool:
@@ -126,10 +110,11 @@ async def connect_kitsu():
         fields = kitsu_api.grant_fields(token_data)
         profile = await kitsu_api.get_self(fields["access_token"])
         from app.routes.auth.helpers import TrackerLinkCollision, store_tracker_claim
+        from app.routes.auth.tracker_transfers import tracker_identity_key
         from app.services.db.playback_grants import account_lock, exact_user, transfer_in_progress
 
-        # Serialized per Kitsu identity with sign-in, so two accounts can't claim it at once.
-        with account_lock(f"kitsu-identity:{profile['id']}"):
+        # Serialized per Kitsu identity with sign-in and transfers, so two flows can't claim it at once.
+        with account_lock(tracker_identity_key("kitsu", str(profile["id"]))):
             owners = _kitsu_owners(str(profile["id"]), excluding=str(user["uid"]))
             if owners:
                 other = exact_user(owners[0]) if len(owners) == 1 else None
@@ -154,6 +139,9 @@ async def connect_kitsu():
                 return await _connect_response(False, 409)
         if previous:
             invalidate_kitsu_cache(str(user["uid"]), previous["link_id"])
+    except LinkConflict:
+        logger.info("Kitsu sign-in conflict: LinkConflict")
+        return await _connect_response(False, 409, "Try again in a moment.")
     except Exception as error:
         logger.info("Kitsu sign-in failed: %s", type(error).__name__)
         return await _connect_response(False, 400)
@@ -194,12 +182,13 @@ async def signin_kitsu():
 
         import secrets
         from app.routes.auth.helpers import finish_tracker_signin
+        from app.routes.auth.tracker_transfers import tracker_identity_key
         from app.services.db import db
         from app.services.db.kitsu_grants import KITSU_CATALOGS, token_fields
         from app.services.db.playback_grants import account_lock, remember_tracker_authority
 
-        # Serialized per Kitsu identity with /connect-kitsu: two first sign-ins must not create two accounts.
-        with account_lock(f"kitsu-identity:{kitsu_user_id}"):
+        # Serialized per Kitsu identity with /connect-kitsu and transfers.
+        with account_lock(tracker_identity_key("kitsu", kitsu_user_id)):
             users_col = db.get_collection("users")
             query = {"kitsu_user_id": kitsu_user_id, "is_guest": {"$ne": True}}
             if target:
@@ -236,6 +225,8 @@ async def signin_kitsu():
                     "enable_recommendations": False,
                     "enable_discovery_catalogs": False,
                     "sync_unlisted": True,
+                    "tracking_events_enabled": True,
+                    "tracking_events_revision": secrets.token_hex(12),
                     "title_language": "english",
                     "metadata_language": "eng",
                     "metadata_provider": "kitsu",
@@ -265,6 +256,9 @@ async def signin_kitsu():
         finish_tracker_signin(session, uid, "kitsu", kitsu_user_id, created=is_new)
         remember_tracker_authority(uid, user, trusted_link=("kitsu", kitsu_user_id))
 
+    except LinkConflict:
+        logger.info("Kitsu signin conflict: LinkConflict")
+        return await _connect_response(False, 409, "Try again in a moment.")
     except Exception as error:
         logger.info("Kitsu signin failed: %s", type(error).__name__)
         return await _connect_response(False, 400)
