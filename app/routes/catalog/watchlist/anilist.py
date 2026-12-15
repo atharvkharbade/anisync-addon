@@ -8,7 +8,12 @@ from app.api import anilist as anilist_api
 from app.lib.catalog_defaults import new_episode_badge_enabled
 from app.lib.id_resolver import bulk_resolve_to_kitsu
 from app.lib.log import get_logger
-from app.routes.catalog.formatting import filter_adult_catalog_metas, format_catalog_metas_async, get_anilist_title
+from app.routes.catalog.formatting import (
+    POSTER_PATH_SEGMENT,
+    filter_adult_catalog_metas,
+    format_catalog_metas_async,
+    get_anilist_title,
+)
 from app.routes.catalog.sorting import (
     apply_catalog_dub_filter,
     prefilter_dubbed_entries,
@@ -325,7 +330,7 @@ async def handle_anilist_catalog(user, user_id, catalog_type, catalog_id, filter
                     encoded_url = urllib.parse.quote_plus(poster)
                     badge_style = user.get("badge_style", "modern")
                     badge_type = "movie" if is_movie else "episode"
-                    poster = f"{Config.PROTOCOL}://{Config.REDIRECT_URL}/{user_id}/poster/{al_id}_a_22.jpg?url={encoded_url}&badge=new&badge_type={badge_type}&tracker=anilist&style={badge_style}&v=hd_poster_v1"
+                    poster = f"{Config.PROTOCOL}://{Config.REDIRECT_URL}/{POSTER_PATH_SEGMENT}/poster/{al_id}_a_22.jpg?url={encoded_url}&badge=new&badge_type={badge_type}&tracker=anilist&style={badge_style}&v=hd_poster_v3"
 
                 kitsu_id = kitsu_mappings.get(f"anilist:{al_id}")
                 stremio_id = f"kitsu:{kitsu_id}" if kitsu_id else f"anilist:{al_id}"

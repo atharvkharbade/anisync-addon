@@ -25,7 +25,16 @@ async def fetch_combined_kitsu_list(user, link_id, status) -> LibraryResult:
 
 
 async def fetch_combined_tracker_lists(
-    user, user_id, mal_enabled, anilist_enabled, simkl_enabled, mal_status, al_status, simkl_status
+    user,
+    user_id,
+    mal_enabled,
+    anilist_enabled,
+    simkl_enabled,
+    mal_status,
+    al_status,
+    simkl_status,
+    *,
+    fetch_status: dict | None = None,
 ) -> tuple[list, list, list]:
     """
     Fetches user anime lists from MAL, AniList, and Simkl in parallel.
@@ -35,9 +44,11 @@ async def fetch_combined_tracker_lists(
     mal_entries = []
     anilist_entries = []
     simkl_entries = []
+    mal_ok = False
+    anilist_ok = False
 
     async def fetch_mal():
-        nonlocal mal_entries
+        nonlocal mal_entries, mal_ok
         if mal_enabled and mal_status:
             try:
                 from app.services.db import get_or_refresh_mal_token
@@ -45,11 +56,12 @@ async def fetch_combined_tracker_lists(
                 mal_token = await get_or_refresh_mal_token(user.get("uid") or user_id)
                 if mal_token:
                     mal_entries = await get_cached_mal_user_anime_list(user_id, mal_token, mal_status)
+                    mal_ok = True
             except Exception as ex:
                 logger.warning("Combined: Failed to fetch MAL list for %s: %s", mal_status, type(ex).__name__)
 
     async def fetch_al():
-        nonlocal anilist_entries
+        nonlocal anilist_entries, anilist_ok
         if anilist_enabled and al_status:
             try:
                 anilist_uid = user.get("anilist_id")
@@ -74,6 +86,7 @@ async def fetch_combined_tracker_lists(
                     lists = collection.get("lists", [])
                     for user_list in lists:
                         anilist_entries.extend(user_list.get("entries", []))
+                anilist_ok = True
             except anilist_api.AnilistTokenInvalidError as ex:
                 # get_cached_anilist_user_anime_list already recorded this rejection.
                 logger.warning("AniList token invalid during combined list fetch: %s", type(ex).__name__)
@@ -89,4 +102,6 @@ async def fetch_combined_tracker_lists(
                 logger.warning("Combined: Failed to fetch Simkl list for %s: %s", simkl_status, type(ex).__name__)
 
     await asyncio.gather(fetch_mal(), fetch_al(), fetch_simkl())
+    if fetch_status is not None:
+        fetch_status["primary_ok"] = mal_ok or anilist_ok
     return mal_entries, anilist_entries, simkl_entries

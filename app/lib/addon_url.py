@@ -52,6 +52,6 @@ def owns_manifest_url(value, user: dict, *, stremio_scheme: bool = False, includ
     key = addon_url_key(value, stremio_scheme=stremio_scheme)
     current = user.get("manifest_token")
     keys = {current} if current else set()
-    if not current or user.get("allow_legacy_uid", False) or include_legacy_uid:
+    if (not current or user.get("allow_legacy_uid", False) or include_legacy_uid) and user.get("uid"):
         keys.add(str(user["uid"]))
     return key in keys

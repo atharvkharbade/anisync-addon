@@ -125,9 +125,9 @@ async def get_anime_characters(mal_id: int | str, *, raise_on_error: bool = Fals
     return res.get("data") if res else None
 
 
-async def get_person_full(person_id: int | str) -> dict[str, Any] | None:
+async def get_person_full(person_id: int | str, *, raise_on_error: bool = False) -> dict[str, Any] | None:
     """Fetch full person profile and anime credits by MAL person ID."""
-    res = await _jikan_request(f"/people/{person_id}/full")
+    res = await _jikan_request(f"/people/{person_id}/full", raise_on_error=raise_on_error)
     return res.get("data") if res else None
 
 

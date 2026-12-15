@@ -7,6 +7,7 @@ from quart import request
 from app.lib.catalog_defaults import new_episode_badge_enabled
 from app.lib.log import get_logger
 from app.routes.catalog.formatting import (
+    POSTER_PATH_SEGMENT,
     format_catalog_metas_async,
     get_mal_title,
     parse_iso_timestamp,
@@ -337,7 +338,7 @@ async def handle_mal_catalog(user, user_id, catalog_type, catalog_id, filters, e
                     encoded_url = urllib.parse.quote_plus(poster)
                     badge_style = user.get("badge_style", "modern")
                     badge_type = "movie" if is_movie else "episode"
-                    poster = f"{Config.PROTOCOL}://{Config.REDIRECT_URL}/{user_id}/poster/{mal_id}_m_22.jpg?url={encoded_url}&badge=new&badge_type={badge_type}&tracker=mal&style={badge_style}&v=hd_poster_v1"
+                    poster = f"{Config.PROTOCOL}://{Config.REDIRECT_URL}/{POSTER_PATH_SEGMENT}/poster/{mal_id}_m_22.jpg?url={encoded_url}&badge=new&badge_type={badge_type}&tracker=mal&style={badge_style}&v=hd_poster_v3"
 
                 kitsu_id = kitsu_mappings.get(f"mal:{mal_id}")
                 stremio_id = f"kitsu:{kitsu_id}" if kitsu_id else f"mal:{mal_id}"

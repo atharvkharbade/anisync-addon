@@ -433,8 +433,7 @@
                     ? window.userTrackersList.join('+')
                     : 'mal+anilist';
                 const shapeParam = isLandscape ? 'landscape' : 'poster';
-                const userId = window.currentUserId || 'guest_preview';
-                targetImgUrl = `/${userId}/poster/preview_${sampleAnimeIndex}.jpg?url=${encodeURIComponent(cleanFallback)}&badge=new&tracker=${trackerParam}&style=${badgeStyle}&shape=${shapeParam}`;
+                targetImgUrl = `/badge/poster/preview_${sampleAnimeIndex}.jpg?url=${encodeURIComponent(cleanFallback)}&badge=new&tracker=${trackerParam}&style=${badgeStyle}&shape=${shapeParam}`;
                 if (force) {
                     targetImgUrl += `&v=${Date.now()}`;
                 }
@@ -477,8 +476,7 @@
                         ? window.userTrackersList.join('+')
                         : 'mal+anilist';
                     const shapeParam = isLandscape ? 'landscape' : 'poster';
-                    const userId = window.currentUserId || 'guest_preview';
-                    imgEl.src = `/${userId}/poster/preview_${sampleAnimeIndex}.jpg?url=${encodeURIComponent(safeUrl)}&badge=new&tracker=${trackerParam}&style=${badgeStyle}&shape=${shapeParam}&v=${Date.now()}`;
+                    imgEl.src = `/badge/poster/preview_${sampleAnimeIndex}.jpg?url=${encodeURIComponent(safeUrl)}&badge=new&tracker=${trackerParam}&style=${badgeStyle}&shape=${shapeParam}&v=${Date.now()}`;
                 } else if (imgEl.src !== safeUrl) {
                     imgEl.dataset.fallbackRetried = "";
                     imgEl.onerror = null;

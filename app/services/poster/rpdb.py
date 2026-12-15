@@ -1,6 +1,7 @@
 import asyncio
 from urllib.parse import urlencode
 
+from app.lib.art_patterns import is_safe_poster_key
 from app.lib.log import get_logger
 from app.services.http import get_client
 
@@ -11,7 +12,7 @@ async def validate_rpdb_api_key(api_key: str) -> bool:
     """
     Validate the RPDB API key by querying the /isValid endpoint.
     """
-    if not api_key:
+    if not is_safe_poster_key(api_key):
         return False
     url = f"https://api.ratingposterdb.com/{api_key}/isValid"
     try:
@@ -63,7 +64,7 @@ def build_rpdb_poster_url(
     """
     Construct the RPDB poster or backdrop URL.
     """
-    if not rpdb_key:
+    if not is_safe_poster_key(rpdb_key):
         return None
 
     id_type = None

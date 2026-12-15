@@ -57,7 +57,7 @@ async def _process_search_metas(raw_metas, user, catalog_id, filters):
 
 
 async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters, extras=""):
-    search_query = filters.get("search", "")
+    search_query = (filters.get("search") or "").strip()
     if not search_query:
         return await respond_with({"metas": []})
 
@@ -66,7 +66,7 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
     except (ValueError, TypeError):
         offset = 0
 
-    norm_search_query = search_query.strip().lower()
+    norm_search_query = search_query.lower()
     is_nsfw_search = bool(kitsu_login_enabled() and not (user.get("hide_nsfw", True) if user else True))
     search_cache_query = {"query": norm_search_query, "offset": offset, "nsfw": is_nsfw_search}
 

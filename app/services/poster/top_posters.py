@@ -1,3 +1,4 @@
+from app.lib.art_patterns import is_safe_poster_key
 from app.lib.log import get_logger
 from app.services.http import get_client
 
@@ -8,7 +9,7 @@ async def validate_top_poster_api_key(api_key: str) -> bool:
     """
     Validate the TOP Posters API key by querying the /isValid endpoint.
     """
-    if not api_key:
+    if not is_safe_poster_key(api_key):
         return False
     url = f"https://top-posters.com/{api_key}/isValid"
     try:
@@ -35,7 +36,7 @@ def build_top_poster_url(
     """
     Construct the TOP Posters poster or backdrop URL.
     """
-    if not top_key:
+    if not is_safe_poster_key(top_key):
         return None
 
     id_type = None

@@ -487,6 +487,8 @@
                 ? (payload?.error && payload.error !== failed
                     ? payload.error
                     : 'This profile is already connected to another AniSync account. Pick another profile or disconnect it there first.')
+                : (response.status === 503 || response.status === 403) && payload?.error && payload.error !== failed
+                    ? payload.error
                 : response.status === 429 && path === '/watched-sync/resync'
                     ? 'Wait 10 minutes between re-sync requests.'
                     : response.status === 429 ? 'Too many attempts. Try again in a minute.' : failed;

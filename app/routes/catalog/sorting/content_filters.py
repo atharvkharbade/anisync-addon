@@ -98,6 +98,19 @@ def is_unreleased(meta: dict, today: date) -> bool:
         return False
 
 
+def _is_unclassified_kitsu_filler(meta: dict, genres: set[str], tags: set[str], *, context: str) -> bool:
+    """Drop Kitsu-only catalog filler rows lacking genres and tags when the user excludes genres or tags."""
+    if context == "search" or not (genres or tags):
+        return False
+    return (
+        bool(meta.get("kitsu_id"))
+        and not meta.get("anilist_id")
+        and not meta.get("mal_id")
+        and not meta.get("genres")
+        and not meta.get("tags")
+    )
+
+
 async def apply_content_filters(metas, user, catalog_id, *, context, genre=None, pending=None):
     user = user or {}
     suffix = "search" if context == "search" else "catalogs"
@@ -111,7 +124,12 @@ async def apply_content_filters(metas, user, catalog_id, *, context, genre=None,
         return metas
 
     now = datetime.now(UTC)
-    candidates = [meta for meta in metas if not _matches_exclusions(meta, genres, tags, keywords)]
+    candidates = [
+        meta
+        for meta in metas
+        if not _matches_exclusions(meta, genres, tags, keywords)
+        and not _is_unclassified_kitsu_filler(meta, genres, tags, context=context)
+    ]
     releases = {}
     if hide_movies:
         region = normalize_content_region(user.get("content_region"))

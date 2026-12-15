@@ -82,26 +82,31 @@ async def handle_combined_catalog(user, user_id, catalog_type, catalog_id, filte
     metas = []
     kitsu_contributed = partial = False
     try:
+        fetch_status: dict = {}
         tracker_lists, library = await asyncio.gather(
             fetch_combined_tracker_lists(
-                user, user_id, mal_enabled, anilist_enabled, simkl_enabled, mal_status, al_status, simkl_status
+                user, user_id, mal_enabled, anilist_enabled, simkl_enabled, mal_status, al_status, simkl_status,
+                fetch_status=fetch_status,
             ),
             fetch_combined_kitsu_list(user, kitsu_link, _KITSU_STATUSES.get(comb_status)),
         )
+        drop_simkl_only = fetch_status.get("primary_ok", bool(mal_enabled or anilist_enabled))
         partial = not library.complete
         kitsu_status = _KITSU_STATUSES.get(comb_status)
         kitsu_entries = [
             item for item in library.entries if isinstance(item, dict) and item.get("status") in (None, kitsu_status)
         ]
         metas, kitsu_contributed = await _render_combined_list(
-            user, user_id, catalog_type, catalog_id, comb_status, filters, offset, page_limit, tracker_lists, kitsu_entries
+            user, user_id, catalog_type, catalog_id, comb_status, filters, offset, page_limit, tracker_lists, kitsu_entries,
+            drop_simkl_only=drop_simkl_only,
         )
         if kitsu_contributed and kitsu_link and not kitsu_link_is_current(user_id, kitsu_link):
             # Rebuild from the other trackers if the Kitsu account changed while rendering.
             partial = True
             metas = []
             metas, kitsu_contributed = await _render_combined_list(
-                user, user_id, catalog_type, catalog_id, comb_status, filters, offset, page_limit, tracker_lists, ()
+                user, user_id, catalog_type, catalog_id, comb_status, filters, offset, page_limit, tracker_lists, (),
+                drop_simkl_only=drop_simkl_only,
             )
     except Exception:
         partial = partial or bool(kitsu_link)
@@ -115,10 +120,21 @@ async def handle_combined_catalog(user, user_id, catalog_type, catalog_id, filte
 
 
 async def _render_combined_list(
-    user, user_id, catalog_type, catalog_id, comb_status, filters, offset, page_limit, tracker_lists, kitsu_entries
+    user, user_id, catalog_type, catalog_id, comb_status, filters, offset, page_limit, tracker_lists, kitsu_entries,
+    *, drop_simkl_only: bool = False,
 ):
     aliases = get_authoritative_aliases_by_kitsu({str(item.get("kitsu_id") or "") for item in kitsu_entries})
     combined_items = merge_tracker_entries(*tracker_lists, kitsu_entries, aliases)
+    if comb_status == "watching" and drop_simkl_only:
+        combined_items = [
+            item for item in combined_items
+            if not (
+                item.get("simkl_item")
+                and not item.get("mal_item")
+                and not item.get("anilist_item")
+                and not item.get("kitsu_item")
+            )
+        ]
 
     # Taken before the dub filter: the guard must also cover native Kitsu rows it removes.
     native_kitsu_ids = {item["kitsu_id"] for item in combined_items if item.get("kitsu_item")}

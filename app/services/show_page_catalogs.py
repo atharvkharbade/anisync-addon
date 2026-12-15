@@ -265,7 +265,7 @@ async def _fetch_mal_person_raw(person_id: int) -> tuple[list[dict], bool, bool]
     from app.services.db import db
 
     try:
-        person = await jikan_api.get_person_full(person_id)
+        person = await jikan_api.get_person_full(person_id, raise_on_error=True)
     except Exception as exc:
         logger.warning("Failed to fetch Jikan person %s: %s", person_id, type(exc).__name__)
         return [], False, True

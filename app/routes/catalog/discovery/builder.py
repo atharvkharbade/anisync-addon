@@ -3,6 +3,7 @@ import datetime
 import re
 
 from app.lib.anilist_covers import best_cover, is_expiring_url, stable_image
+from app.lib.anilist_vocab import ANILIST_GENRE_SET
 from app.api import anilist as anilist_api
 from app.lib.id_resolver import bulk_resolve_to_kitsu, kitsu_id_from_kitsu_mappings
 from app.lib.id_resolver.resolvers import gather_within
@@ -10,7 +11,7 @@ from app.lib.log import get_logger
 from app.routes.catalog.sorting.content_filters import anilist_start_date, anilist_tags
 from app.services.db import db
 
-from .constants import build_anilist_discovery_queries
+from .constants import STALE_SUBGENRE_AFTER, build_anilist_discovery_queries
 from .fetchers import fetch_supplemental_discovery_data
 
 logger = get_logger("catalog")
@@ -23,6 +24,29 @@ SOURCE_SWITCHABLE_DISCOVERY_IDS = (
     "anisync_most_popular",
     "anisync_seasonal",
 )
+
+
+_KITSU_GENRE_ALIASES = {"Science Fiction": "Sci-Fi", "Magical Girl": "Mahou Shoujo"}
+
+
+def split_kitsu_categories(categories: list[str] | None) -> tuple[list[str], list[str]]:
+    """Split Kitsu category titles into AniList-compatible genres and non-genre tags."""
+    genres: list[str] = []
+    tags: list[str] = []
+    seen_genres: set[str] = set()
+    seen_tags: set[str] = set()
+    for raw in categories or ():
+        if not isinstance(raw, str) or not raw:
+            continue
+        mapped = _KITSU_GENRE_ALIASES.get(raw, raw)
+        if mapped in ANILIST_GENRE_SET:
+            if mapped not in seen_genres:
+                seen_genres.add(mapped)
+                genres.append(mapped)
+        elif raw not in seen_tags:
+            seen_tags.add(raw)
+            tags.append(raw)
+    return genres, tags
 
 
 def _prev_season_pair(year: int, cur_season: str) -> tuple[int, str]:
@@ -423,6 +447,7 @@ async def update_discovery_catalogs_cache() -> dict:
 
             raw_desc = attrs.get("synopsis") or ""
             clean_desc = raw_desc[:200] + "..." if len(raw_desc) > 200 else raw_desc
+            k_genres, k_tags = split_kitsu_categories(k_item.get("_categories"))
 
             cat_metas.append(
                 {
@@ -438,7 +463,8 @@ async def update_discovery_catalogs_cache() -> dict:
                     "mal_id": None,
                     "anilist_id": None,
                     "description": clean_desc,
-                    "genres": [],
+                    "genres": k_genres,
+                    "tags": k_tags,
                     "status": attrs.get("status"),
                     "start_date": attrs.get("startDate"),
                     "score": round(float(attrs.get("averageRating") or 0) / 10, 1),
@@ -597,11 +623,28 @@ async def update_discovery_catalogs_cache() -> dict:
         await fill_missing_posters(cat_metas)
 
     # Save all discovery catalogs and sub-genre lists to database cache
+    all_blend_writes_ok = True
     for cat_key, cat_metas in result_metas.items():
         try:
             _write_discovery_doc(cat_key, cat_metas, source=None)
         except Exception as ex:
+            all_blend_writes_ok = False
             logger.error("Failed to write to discovery_catalogs_cache for %s: %s", cat_key, type(ex).__name__)
+
+    if all_blend_writes_ok and result_metas:
+        try:
+            cleanup_res = discovery_col.delete_many(
+                {
+                    "source": {"$exists": False},
+                    "catalog_id": {"$nin": list(result_metas.keys())},
+                    "expires_at": {"$lt": now - STALE_SUBGENRE_AFTER},
+                }
+            )
+            deleted_count = getattr(cleanup_res, "deleted_count", 0) or 0
+            if deleted_count:
+                logger.info("Deleted %d leftover stale discovery cache doc(s)", deleted_count)
+        except Exception as ex:
+            logger.error("Failed to clean up leftover discovery_catalogs_cache docs: %s", type(ex).__name__)
 
     for source_name, source_map in (("anilist", anilist_only_metas), ("mal", mal_only_metas)):
         for cat_key, cat_metas in source_map.items():

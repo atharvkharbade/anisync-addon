@@ -217,6 +217,7 @@ async def update_popular_fallbacks_cache():
           title {
             english
             romaji
+            native
             userPreferred
           }
           coverImage {
@@ -276,6 +277,7 @@ async def update_popular_fallbacks_cache():
                     "id": item_id,
                     "type": item_type,
                     "name": name,
+                    "title_obj": title_pref,
                     "poster": poster,
                     "poster_al": poster,
                     "background": media.get("bannerImage"),

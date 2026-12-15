@@ -9,6 +9,35 @@ from config import Config
 logger = get_logger("catalog")
 
 
+_KITSU_CATEGORY_QUERY = "&include=categories&fields%5Bcategories%5D=title"
+
+
+def parse_kitsu_discovery_payload(payload: dict) -> list[dict]:
+    """Attach resolved Kitsu category titles onto each anime item from JSON:API `included`."""
+    if not isinstance(payload, dict):
+        return []
+    items = payload.get("data") or []
+    cat_titles = {
+        str(inc["id"]): title
+        for inc in payload.get("included") or ()
+        if isinstance(inc, dict)
+        and inc.get("type") == "categories"
+        and inc.get("id") is not None
+        and isinstance((title := (inc.get("attributes") or {}).get("title")), str)
+        and title
+    }
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        rel_cats = ((item.get("relationships") or {}).get("categories") or {}).get("data") or ()
+        item["_categories"] = [
+            cat_titles[str(ref["id"])]
+            for ref in rel_cats
+            if isinstance(ref, dict) and ref.get("id") is not None and str(ref["id"]) in cat_titles
+        ]
+    return items
+
+
 def _fetch_kitsu_sync(query_str: str) -> list:
     try:
         url = f"{Config.KITSU_API_BASE}/anime?{query_str}"
@@ -25,8 +54,7 @@ def _fetch_kitsu_sync(query_str: str) -> list:
         )
         with urllib.request.urlopen(req, timeout=5) as resp:
             data = _json.loads(resp.read())
-            if isinstance(data, dict):
-                return data.get("data") or []
+            return parse_kitsu_discovery_payload(data)
     except Exception as ex:
         logger.warning("Kitsu discovery fetch error (%s): %s", query_str, type(ex).__name__)
     return []
@@ -51,16 +79,20 @@ async def fetch_supplemental_discovery_data() -> dict:
         jikan_schedule_task = asyncio.create_task(get_airing_schedule(page=1))
         jikan_fav_task = asyncio.create_task(get_top_anime(filter_by="favorite", page=1))
 
-        kitsu_pop_task = asyncio.create_task(fetch_kitsu_discovery("sort=-userCount&page%5Blimit%5D=20"))
-        kitsu_rating_task = asyncio.create_task(fetch_kitsu_discovery("sort=-averageRating&page%5Blimit%5D=20"))
+        kitsu_pop_task = asyncio.create_task(
+            fetch_kitsu_discovery(f"sort=-userCount&page%5Blimit%5D=20{_KITSU_CATEGORY_QUERY}")
+        )
+        kitsu_rating_task = asyncio.create_task(
+            fetch_kitsu_discovery(f"sort=-averageRating&page%5Blimit%5D=20{_KITSU_CATEGORY_QUERY}")
+        )
         kitsu_airing_task = asyncio.create_task(
-            fetch_kitsu_discovery("filter%5Bstatus%5D=current&sort=-userCount&page%5Blimit%5D=20")
+            fetch_kitsu_discovery(f"filter%5Bstatus%5D=current&sort=-userCount&page%5Blimit%5D=20{_KITSU_CATEGORY_QUERY}")
         )
         kitsu_season_task = asyncio.create_task(
-            fetch_kitsu_discovery("filter%5Bstatus%5D=current&sort=-createdAt&page%5Blimit%5D=20")
+            fetch_kitsu_discovery(f"filter%5Bstatus%5D=current&sort=-createdAt&page%5Blimit%5D=20{_KITSU_CATEGORY_QUERY}")
         )
         kitsu_movie_task = asyncio.create_task(
-            fetch_kitsu_discovery("filter%5Bsubtype%5D=movie&sort=-averageRating&page%5Blimit%5D=20")
+            fetch_kitsu_discovery(f"filter%5Bsubtype%5D=movie&sort=-averageRating&page%5Blimit%5D=20{_KITSU_CATEGORY_QUERY}")
         )
 
         (

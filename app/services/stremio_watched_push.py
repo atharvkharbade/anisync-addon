@@ -86,7 +86,14 @@ def _reanchored(value, title: WatchedTitle, videos: list[str]):
     return value
 
 
-def _change(item: dict, title: WatchedTitle, start: int) -> dict | None:
+def _change(
+    item: dict,
+    title: WatchedTitle,
+    start: int,
+    *,
+    mark_completed: bool = False,
+    now: datetime | None = None,
+) -> dict | None:
     state = item.get("state")
     if not isinstance(state, dict) or item.get("type") != title.kind:
         raise InvalidWatchedField()
@@ -100,7 +107,11 @@ def _change(item: dict, title: WatchedTitle, start: int) -> dict | None:
             return None
         return {**state, "timesWatched": max(watched, 1), **({"watched": value} if value is not None else {})}
     videos = [f"{title.content_id}:{episode}" for episode in range(1, title.total + 1)]
-    value = add_watched(_reanchored(state.get("watched"), title, videos), videos, start, title.progress)
+    value = (
+        add_watched(_reanchored(state.get("watched"), title, videos), videos, start, title.progress)
+        if start < title.progress
+        else None
+    )
     current_video = state.get("video_id")
     # A special once played as a single video keeps the bare show id as its last video; that is this show.
     if (
@@ -108,7 +119,19 @@ def _change(item: dict, title: WatchedTitle, start: int) -> dict | None:
         and current_video not in videos
     ):
         raise InvalidWatchedField()
-    return {**state, "watched": value} if value is not None else None
+    times_watched = state.get("timesWatched")
+    if times_watched is not None and (type(times_watched) is not int or times_watched < 0):
+        raise InvalidWatchedField()
+    need_completed_mark = mark_completed and title.needs_completed_mark and not (times_watched or 0)
+    if value is None and not need_completed_mark:
+        return None
+    updated = {**state}
+    if value is not None:
+        updated["watched"] = value
+    if need_completed_mark:
+        updated["timesWatched"] = max(times_watched or 0, 1)
+        updated["lastWatched"] = _timestamp(title.updated_at or now or datetime.now(UTC))
+    return updated
 
 
 def _older_than_now(item: dict, now: datetime) -> bool:
@@ -126,13 +149,16 @@ def _older_than_now(item: dict, now: datetime) -> bool:
 
 def _foreign(result: PushResult, title: WatchedTitle, reason: str = "Conflicting library ID") -> None:
     result.partial = True
+    result.reasons.add("stremio_foreign")
     result.skipped_foreign += 1
     result.record_skipped(title, reason)
 
 
-def _progress_label(title: WatchedTitle, start: int) -> str:
+def _progress_label(title: WatchedTitle, start: int, *, completed_only: bool = False) -> str:
     if title.kind == "movie":
         return "Movie"
+    if completed_only:
+        return "Marked completed"
     first = start + 1
     return f"Ep {first}-{title.progress}" if first < title.progress else f"Ep {title.progress}"
 
@@ -145,6 +171,8 @@ async def push(
     checkpoint: Callable[[dict[str, int | str]], None],
     result: PushResult,
     options: SkipOptions | None = None,
+    completed_marked: set[str] | None = None,
+    mark_completed: Callable[[set[str]], None] | None = None,
 ) -> None:
     if options and options.any:
         eligible = []
@@ -152,6 +180,7 @@ async def push(
             if title.kind == "series":
                 result.skipped_hidden_episodes.add(title.kitsu_id)
                 result.partial = True
+                result.reasons.add("episode_filter")
                 result.record_skipped(title, "Paused by episode filter")
             else:
                 eligible.append((title, start))
@@ -162,6 +191,7 @@ async def push(
     library = await _read_all(key)
     if library is None:
         result.partial = result.retry = True
+        result.reasons.add("stremio_library_unreadable")
         return
     planned = []
     owners = Counter(alias for title, _ in pending for alias in (title.content_id, *title.aliases))
@@ -190,11 +220,14 @@ async def push(
         current = _by_id(await stremio.datastore_get_library(key, ids=sorted(target_ids)))
         if current.keys() - target_ids:
             result.partial = result.retry = True
+            result.reasons.add("stremio_library_changed")
             return
 
         now = datetime.now(UTC)
+        already_marked = completed_marked or set()
         changes = []
         confirmed = {}
+        newly_marked: set[str] = set()
         updated_records: list[tuple[WatchedTitle, str]] = []
         synced_records: list[WatchedTitle] = []
         for title, start, existing, aliases in chunk:
@@ -204,34 +237,42 @@ async def push(
                 continue
             if existing is None and ((metadata.keys() & set(aliases)) - known):
                 result.partial = result.retry = True
+                result.reasons.add("stremio_metadata_conflict")
                 result.record_checked(title, "queued", "Library metadata conflict (retrying)")
                 continue
             target = existing or next(iter(known), None)
             if target and target not in current:
                 result.partial = result.retry = True
+                result.reasons.add("stremio_item_changed")
                 result.record_checked(title, "queued", "Library changed (retrying)")
                 continue
             if target is None and created >= CREATE_LIMIT:
                 result.partial = result.retry = True
+                result.reasons.add("stremio_create_limit")
                 result.record_checked(title, "queued", "Queued for next run")
                 continue
             item = current[target] if target else _new_item(title, now)
+            should_mark = title.needs_completed_mark and title.kitsu_id not in already_marked
             try:
-                state = _change(item, title, start)
+                state = _change(item, title, start, mark_completed=should_mark, now=now)
                 if state is not None:
                     if target and not _older_than_now(item, now):
                         result.partial = result.retry = True
+                        result.reasons.add("stremio_recently_updated")
                         result.record_checked(title, "queued", "Recently updated in Stremio (retrying)")
                         continue
                     changes.append({**item, "state": state, "_mtime": _timestamp(now)})
-                    updated_records.append((title, _progress_label(title, start)))
+                    updated_records.append((title, _progress_label(title, start, completed_only=start >= title.progress)))
                     created += int(target is None)
                 else:
                     synced_records.append(title)
             except InvalidWatchedField:
                 _foreign(result, title, "Unexpected library format")
                 continue
-            confirmed[title.kitsu_id] = title.confirmed(title.progress)
+            if start < title.progress:
+                confirmed[title.kitsu_id] = title.confirmed(title.progress)
+            if should_mark:
+                newly_marked.add(title.kitsu_id)
         if changes:
             before_write()
             await stremio.datastore_put_library(key, changes)
@@ -241,5 +282,8 @@ async def push(
                 result.record_updated(title, detail)
         if confirmed:
             checkpoint(confirmed)
+        if newly_marked and mark_completed:
+            mark_completed(newly_marked)
+        if confirmed or newly_marked:
             for title in synced_records:
                 result.record_synced(title)

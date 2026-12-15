@@ -170,6 +170,7 @@ async def _fetch_anilist_seed_batch(
             title {
               english
               romaji
+              native
               userPreferred
             }
             coverImage {

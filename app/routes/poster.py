@@ -396,6 +396,62 @@ def _render_framed_background_sync(img_bytes: bytes) -> bytes | None:
     return output.read()
 
 
+MAX_POSTER_IMAGE_BYTES = 10 * 1024 * 1024
+
+
+async def _fetch_trusted_image(
+    original_url: str, *, max_bytes: int, timeout: float, log_oversized: bool = False
+) -> bytes | None:
+    """Stream an image through trusted hops up to `max_bytes` without buffering untrusted or oversized responses."""
+    client = get_client()
+    current_url = original_url
+    for hop in range(MAX_BLUR_REDIRECTS + 1):
+        if not is_trusted_url(current_url):
+            if hop > 0:
+                logger.warning("Image redirected to untrusted destination")
+            return None
+        async with client.stream(
+            "GET",
+            current_url,
+            follow_redirects=False,
+            timeout=timeout,
+            headers={"Accept-Encoding": "identity"},
+        ) as resp:
+            if resp.status_code in (301, 302, 303, 307, 308):
+                if hop >= MAX_BLUR_REDIRECTS:
+                    return None
+                location = resp.headers.get("location") or resp.headers.get("Location")
+                if not location:
+                    return None
+                next_url = urllib.parse.urljoin(current_url, location)
+                if not is_trusted_url(next_url):
+                    logger.warning("Image redirected to untrusted destination")
+                    return None
+                current_url = next_url
+                continue
+            if resp.status_code != 200:
+                logger.warning("Failed to fetch image from CDN (status %s)", resp.status_code)
+                return None
+            # Count bytes as received: a compressed body could expand past the cap
+            # before a decoded-chunk check runs, so only accept unencoded bodies.
+            encoding = (resp.headers.get("content-encoding") or "identity").strip().lower()
+            if encoding not in ("", "identity"):
+                return None
+
+            chunks = []
+            total = 0
+            async for chunk in resp.aiter_raw():
+                total += len(chunk)
+                if total > max_bytes:
+                    if log_oversized:
+                        logger.warning("Image from CDN exceeds %d-byte limit (%d bytes read)", max_bytes, total)
+                    return None
+                chunks.append(chunk)
+            raw_bytes = b"".join(chunks)
+            return raw_bytes or None
+    return None
+
+
 @poster_bp.route("/<user_id>/poster/<string:media_id>.jpg")
 @rate_limit(limit=300, period_seconds=60)
 async def serve_modified_poster(user_id: str, media_id: str):
@@ -417,20 +473,10 @@ async def serve_modified_poster(user_id: str, media_id: str):
     badge_type = request.args.get("badge_type", "movie" if badge == "new_movie" else "episode").lower()
 
     try:
-        # Fetch original poster image using pooled client
-        client = get_client()
-        resp = await client.get(original_url, timeout=8, follow_redirects=True)
-        if resp.status_code != 200:
-            logger.warning("Failed to fetch original poster from CDN (status %s)", resp.status_code)
-            return redirect(original_url)
-
-        # Validate final URL destination after redirects to prevent SSRF
-        if not is_trusted_url(str(resp.url)):
-            logger.warning("Poster redirected to untrusted destination")
-            return redirect(original_url)
-
-        if len(resp.content) > 10 * 1024 * 1024:
-            logger.warning("Poster image from CDN exceeds 10MB limit (%d bytes)", len(resp.content))
+        raw_bytes = await _fetch_trusted_image(
+            original_url, max_bytes=MAX_POSTER_IMAGE_BYTES, timeout=8, log_oversized=True
+        )
+        if not raw_bytes:
             return redirect(original_url)
 
         tracker = request.args.get("tracker", "").lower()
@@ -438,7 +484,7 @@ async def serve_modified_poster(user_id: str, media_id: str):
         shape = request.args.get("shape", "poster").lower()
 
         # Offload CPU-bound Pillow transformation to worker thread
-        jpeg_bytes = await asyncio.to_thread(_render_modified_poster_sync, resp.content, tracker, badge_style, shape, badge_type)
+        jpeg_bytes = await asyncio.to_thread(_render_modified_poster_sync, raw_bytes, tracker, badge_style, shape, badge_type)
 
         response = Response(jpeg_bytes, mimetype="image/jpeg")
         # Aggressive caching to minimize server workload (1 week cache)
@@ -467,22 +513,14 @@ async def serve_framed_background(user_id: str, media_id: str):
         return abort(400)
 
     try:
-        client = get_client()
-        resp = await client.get(original_url, timeout=10, follow_redirects=True)
-        if resp.status_code != 200:
-            return redirect(original_url)
-
-        # Validate final URL destination after redirects to prevent SSRF
-        if not is_trusted_url(str(resp.url)):
-            logger.warning("Background redirected to untrusted destination")
-            return redirect(original_url)
-
-        if len(resp.content) > 10 * 1024 * 1024:
-            logger.warning("Background image from CDN exceeds 10MB limit (%d bytes)", len(resp.content))
+        raw_bytes = await _fetch_trusted_image(
+            original_url, max_bytes=MAX_POSTER_IMAGE_BYTES, timeout=10, log_oversized=True
+        )
+        if not raw_bytes:
             return redirect(original_url)
 
         # Offload CPU-bound Pillow transformation to worker thread
-        jpeg_bytes = await asyncio.to_thread(_render_framed_background_sync, resp.content)
+        jpeg_bytes = await asyncio.to_thread(_render_framed_background_sync, raw_bytes)
         if jpeg_bytes is None:
             # If already a standard landscape image (aspect ratio <= 2.0), serve directly
             return redirect(original_url)
@@ -509,45 +547,7 @@ async def serve_blurred_thumbnail():
         return "Not Found", 404
 
     try:
-        client = get_client()
-        current_url = original_url
-        raw_bytes = None
-        for hop in range(MAX_BLUR_REDIRECTS + 1):
-            if not is_trusted_url(current_url):
-                return "Not Found", 404
-            async with client.stream(
-                "GET", current_url, follow_redirects=False, timeout=8,
-                headers={"Accept-Encoding": "identity"},
-            ) as resp:
-                if resp.status_code in (301, 302, 303, 307, 308):
-                    if hop >= MAX_BLUR_REDIRECTS:
-                        return "Not Found", 404
-                    location = resp.headers.get("location") or resp.headers.get("Location")
-                    if not location:
-                        return "Not Found", 404
-                    next_url = urllib.parse.urljoin(current_url, location)
-                    if not is_trusted_url(next_url):
-                        return "Not Found", 404
-                    current_url = next_url
-                    continue
-                if resp.status_code != 200:
-                    return "Not Found", 404
-                # Count bytes as received: a compressed body could expand past the cap
-                # before a decoded-chunk check runs, so only accept unencoded bodies.
-                encoding = (resp.headers.get("content-encoding") or "identity").strip().lower()
-                if encoding not in ("", "identity"):
-                    return "Not Found", 404
-
-                chunks = []
-                total = 0
-                async for chunk in resp.aiter_raw():
-                    total += len(chunk)
-                    if total > MAX_BLUR_IMAGE_BYTES:
-                        return "Not Found", 404
-                    chunks.append(chunk)
-                raw_bytes = b"".join(chunks)
-                break
-
+        raw_bytes = await _fetch_trusted_image(original_url, max_bytes=MAX_BLUR_IMAGE_BYTES, timeout=8)
         if not raw_bytes:
             return "Not Found", 404
 

@@ -1261,7 +1261,12 @@
 
                 const fallbackCover = shape === 'landscape' ? PREVIEW_FALLBACK_SVG_LANDSCAPE : PREVIEW_FALLBACK_SVG_PORTRAIT;
 
-                const escapeAttr = (str) => (str || '').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+                const escapeAttr = (str) => String(str || '')
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;')
+                    .replace(/"/g, '&quot;')
+                    .replace(/'/g, '&#39;');
 
                 const resolveItemPoster = (item) => {
                     if (shape === 'landscape') {
@@ -1327,7 +1332,7 @@
                         const cardTooltip = getCardTooltip(item);
                         return `
                             <div class="preview-card" title="${cardTooltip}">
-                                <img src="${src}" alt="${safeTitle}" loading="${index < 12 ? 'eager' : 'lazy'}" referrerpolicy="no-referrer" data-clean-src="${escapeAttr(cleanSrc)}" onerror="handlePreviewImgError(this)" />
+                                <img src="${escapeAttr(src)}" alt="${safeTitle}" loading="${index < 12 ? 'eager' : 'lazy'}" referrerpolicy="no-referrer" data-clean-src="${escapeAttr(cleanSrc)}" onerror="handlePreviewImgError(this)" />
                             </div>
                         `;
                     }).join('');
@@ -1340,7 +1345,7 @@
                         const cardTooltip = getCardTooltip(item);
                         return `
                             <div class="preview-card" title="${cardTooltip}">
-                                <img src="${src}" alt="${safeTitle}" loading="${index < 12 ? 'eager' : 'lazy'}" referrerpolicy="no-referrer" data-clean-src="${escapeAttr(cleanSrc)}" onerror="handlePreviewImgError(this)" />
+                                <img src="${escapeAttr(src)}" alt="${safeTitle}" loading="${index < 12 ? 'eager' : 'lazy'}" referrerpolicy="no-referrer" data-clean-src="${escapeAttr(cleanSrc)}" onerror="handlePreviewImgError(this)" />
                             </div>
                         `;
                     }).join('');
@@ -1539,6 +1544,7 @@
                 sort_by: 'default',
                 sort_order: 'desc',
                 shuffle: false,
+                poster_art: true,
                 audio: 'all',
                 dubbed: false,
                 dub_language: 'english'
@@ -1659,7 +1665,15 @@
             });
 
             document.querySelectorAll('.catalog-order-item[data-source="kitsu"]').forEach(item => {
-                item.classList.toggle("d-none", !enableCatalogs || combineEnabled || !kitsuActive || !kitsuEnabledCheckbox?.checked);
+                const cb = item.querySelector('.catalog-checkbox');
+                if (!enableCatalogs || combineEnabled || !kitsuActive || !kitsuEnabledCheckbox?.checked) {
+                    item.classList.add("d-none");
+                    if (cb && (combineEnabled || !enableCatalogs)) cb.checked = false;
+                } else {
+                    const wasHidden = item.classList.contains("d-none");
+                    item.classList.remove("d-none");
+                    if (!isInitialLoad && cb && wasHidden) cb.checked = true;
+                }
             });
 
             combItems.forEach(item => {
@@ -1797,7 +1811,7 @@
         // Combined watchlist toggle visibility logic
 
 
-        function syncCombineWatchlistsState() {
+        function syncCombineWatchlistsState(isInitialLoad = false) {
             const malToken = configureInit.trackerConnections?.mal;
             const alToken = configureInit.trackerConnections?.anilist;
             const simklToken = configureInit.trackerConnections?.simkl;
@@ -1823,10 +1837,12 @@
                     combineCheckbox.disabled = false;
                     if (warningText) warningText.classList.add("d-none");
                 } else {
+                    // Only a forced switch-off reveals rows the user never chose to hide, so only then check them.
+                    const wasCombined = combineCheckbox.checked;
                     combineCheckbox.disabled = true;
                     combineCheckbox.checked = false;
                     if (warningText) warningText.classList.remove("d-none");
-                    syncCatalogManagement(true);
+                    syncCatalogManagement(isInitialLoad || !wasCombined);
                 }
             }
         }
@@ -1916,7 +1932,7 @@
 
         kitsuEnabledCheckbox?.addEventListener("change", () => {
             syncTrackerProgressSwitches();
-            syncCombineWatchlistsState();
+            syncCombineWatchlistsState(false);
             syncCatalogManagement(true);
         });
         kitsuSyncCheckbox?.addEventListener("change", syncTrackerProgressSwitches);
@@ -1930,12 +1946,12 @@
             const simklEnabledCheckbox = document.getElementById("simkl_enabled");
             [malEnabledCheckbox, alEnabledCheckbox, simklEnabledCheckbox].forEach(control => {
                 control?.addEventListener('change', () => {
-                    syncCombineWatchlistsState();
+                    syncCombineWatchlistsState(false);
                     syncCatalogManagement(true);
                 });
             });
 
-            syncCombineWatchlistsState();
+            syncCombineWatchlistsState(true);
             syncCatalogManagement(true); // Run on initial load
         }
 

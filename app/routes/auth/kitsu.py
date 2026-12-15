@@ -1,7 +1,7 @@
-import asyncio
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 
+import httpx
 from pymongo.errors import DuplicateKeyError
 from quart import flash, redirect, request, session, url_for
 
@@ -19,6 +19,7 @@ from app.services.db.kitsu_grants import (
     unlink_kitsu,
 )
 from app.services.db.playback_grants import LinkConflict, has_login
+from app.services.kitsu_auth import get_service_kitsu_user_id
 
 from .blueprint import auth_bp
 
@@ -28,6 +29,20 @@ LINKED_ELSEWHERE = (
     "This Kitsu account is already connected to another AniSync account. "
     "Sign in with Kitsu to open those settings, or disconnect Kitsu there first."
 )
+KITSU_UNAVAILABLE = "Kitsu didn't respond. Try again in a minute."
+KITSU_SERVICE_ACCOUNT = "This Kitsu account is reserved for the server and cannot be linked."
+
+
+def _is_kitsu_upstream_error(error: Exception) -> bool:
+    if isinstance(error, (TimeoutError, httpx.TimeoutException, httpx.RequestError)):
+        return True
+    if isinstance(error, kitsu_api.KitsuOAuthError):
+        return error.code == "transport" or (
+            error.status is not None and (error.status >= 500 or error.status == 429)
+        )
+    if isinstance(error, kitsu_api.KitsuAPIError):
+        return error.status is None or error.status >= 500 or error.status == 429
+    return False
 
 
 def _consume_attempt(collection, key: str) -> bool:
@@ -109,6 +124,10 @@ async def connect_kitsu():
             del password, data
         fields = kitsu_api.grant_fields(token_data)
         profile = await kitsu_api.get_self(fields["access_token"])
+        service_id = await get_service_kitsu_user_id()
+        if service_id and str(profile["id"]) == service_id:
+            logger.warning("Kitsu connect refused: matches server service account")
+            return await _connect_response(False, 403, KITSU_SERVICE_ACCOUNT)
         from app.routes.auth.helpers import TrackerLinkCollision, store_tracker_claim
         from app.routes.auth.tracker_transfers import tracker_identity_key
         from app.services.db.playback_grants import account_lock, exact_user, transfer_in_progress
@@ -144,6 +163,8 @@ async def connect_kitsu():
         return await _connect_response(False, 409, "Try again in a moment.")
     except Exception as error:
         logger.info("Kitsu sign-in failed: %s", type(error).__name__)
+        if _is_kitsu_upstream_error(error):
+            return await _connect_response(False, 503, KITSU_UNAVAILABLE)
         return await _connect_response(False, 400)
     return await _connect_response(True, 200)
 
@@ -179,6 +200,10 @@ async def signin_kitsu():
         fields = kitsu_api.grant_fields(token_data)
         profile = await kitsu_api.get_self(fields["access_token"])
         kitsu_user_id = str(profile["id"])
+        service_id = await get_service_kitsu_user_id()
+        if service_id and kitsu_user_id == service_id:
+            logger.warning("Kitsu sign-in refused: matches server service account")
+            return await _connect_response(False, 403, KITSU_SERVICE_ACCOUNT)
 
         import secrets
         from app.routes.auth.helpers import finish_tracker_signin
@@ -261,6 +286,8 @@ async def signin_kitsu():
         return await _connect_response(False, 409, "Try again in a moment.")
     except Exception as error:
         logger.info("Kitsu signin failed: %s", type(error).__name__)
+        if _is_kitsu_upstream_error(error):
+            return await _connect_response(False, 503, KITSU_UNAVAILABLE)
         return await _connect_response(False, 400)
 
     return await _connect_response(True, 200)
@@ -274,20 +301,13 @@ async def disconnect_kitsu():
         user = _session_user()
         if not user:
             return "Forbidden", 403
-        unlinked, removed = unlink_kitsu(user)
+        # Kitsu reuses one OAuth token across all logins of an account, so only delete our copy.
+        unlinked, _removed = unlink_kitsu(user)
         if user.get("kitsu_link_id"):
             invalidate_kitsu_cache(str(user["uid"]), user["kitsu_link_id"])
     except Exception as error:
         logger.warning("Kitsu unlink failed: %s", type(error).__name__)
-        unlinked, removed = False, None
-
-    if removed:
-        try:
-            if not grants().find_one({"refresh_token_sha256": removed["refresh_token_sha256"]}, {"_id": 1}):
-                async with asyncio.timeout(5):
-                    await kitsu_api.revoke(removed["refresh_token"])
-        except Exception as error:
-            logger.warning("Kitsu revocation failed: %s", type(error).__name__)
+        unlinked = False
 
     if not unlinked:
         await flash("Failed to disconnect from Kitsu. Please try again.", "danger")

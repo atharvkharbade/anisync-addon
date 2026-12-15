@@ -2,7 +2,16 @@ from collections import defaultdict
 
 from app.routes.catalog.formatting import parse_iso_timestamp
 
+_PRIMARY_IDS = ("mal_id", "anilist_id")
 _EXTERNAL_IDS = ("mal_id", "anilist_id", "simkl_id")
+
+
+def _has_primary_agreement(aliases: dict, matched: list[dict]) -> bool:
+    for field in _PRIMARY_IDS:
+        alias_val = aliases.get(field)
+        if alias_val and any(item.get(field) == alias_val for item in matched):
+            return True
+    return False
 
 
 def get_simkl_ids(item) -> dict:
@@ -198,10 +207,17 @@ def _merge_kitsu_items(combined_items, entries, kitsu_aliases):
         indexes = linked[kid]
         matched = [combined_items[index] for index in indexes]
         ids = [aliases, *matched]
+        primary_agreed = _has_primary_agreement(aliases, matched)
+        # Simkl groups seasons under one show, so a simkl_id mismatch only blocks when MAL/AniList don't agree.
+        conflict_fields = _PRIMARY_IDS if primary_agreed else _EXTERNAL_IDS
         conflict = (
-            any(len(alias_owners[key]) > 1 for key in aliases.items())
+            any(
+                len(alias_owners[key]) > 1
+                for key in aliases.items()
+                if not (primary_agreed and key[0] == "simkl_id")
+            )
             or any(len(group_owners[index]) > 1 for index in indexes)
-            or any(len({item[field] for item in ids if item.get(field)}) > 1 for field in _EXTERNAL_IDS)
+            or any(len({item[field] for item in ids if item.get(field)}) > 1 for field in conflict_fields)
         )
         combined = dict.fromkeys((*_EXTERNAL_IDS, "mal_item", "anilist_item", "simkl_item"))
         if not conflict:

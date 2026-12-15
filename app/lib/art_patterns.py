@@ -3,12 +3,14 @@ from urllib.parse import quote, urlsplit
 
 _ID_FIELDS = frozenset({"kitsu_id", "mal_id", "anilist_id", "simkl_id", "imdb_id", "tmdb_id", "tvdb_id"})
 _EPISODE_FIELDS = frozenset({"episode", "absolute_episode", "entry_episode"})
+_POSTER_FIELDS = frozenset({"shape", "endpoint", "id", "rpdb_key", "top_key"})
 ART_PATTERN_FIELDS = {
     "custom_background_pattern": "Background",
     "custom_landscape_pattern": "Landscape",
     "custom_logo_pattern": "Logo",
     "custom_thumbnail_pattern": "Episode thumbnail",
 }
+_FIELD_LABELS = {**ART_PATTERN_FIELDS, "custom_poster_pattern": "Poster"}
 _PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
 _LATER_NUMBER = r"(?:[2-9]|[1-9]\d+)"
 _SEQUEL = re.compile(
@@ -18,11 +20,19 @@ _SEQUEL = re.compile(
 )
 
 
+_POSTER_KEY = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+
+
+def is_safe_poster_key(key: str | None) -> bool:
+    """Return True when a poster provider API key contains only safe URL path characters."""
+    return isinstance(key, str) and bool(_POSTER_KEY.fullmatch(key))
+
+
 def validate_art_pattern(field: str, pattern: str) -> str:
     pattern = pattern.strip()
     if not pattern:
         return ""
-    label = ART_PATTERN_FIELDS[field]
+    label = _FIELD_LABELS[field]
     if len(pattern) > 500:
         raise ValueError(f"{label} URL pattern must be 500 characters or fewer.")
     try:
@@ -37,9 +47,13 @@ def validate_art_pattern(field: str, pattern: str) -> str:
             raise ValueError
     except ValueError:
         raise ValueError(f"{label} URL pattern must use HTTPS with a fixed host and no credentials or nonstandard port.") from None
-    allowed = _ID_FIELDS | {"season"}
-    if field == "custom_thumbnail_pattern":
-        allowed |= _EPISODE_FIELDS
+    if field == "custom_poster_pattern":
+        # The poster builder fills only these; {season} would be left in the URL.
+        allowed = _ID_FIELDS | _POSTER_FIELDS
+    else:
+        allowed = _ID_FIELDS | {"season"}
+        if field == "custom_thumbnail_pattern":
+            allowed |= _EPISODE_FIELDS
     remaining = _PLACEHOLDER.sub("", pattern)
     if any(token not in allowed for token in _PLACEHOLDER.findall(pattern)) or "{" in remaining or "}" in remaining:
         raise ValueError(f"{label} URL pattern contains an unsupported placeholder.")

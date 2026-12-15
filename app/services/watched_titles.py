@@ -27,10 +27,15 @@ class WatchedTitle:
     aliases: tuple[str, ...] = ()
     updated_at: datetime | None = None
     poster: str | None = None
+    completed: bool = False
 
     @property
     def content_id(self) -> str:
         return f"kitsu:{self.kitsu_id}"
+
+    @property
+    def needs_completed_mark(self) -> bool:
+        return self.kind == "series" and self.completed and self.progress >= self.total > 0
 
     def confirmed(self, episode: int) -> int | str:
         return "movie" if self.kind == "movie" else episode
@@ -44,6 +49,8 @@ class PushResult:
     titles: int = 0
     partial: bool = False
     retry: bool = False
+    # Short codes saying why a run was partial, logged so the cause is visible without a debugger.
+    reasons: set[str] = field(default_factory=set)
     skipped_hidden_episodes: set[str] = field(default_factory=set)
     checked_items: list[dict] = field(default_factory=list)
     updated_items: list[dict] = field(default_factory=list)
@@ -99,13 +106,16 @@ class PushResult:
         }
 
 
-def pending_titles(titles: list[WatchedTitle], saved: dict) -> list[tuple[WatchedTitle, int]]:
+def pending_titles(
+    titles: list[WatchedTitle], saved: dict, completed_marked: set[str] | None = None
+) -> list[tuple[WatchedTitle, int]]:
+    marked = completed_marked or ()
     pending = []
     for title in titles:
         progress = saved.get(title.kitsu_id)
         start = int(progress == "movie") if title.kind == "movie" else progress if type(progress) is int else 0
-        if start < title.progress:
-            pending.append((title, max(0, start)))
+        if start < title.progress or (title.needs_completed_mark and title.kitsu_id not in marked):
+            pending.append((title, max(0, min(start, title.progress))))
     return pending
 
 
@@ -118,6 +128,9 @@ def _series_total(attrs: dict, included: list, canonical: int | None) -> int:
     total = max(0, *numbers)
     if total and canonical and canonical > 0:
         return min(total, canonical)
+    if not total and canonical and canonical > 0:
+        # Kitsu often has no episode count for a show still airing; the trackers' count stands in.
+        return canonical
     return total
 
 
@@ -224,5 +237,6 @@ def project_watched_titles(user: dict, rows) -> tuple[list[WatchedTitle], int]:
                   if field != "kitsu_id" and (value := _id(row.get(field)))),
             _date(row.get("updated_at")) or _date(row.get("completed_at")),
             stable_image(poster, "original", "large", "medium") or None,
+            completed=bool(row.get("tracker_completed")) and kind == "series",
         ))
     return sorted(titles, key=lambda title: title.kitsu_id), deferred

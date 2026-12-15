@@ -8,6 +8,7 @@ from app.lib.anilist_covers import is_expiring_url
 from app.lib.log import get_logger
 
 logger = get_logger("catalog")
+POSTER_PATH_SEGMENT = "badge"
 
 
 
@@ -621,6 +622,31 @@ def format_catalog_metas(metas_list: list, user: dict, catalog_type: str, catalo
         is_art_disabled = (cat_art_override is False or cat_art_override in ("false", "off", "clean", "none"))
 
         ids_dict = {"imdb_id": imdb_id} if imdb_id else {}
+        if is_landscape:
+            resolved_landscape_art = get_poster_url(
+                user=user,
+                media_type=item_type,
+                kitsu_id=kitsu_id,
+                mal_id=mal_id,
+                anilist_id=anilist_id,
+                simkl_id=simkl_id,
+                fallback_poster=clean_poster,
+                provider_override=None,
+                resolved_ids=ids_dict,
+                shape="landscape",
+                imdb_id=imdb_id,
+            )
+            provider = ((user.get("poster_provider") or "").lower() if user else "") or ("rpdb" if (user and user.get("rpdb_api_key")) else "none")
+            custom_pat = (user.get("custom_poster_pattern") or "") if user else ""
+            # RPDB serves backdrop-default only on tier 2+ keys (t0/t1 get 403), and TOP Posters only when the
+            # user turned backgrounds on in their dashboard, which we can't see; those keep the banner.
+            rpdb_tier = str((user or {}).get("rpdb_api_key") or "").split("-", 1)[0].lower()
+            if provider == "custom":
+                supports_landscape = "{shape}" in custom_pat or "{endpoint}" in custom_pat
+            else:
+                supports_landscape = provider == "rpdb" and rpdb_tier.startswith("t") and rpdb_tier not in ("t0", "t1")
+            if not is_art_disabled and supports_landscape and resolved_landscape_art and resolved_landscape_art != clean_poster:
+                m_copy["_provider_landscape_art"] = resolved_landscape_art
         resolved_art = get_poster_url(
             user=user,
             media_type=item_type,
@@ -631,8 +657,8 @@ def format_catalog_metas(metas_list: list, user: dict, catalog_type: str, catalo
             fallback_poster=clean_poster,
             provider_override=None,
             resolved_ids=ids_dict,
-            shape="landscape" if is_landscape else "poster",
-            imdb_id=imdb_id,
+            shape="poster",
+            imdb_id=imdb_id or ids_dict.get("imdb_id"),
         )
 
         if ids_dict.get("imdb_id"):
@@ -698,6 +724,7 @@ def format_catalog_metas(metas_list: list, user: dict, catalog_type: str, catalo
 
     for index, m in enumerate(formatted_metas):
         m.pop("_kitsu_banner", None)
+        provider_landscape_art = m.pop("_provider_landscape_art", None)
         landscape_override = landscape_overrides.get(index)
         art = pattern_urls.get(index, {})
         custom_landscape = art.get("landscape")
@@ -741,6 +768,8 @@ def format_catalog_metas(metas_list: list, user: dict, catalog_type: str, catalo
             landscape_poster = custom_landscape
         elif has_badge:
             landscape_poster = sequel_badge_url or landscape_badge_url
+        elif provider_landscape_art:
+            landscape_poster = provider_landscape_art
         else:
             landscape_poster = landscape_override or clean_bg or clean_poster or current_poster
 

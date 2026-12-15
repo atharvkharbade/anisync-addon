@@ -214,15 +214,17 @@ def diverse_top_picks(primary: list[dict], padding: list[dict], *, limit: int = 
 
     selected.sort(key=lambda item: positions[item["id"]])
     dominant = next((genre for genre, count in genre_count.items() if genre and count * 2 > len(selected)), None)
-    if dominant:
-        excess = 2 * genre_count[dominant] - len(selected)
-        for index in range(len(selected) - 1, -1, -1):
-            item = selected[index]
-            if (item.get("genres") or [None])[0] == dominant:
-                selected.pop(index)
-                excess -= 1
-                if not excess:
-                    break
+    if dominant and genre_count[dominant] < len(selected):
+        min_remaining = (len(selected) + 1) // 2
+        excess = min(2 * genre_count[dominant] - len(selected), len(selected) - min_remaining)
+        if excess > 0:
+            for index in range(len(selected) - 1, -1, -1):
+                item = selected[index]
+                if (item.get("genres") or [None])[0] == dominant:
+                    selected.pop(index)
+                    excess -= 1
+                    if not excess:
+                        break
     return selected
 
 

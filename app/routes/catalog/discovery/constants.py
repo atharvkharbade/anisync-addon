@@ -1,3 +1,7 @@
+import datetime
+
+STALE_SUBGENRE_AFTER = datetime.timedelta(days=2)
+
 DISCOVERY_CAT_IDS = [
     "anisync_trending",
     "anisync_highest_rated",
@@ -28,6 +32,7 @@ def build_anilist_discovery_queries(cur_season: str, next_season: str, year: int
         english
         userPreferred
         romaji
+        native
       }
       coverImage {
         extraLarge

@@ -39,7 +39,7 @@ def _matches(addon: dict, user: dict) -> bool:
     return (
         isinstance(manifest, dict)
         and manifest.get("id") == MANIFEST["id"]
-        and owns_manifest_url(addon.get("transportUrl"), user, stremio_scheme=True)
+        and owns_manifest_url(addon.get("transportUrl"), user, stremio_scheme=True, include_legacy_uid=True)
     )
 
 
@@ -161,20 +161,25 @@ async def _run_replacement(user: dict, now: datetime, field: str = STREMIO_REPLA
             async with asyncio.timeout(24):
                 outcome = await _replace_install(grant, user, job, field)
         except stremio.InvalidKey:
-            from app.services.stremio_renewal import renew_stremio_session
-            new_key = await renew_stremio_session(grant)
-            if new_key:
-                try:
-                    async with asyncio.timeout(24):
-                        outcome = await _replace_install(grant, user, job, field)
-                except stremio.InvalidKey:
-                    expire("stremio", grant)
-                except Exception as error:
-                    # Only a rejected key ends the grant; anything else is retried.
-                    logger.warning("Stremio install-link replacement failed after renewal: %s", type(error).__name__)
-                    outcome = "retry"
+            from app.services.stremio_renewal import RenewalUnavailable, renew_stremio_session
+            try:
+                new_key = await renew_stremio_session(grant)
+            except RenewalUnavailable:
+                outcome = "retry"
+                new_key = None
             else:
-                expire("stremio", grant)
+                if new_key:
+                    try:
+                        async with asyncio.timeout(24):
+                            outcome = await _replace_install(grant, user, job, field)
+                    except stremio.InvalidKey:
+                        expire("stremio", grant)
+                    except Exception as error:
+                        # Only a rejected key ends the grant; anything else is retried.
+                        logger.warning("Stremio install-link replacement failed after renewal: %s", type(error).__name__)
+                        outcome = "retry"
+                else:
+                    expire("stremio", grant)
         except LinkConflict:
             outcome = "retry"
         except Exception as error:
@@ -248,23 +253,28 @@ async def _run_claimed(uid: str) -> None:
             async with asyncio.timeout(24):
                 outcome, digest = await _push(grant, user, filter_user_catalogs(user))
         except stremio.InvalidKey:
-            from app.services.stremio_renewal import renew_stremio_session
-            new_key = await renew_stremio_session(grant)
-            if new_key:
-                try:
-                    async with asyncio.timeout(24):
-                        outcome, digest = await _push(grant, user, filter_user_catalogs(user))
-                except stremio.InvalidKey:
-                    logger.warning("Stremio rejected catalog push after renewal")
+            from app.services.stremio_renewal import RenewalUnavailable, renew_stremio_session
+            try:
+                new_key = await renew_stremio_session(grant)
+            except RenewalUnavailable as error:
+                logger.warning("Stremio catalog push renewal unavailable: %s", type(error).__name__)
+                outcome = "failed"
+            else:
+                if new_key:
+                    try:
+                        async with asyncio.timeout(24):
+                            outcome, digest = await _push(grant, user, filter_user_catalogs(user))
+                    except stremio.InvalidKey:
+                        logger.warning("Stremio rejected catalog push after renewal")
+                        expire("stremio", grant)
+                        outcome = "expired"
+                    except Exception as error:
+                        logger.warning("Stremio catalog push failed after renewal: %s", type(error).__name__)
+                        outcome = "failed"
+                else:
+                    logger.warning("Stremio rejected the catalog push credential")
                     expire("stremio", grant)
                     outcome = "expired"
-                except Exception as error:
-                    logger.warning("Stremio catalog push failed after renewal: %s", type(error).__name__)
-                    outcome = "failed"
-            else:
-                logger.warning("Stremio rejected the catalog push credential")
-                expire("stremio", grant)
-                outcome = "expired"
         except Exception as error:
             logger.warning("Stremio catalog push failed: %s", type(error).__name__)
             outcome = "failed"

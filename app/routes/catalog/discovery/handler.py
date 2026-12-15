@@ -19,6 +19,7 @@ from app.routes.utils import respond_with
 from app.services.db import db
 
 from .builder import SOURCE_SWITCHABLE_DISCOVERY_IDS, update_discovery_catalogs_cache
+from .constants import STALE_SUBGENRE_AFTER
 
 logger = get_logger("catalog")
 
@@ -126,6 +127,14 @@ async def handle_discovery_catalog(user, user_id, catalog_type, catalog_id, filt
         else None
     )
 
+    def _is_long_expired(doc: dict | None) -> bool:
+        exp = doc.get("expires_at") if doc else None
+        if exp is None:
+            return False
+        if getattr(exp, "tzinfo", None) is not None:
+            exp = exp.replace(tzinfo=None)
+        return exp < now - STALE_SUBGENRE_AFTER
+
     def _find_blend(key: str):
         return discovery_col.find_one({"catalog_id": key, "source": {"$exists": False}})
 
@@ -135,12 +144,16 @@ async def handle_discovery_catalog(user, user_id, catalog_type, catalog_id, filt
         selected = base
         if genre:
             selected = discovery_col.find_one({"catalog_id": cache_key, "source": use_source}) if use_source else None
+            if _is_long_expired(selected):
+                selected = None
             if (not selected or not selected.get("metas")) and source_base and catalog_id == "anisync_seasonal":
                 matching = [m for m in source_base.get("metas", []) if m.get("season") == genre.upper()]
                 if matching:
                     selected = {**source_base, "metas": matching}
             if not selected or not selected.get("metas"):
                 selected = _find_blend(cache_key)
+                if _is_long_expired(selected):
+                    selected = None
             if (not selected or not selected.get("metas")) and base:
                 base_metas = base.get("metas", [])
                 if catalog_id == "anisync_schedule":

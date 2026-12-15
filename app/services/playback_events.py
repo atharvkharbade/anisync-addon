@@ -1,6 +1,6 @@
 import asyncio
 from dataclasses import asdict
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from secrets import token_hex
 
@@ -179,6 +179,42 @@ def _watch_key(uid, title, episode, season=None) -> str:
     return f"{uid}:{title}:s{season}:{episode}"
 
 
+def _aired_episode_cap(ids) -> int | None:
+    """Newest aired episode of a show that is still airing; None when it has finished or nothing is known."""
+    from app.services.db import db
+
+    try:
+        if ids.anilist_id and str(ids.anilist_id).isdigit():
+            doc = db.get_collection("anilist_airing_cache").find_one(
+                {"anilist_id": int(ids.anilist_id)}, {"status": 1, "nextAiringEpisode": 1},
+            )
+            if doc:
+                upcoming = (doc.get("nextAiringEpisode") or {}).get("episode")
+                if type(upcoming) is int and upcoming > 0:
+                    return upcoming - 1
+                if doc.get("status") == "NOT_YET_RELEASED":
+                    return 0
+        if ids.mal_id and str(ids.mal_id).isdigit():
+            now = datetime.now(UTC).replace(tzinfo=None)
+            aired, upcoming = 0, False
+            for row in db.get_collection("animeschedule_episodes").find(
+                {"mal_id": {"$in": [str(ids.mal_id), int(ids.mal_id)]}, "evidence_only": {"$ne": True}},
+                {"episode": 1, "at": 1},
+            ):
+                at, number = row.get("at"), row.get("episode")
+                if not isinstance(at, datetime) or type(number) is not int:
+                    continue
+                if at.replace(tzinfo=None) <= now:
+                    aired = max(aired, number)
+                else:
+                    upcoming = True
+            if upcoming:
+                return aired
+    except Exception as error:
+        _logger.debug("Aired episode lookup failed: %s", type(error).__name__)
+    return None
+
+
 async def _library_episodes(job, ids, parsed):
     if job["content_type"] == "movie":
         return [(1, 1)]
@@ -200,12 +236,17 @@ async def _library_episodes(job, ids, parsed):
                 if ids.mal_id or ids.anilist_id:
                     metadata = await fetch_anizp_metadata(anilist_id=ids.anilist_id, mal_id=ids.mal_id)
                     total = (metadata or {}).get("episodeCount")
-                elif ids.kitsu_id:
+                if not (type(total) is int and total > 0) and ids.kitsu_id:
                     from app.api.kitsu import get_episode_count
 
                     total = await get_episode_count(ids.kitsu_id)
         except TimeoutError:
             _logger.debug("Playback event episode count lookup timed out")
+    if type(total) is int and total > 0:
+        # A whole-show mark on an airing show covers the aired episodes only, never the announced total.
+        cap = _aired_episode_cap(ids)
+        if cap is not None:
+            total = min(total, cap)
     return [(parsed.season or 1, total)] if type(total) is int and total > 0 else []
 
 

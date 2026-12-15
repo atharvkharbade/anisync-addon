@@ -9,7 +9,7 @@ from quart import flash, has_request_context, redirect, request, session, url_fo
 
 from app.lib.addon_url import manifest_url as build_manifest_url
 from app.lib.anilist_vocab import ANILIST_GENRE_SET, ANILIST_TAG_SET
-from app.lib.art_patterns import ART_PATTERN_FIELDS, validate_art_pattern
+from app.lib.art_patterns import ART_PATTERN_FIELDS, is_safe_poster_key, validate_art_pattern
 from app.lib.catalog_defaults import DISCOVERY_CATALOG_IDS
 from app.lib.log import get_logger
 from app.routes.catalog.sorting import get_allowed_sorts_for_catalog
@@ -147,23 +147,21 @@ def _apply_catalog_config(catalog_id, config, posted):
             config["title"] = title
         else:
             config.pop("title", None)
-    if posted.get("placement") in ("all", "discover_only"):
-        config["placement"] = posted["placement"]
-    if "poster_art" in posted:
-        if posted["poster_art"] in (False, "false", "off"):
-            config["poster_art"] = False
-        else:
-            config.pop("poster_art", None)
-    if "sort_by" in posted:
-        sort_by = posted["sort_by"]
-        if sort_by != "default" and sort_by in get_allowed_sorts_for_catalog(catalog_id):
-            config["sort_by"] = sort_by
-            config["sort_order"] = "asc" if posted.get("sort_order") == "asc" else "desc"
-        else:
-            config.pop("sort_by", None)
-            config.pop("sort_order", None)
-    elif posted.get("sort_order") in ("asc", "desc") and config.get("sort_by"):
-        config["sort_order"] = posted["sort_order"]
+    if posted.get("placement") == "discover_only":
+        config["placement"] = "discover_only"
+    else:
+        config.pop("placement", None)
+    if posted.get("poster_art") in (False, "false", "off"):
+        config["poster_art"] = False
+    else:
+        config.pop("poster_art", None)
+    sort_by = posted.get("sort_by")
+    if sort_by and sort_by != "default" and sort_by in get_allowed_sorts_for_catalog(catalog_id):
+        config["sort_by"] = sort_by
+        config["sort_order"] = "asc" if posted.get("sort_order") == "asc" else "desc"
+    else:
+        config.pop("sort_by", None)
+        config.pop("sort_order", None)
     for flag in ("shuffle", "dubbed"):
         if isinstance(posted.get(flag), bool):
             config[flag] = posted[flag]
@@ -385,6 +383,13 @@ def _save_preferences(original, draft, form, edit_kitsu, migrated):
     return None, 409
 
 
+async def _art_validation_error(exc: ValueError):
+    if not has_request_context() or _wants_json():
+        return {"status": "error", "message": str(exc)}, 400
+    await flash(str(exc), "danger")
+    return redirect(url_for("ui.configure"))
+
+
 async def handle_configure_form(loaded_user: dict, form):
     """Processes the configure form submission and returns a JSON response if AJAX, or None."""
     user = loaded_user.copy()
@@ -394,10 +399,7 @@ async def handle_configure_form(loaded_user: dict, form):
             try:
                 user[field] = validate_art_pattern(field, form.get(field, ""))
             except ValueError as exc:
-                if not has_request_context() or _wants_json():
-                    return {"status": "error", "message": str(exc)}, 400
-                await flash(str(exc), "danger")
-                return redirect(url_for("ui.configure"))
+                return await _art_validation_error(exc)
     temp_id_map = {}
     previous_mdb_key = user.get("mdblist_api_key") or ""
     old_catalogs = tuple(loaded_user.get(key) for key in _MANIFEST_CATALOG_FIELDS)
@@ -641,7 +643,12 @@ async def handle_configure_form(loaded_user: dict, form):
     if "badge_style" in form:
         user["badge_style"] = form.get("badge_style", "modern").strip()
     if "custom_poster_pattern" in form:
-        user["custom_poster_pattern"] = form.get("custom_poster_pattern", "").strip()
+        try:
+            user["custom_poster_pattern"] = validate_art_pattern(
+                "custom_poster_pattern", form.get("custom_poster_pattern", "")
+            )
+        except ValueError as exc:
+            return await _art_validation_error(exc)
         # Older forms omitted the provider while the poster URL controlled it.
         if "poster_provider" not in form:
             if user["custom_poster_pattern"]:
@@ -666,6 +673,8 @@ async def handle_configure_form(loaded_user: dict, form):
 
     if "rpdb_api_key" in form:
         rpdb_key = form.get("rpdb_api_key", "").strip()
+        if rpdb_key and not is_safe_poster_key(rpdb_key):
+            return await _art_validation_error(ValueError("RPDB API key contains unsupported characters."))
         if rpdb_key != user.get("rpdb_api_key", ""):
             user["rpdb_key_valid"] = False
         user["rpdb_api_key"] = rpdb_key
@@ -679,6 +688,8 @@ async def handle_configure_form(loaded_user: dict, form):
 
     if "top_poster_key" in form:
         top_key = form.get("top_poster_key", "").strip()
+        if top_key and not is_safe_poster_key(top_key):
+            return await _art_validation_error(ValueError("TOP Posters API key contains unsupported characters."))
         if top_key != user.get("top_poster_key", ""):
             user["top_key_valid"] = False
         user["top_poster_key"] = top_key

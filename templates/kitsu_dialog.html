@@ -14,6 +14,7 @@
                 <form id="kitsu-signin" method="POST" action="{{ url_for('auth.connect_kitsu' if kitsu_link else 'auth.signin_kitsu') }}">
                     {% if playback_signin_intent == 'settings' %}<input type="hidden" name="intent" value="settings">{% endif %}
                     <p class="as-row-help mb-3">
+                        {% if kitsu_expired and kitsu_connect_copy %}Kitsu signed AniSync out. This usually happens after logging out of Kitsu or another app that uses the same Kitsu account. {% endif %}
                         {% if playback_guest %}Connect Kitsu to open or create a linked account. Your guest settings stay separate.{% endif %}
                         Your Kitsu credentials are used to request a sign-in token. If you signed up with Facebook, set a Kitsu password first.
                     </p>

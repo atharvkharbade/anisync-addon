@@ -9,7 +9,13 @@ from app.api import anilist, stremio
 from app.lib.log import get_logger
 from app.services import nuvio_watched_push, stremio_watched_push
 from app.services.db.playback_grants import PROVIDERS, LinkConflict, account_lock, exact_user, expire, grants, selector
-from app.services.db.watched_push_state import checkpoint, consent_scope, read_state
+from app.services.db.watched_push_state import (
+    checkpoint,
+    clear_completed_marked,
+    consent_scope,
+    read_completed_marked,
+    read_state,
+)
 from app.services.db.write_leases import claim_write_lease, release_write_lease, renew_write_lease
 from app.services.episode_skip import skip_options
 from app.services.recommendations.history import _date, _id, fetch_tracker_shows
@@ -19,6 +25,15 @@ from config import Config
 logger = get_logger("sync")
 POLL_INTERVAL = timedelta(hours=12)
 MIN_INTERVAL = timedelta(minutes=30)
+# A single-show update only touches that show, so it may follow the previous run closely.
+EVENT_GAP = timedelta(seconds=20)
+# A run that stopped only because work is left over (shows still being fetched, a per-run write cap)
+# made progress: it continues after this pause instead of backing off like a failure.
+CONTINUE_AFTER = timedelta(minutes=5)
+UNFINISHED_ONLY = frozenset({
+    "metadata_pending", "nuvio_write_limit", "stremio_create_limit",
+    "titles_deferred", "event_gap", "episode_filter", "stremio_foreign",
+})
 RESYNC_INTERVAL = timedelta(minutes=10)
 LEASE_SECONDS = 180
 RUN_SECONDS = 120
@@ -195,7 +210,8 @@ def _queue_episode(uid: str, row: dict) -> list[str]:
             update = {"$set": {
                 f"watched_events.{row['kitsu_id']}": row,
             }}
-            if not grant.get("watched_due_at"):
+            # Outside a failure backoff the show goes out now; during one it waits like everything else.
+            if not grant.get("watched_due_at") or not grant.get("watched_failures"):
                 update["$set"]["watched_due_at"] = now
             if collection.update_one(consent_scope(grant), update).matched_count:
                 scheduled.append(provider)
@@ -251,6 +267,8 @@ async def _sync(
         raise LinkConflict()
     import_token = grant.get("watched_full") if mode == "full" else None
     saved = read_state(provider, grant, import_token)
+    completed_marked = read_completed_marked(provider, grant)
+    history_complete = False
     if mode == "events":
         rows = []
         for kitsu_id, event in grant.get("watched_events", {}).items():
@@ -259,20 +277,32 @@ async def _sync(
                 rows.append(event)
             else:
                 result.partial = True
+                result.reasons.add("event_gap")
     else:
         history = await fetch_tracker_shows(user, uid)
-        if not history.complete:
+        history_complete = bool(history.complete)
+        if not history_complete:
             result.partial = result.retry = True
+            result.reasons.add("history_incomplete")
         rows = list(history.values())
     if await warm_metadata(user, rows):
         result.partial = result.retry = True
+        result.reasons.add("metadata_pending")
     titles, deferred = project_watched_titles(user, rows)
     result.partial |= bool(deferred)
-    pending = pending_titles(titles, saved)
+    if deferred:
+        result.reasons.add(f"titles_deferred:{deferred}")
+    if history_complete and not deferred and completed_marked:
+        still_completed = {t.kitsu_id for t in titles if t.needs_completed_mark}
+        cleared = completed_marked - still_completed
+        if cleared:
+            clear_completed_marked(provider, grant, cleared)
+            completed_marked -= cleared
+    pending = pending_titles(titles, saved, completed_marked)
     result.titles = len(pending)
     if on_progress:
         on_progress("pushing", 0, result.titles, result)
-    engine_options = {}
+    engine_options = {"completed_marked": completed_marked}
     guard = before_write
     if provider == "stremio":
         options = skip_options(user)
@@ -295,6 +325,19 @@ async def _sync(
                 len(seen_confirmed) + result.skipped_foreign + len(result.skipped_hidden_episodes),
             )
             on_progress("pushing", processed, result.titles, result)
+
+    def save_completed(marked: set[str]):
+        guard()
+        checkpoint(provider, grant, import_token, {}, completed_marked=marked)
+        if on_progress and result.titles:
+            seen_confirmed.update(marked)
+            processed = min(
+                result.titles,
+                len(seen_confirmed) + result.skipped_foreign + len(result.skipped_hidden_episodes),
+            )
+            on_progress("pushing", processed, result.titles, result)
+
+    engine_options["mark_completed"] = save_completed
 
     await _ENGINES[provider](grant, pending, before_write=guard, checkpoint=save, result=result, **engine_options)
 
@@ -327,7 +370,12 @@ def _finish(provider: str, grant: dict, mode: str, result: PushResult, status: s
                     unset[f"watched_events.{kitsu_id}"] = ""
         if current.get("watched_request") == grant.get("watched_request"):
             unset["watched_sync_progress"] = ""
-            if result.retry:
+            if result.retry and result.reasons and all(
+                reason.split(":", 1)[0] in UNFINISHED_ONLY for reason in result.reasons
+            ):
+                unset["watched_failures"] = ""
+                fields.update(watched_due_at=now + CONTINUE_AFTER, watched_bypass=True)
+            elif result.retry:
                 attempts = 1 if result.written else min(5, (current.get("watched_failures") or 0) + 1)
                 fields.update(
                     watched_failures=attempts,
@@ -362,10 +410,13 @@ async def _run_claimed(uid: str, provider: str, key: str, owner: str) -> None:
         return
     request = {**consent_scope(grant), "watched_request": grant.get("watched_request")}
     last = _date(grant.get("watched_attempted_at"))
-    if not grant.get("watched_bypass") and last and last + MIN_INTERVAL > now:
+    poll_at = _date(grant.get("watched_poll_at"))
+    mode = "full" if grant.get("watched_full") else "poll" if poll_at and poll_at <= now else "events"
+    gap = EVENT_GAP if mode == "events" and not grant.get("watched_failures") else MIN_INTERVAL
+    if not grant.get("watched_bypass") and last and last + gap > now:
         collection.update_one(
             request,
-            {"$set": {"watched_due_at": last + MIN_INTERVAL}, "$unset": {"watched_sync_progress": ""}},
+            {"$set": {"watched_due_at": last + gap}, "$unset": {"watched_sync_progress": ""}},
         )
         return
     if not collection.update_one(request, {
@@ -376,8 +427,6 @@ async def _run_claimed(uid: str, provider: str, key: str, owner: str) -> None:
         "$unset": {"watched_bypass": ""},
     }).matched_count:
         return
-    poll_at = _date(grant.get("watched_poll_at"))
-    mode = "full" if grant.get("watched_full") else "poll" if poll_at and poll_at <= now else "events"
     result = PushResult()
     status = "ok"
     started = monotonic()
@@ -410,36 +459,46 @@ async def _run_claimed(uid: str, provider: str, key: str, owner: str) -> None:
         return
     except stremio.InvalidKey:
         if provider == "stremio":
-            from app.services.stremio_renewal import renew_stremio_session
-            new_key = await renew_stremio_session(grant)
-            if new_key:
-                result = result.carry_writes()
-                status = "ok"
-                # The retry handles errors like the first attempt: only a rejected key is terminal.
-                try:
-                    async with asyncio.timeout_at(deadline):
-                        await _sync(provider, grant, mode, result, before_write, on_progress=report_progress)
-                    if result.partial:
-                        status = "partial"
-                except LinkConflict:
-                    return
-                except stremio.InvalidKey:
-                    status = "failed"
-                except (TimeoutError, anilist.AnilistRecommendationDeferred):
-                    result.retry = True
-                    status = "partial"
-                except Exception:
-                    result.retry = True
-                    status = "partial" if result.written else "failed"
+            from app.services.stremio_renewal import RenewalUnavailable, renew_stremio_session
+            try:
+                new_key = await renew_stremio_session(grant)
+            except RenewalUnavailable:
+                result.retry = True
+                result.reasons.add("renewal_unavailable")
+                status = "partial" if result.written else "failed"
             else:
-                status = "failed"
+                if new_key:
+                    result = result.carry_writes()
+                    status = "ok"
+                    # The retry handles errors like the first attempt: only a rejected key is terminal.
+                    try:
+                        async with asyncio.timeout_at(deadline):
+                            await _sync(provider, grant, mode, result, before_write, on_progress=report_progress)
+                        if result.partial:
+                            status = "partial"
+                    except LinkConflict:
+                        return
+                    except stremio.InvalidKey:
+                        status = "failed"
+                    except (TimeoutError, anilist.AnilistRecommendationDeferred) as error:
+                        result.retry = True
+                        result.reasons.add(f"timeout:{type(error).__name__}")
+                        status = "partial"
+                    except Exception as error:
+                        result.retry = True
+                        result.reasons.add(f"error:{type(error).__name__}")
+                        status = "partial" if result.written else "failed"
+                else:
+                    status = "failed"
         else:
             status = "failed"
-    except (TimeoutError, anilist.AnilistRecommendationDeferred):
+    except (TimeoutError, anilist.AnilistRecommendationDeferred) as error:
         result.retry = True
+        result.reasons.add(f"timeout:{type(error).__name__}")
         status = "partial"
-    except Exception:
+    except Exception as error:
         result.retry = True
+        result.reasons.add(f"error:{type(error).__name__}")
         status = "partial" if result.written else "failed"
     if not renew_write_lease(key, owner, LEASE_SECONDS):
         return
@@ -447,10 +506,10 @@ async def _run_claimed(uid: str, provider: str, key: str, owner: str) -> None:
     if status == "failed" and not result.retry:
         expire(provider, grant)
     logger.info(
-        "Watched sync provider=%s uid_ref=%s status=%s titles=%d written=%d skipped_foreign=%d skipped_hidden_episodes=%d duration_ms=%d",
+        "Watched sync provider=%s uid_ref=%s status=%s titles=%d written=%d skipped_foreign=%d skipped_hidden_episodes=%d duration_ms=%d reasons=%s",
         provider, uid.removeprefix("stremio_").removeprefix("nuvio_")[:4], status,
         result.titles, result.written, result.skipped_foreign, len(result.skipped_hidden_episodes),
-        (monotonic() - started) * 1000,
+        (monotonic() - started) * 1000, ",".join(sorted(result.reasons)) or "-",
     )
 
 

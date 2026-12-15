@@ -122,25 +122,28 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
     mal_id = None
     simkl_id = None
 
+    def _is_valid_positive_id(raw_id: str) -> bool:
+        return bool(raw_id) and len(raw_id) <= 12 and raw_id.isascii() and raw_id.isdigit() and int(raw_id) > 0
+
     try:
         if meta_id.startswith(("mal:", "mal-", "mal_")):
             mal_id = meta_id[4:]
-            if len(mal_id) > 12 or not mal_id.isdigit():
+            if not _is_valid_positive_id(mal_id):
                 return await respond_with({"meta": {}})
             kitsu_id = await _shielded(resolve_mal_to_kitsu(mal_id), _KITSU_ID_TIMEOUT)
         elif meta_id.startswith(("anilist:", "anilist-", "anilist_")):
             anilist_id = meta_id[8:]
-            if len(anilist_id) > 12 or not anilist_id.isdigit():
+            if not _is_valid_positive_id(anilist_id):
                 return await respond_with({"meta": {}})
             kitsu_id = await _shielded(resolve_anilist_to_kitsu(anilist_id), _KITSU_ID_TIMEOUT)
         elif meta_id.startswith(("simkl:", "simkl-", "simkl_")):
             simkl_id = meta_id[6:]
-            if len(simkl_id) > 12 or not simkl_id.isdigit():
+            if not _is_valid_positive_id(simkl_id):
                 return await respond_with({"meta": {}})
             kitsu_id = await _shielded(resolve_simkl_to_kitsu(simkl_id), _KITSU_ID_TIMEOUT)
         elif meta_id.startswith(("kitsu:", "kitsu-", "kitsu_")):
             kitsu_id = meta_id[6:]
-            if len(kitsu_id) > 12 or not kitsu_id.isdigit():
+            if not _is_valid_positive_id(kitsu_id):
                 return await respond_with({"meta": {}})
     except TimeoutError:
         logger.warning("Timed out resolving Kitsu ID for meta_id=%s", meta_id)
@@ -174,6 +177,7 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
         return mapped_mal, mapped_anilist, anizp_data, partial
 
     allow_nsfw = kitsu_login_enabled() and not (user.get("hide_nsfw", True) if user else True)
+    imdb_id = None
     stale_flags = {"kitsu": False, "anizp": False}
     stale_token = _stale_fetches.set(stale_flags)
     try:
@@ -613,6 +617,7 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
                 kitsu_id=kitsu_id,
                 mal_id=mal_id,
                 anilist_id=anilist_id,
+                imdb_id=imdb_id,
                 fallback_poster=meta.get("poster"),
             )
 

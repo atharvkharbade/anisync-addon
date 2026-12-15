@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 from app.services.recommendations.utils import is_proper_anime, normalize_title
 
-AL_EXCLUDED_FORMATS = {"OVA", "SPECIAL", "MUSIC", "TV_SHORT"}
+AL_EXCLUDED_FORMATS = {"OVA", "SPECIAL", "MUSIC", "TV_SHORT", "TV_SPECIAL", "CM", "PV"}
 
 
 def matches_filters(

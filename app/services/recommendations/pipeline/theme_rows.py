@@ -11,6 +11,7 @@ from pymongo.errors import PyMongoError
 from app.api.anilist import AnilistRecommendationDeferred
 from app.lib.id_resolver import bulk_resolve_to_kitsu
 from app.lib.log import get_logger
+from app.routes.catalog.sorting.content_filters import shown_in_catalogs
 from app.services.recommendations.ai_enhancer import request_theme_design
 from app.services.recommendations.filters import matches_filters
 from app.services.recommendations.jikan_source import jikan_search_media, jikan_search_params
@@ -388,10 +389,11 @@ async def _select_theme_items(
         candidate = anime_candidate(entry, "theme")
         candidate["kitsu_id"] = kitsu.get(f"anilist:{entry['id']}") or kitsu.get(f"mal:{entry.get('idMal')}")
         candidates.append(candidate)
+    today = datetime.now(UTC).date()
     eligible = [
         item
         for item in prepared_items(candidates, features, groups, user)
-        if matches_filters(item, user, watched, strict_metadata=True)
+        if matches_filters(item, user, watched, strict_metadata=True) and shown_in_catalogs(item, user, today)
     ]
 
     def rank(item):

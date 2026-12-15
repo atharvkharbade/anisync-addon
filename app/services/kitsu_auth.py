@@ -24,6 +24,8 @@ _FAILURE_BACKOFF_SECONDS = 600.0  # 10 minutes
 # In-memory token cache and login failure backoff state per worker
 _mem_token: str | None = None
 _mem_exp: datetime | None = None
+_mem_service_user_id: str | None = None
+_mem_service_username: str | None = None
 _login_blocked_until: datetime | None = None
 _token_lock = asyncio.Lock()
 
@@ -44,13 +46,60 @@ def _to_naive_utc(dt: datetime | None) -> datetime | None:
 
 def invalidate_kitsu_token() -> None:
     """Flushes the active token from memory and MongoDB."""
-    global _mem_token, _mem_exp
+    global _mem_token, _mem_exp, _mem_service_user_id, _mem_service_username
     _mem_token = None
     _mem_exp = None
+    _mem_service_user_id = None
+    _mem_service_username = None
     try:
         _get_auth_col().delete_one({"_id": "auth_token"})
     except Exception as e:
         logger.warning("Failed to delete kitsu_auth from Mongo: %s", type(e).__name__)
+
+
+async def get_service_kitsu_user_id() -> str | None:
+    """Return the Kitsu user id of the server's service account, or None if unavailable."""
+    global _mem_service_user_id, _mem_service_username
+    if not kitsu_login_enabled():
+        return None
+    username = (Config.KITSU_USERNAME or "").strip()
+    if _mem_service_user_id and _mem_service_username == username:
+        return _mem_service_user_id
+
+    col = _get_auth_col()
+    doc = None
+    try:
+        doc = col.find_one({"_id": "auth_token"})
+    except Exception as e:
+        logger.warning("Error reading kitsu_auth service id from Mongo: %s", type(e).__name__)
+
+    if doc and doc.get("service_user_id") and doc.get("service_username") in (None, username):
+        _mem_service_user_id = str(doc["service_user_id"])
+        _mem_service_username = username
+        return _mem_service_user_id
+
+    # Only use an already-cached token; never trigger a password login just to check the guard.
+    token = _mem_token or (doc.get("access_token") if doc else None)
+    if not token:
+        return None
+    try:
+        profile = await kitsu_api.get_self(token)
+        service_id = str(profile["id"])
+    except Exception as e:
+        logger.debug("Could not resolve Kitsu service account id: %s", type(e).__name__)
+        return None
+
+    _mem_service_user_id = service_id
+    _mem_service_username = username
+    try:
+        col.update_one(
+            {"_id": "auth_token"},
+            {"$set": {"service_user_id": service_id, "service_username": username}},
+            upsert=True,
+        )
+    except Exception as e:
+        logger.warning("Failed to save Kitsu service account id: %s", type(e).__name__)
+    return service_id
 
 
 async def get_kitsu_token(force_refresh: bool = False, rejected_token: str | None = None) -> str | None:
@@ -203,22 +252,43 @@ async def get_kitsu_token(force_refresh: bool = False, rejected_token: str | Non
             _mem_token = new_access_token
             _mem_exp = exp_dt
             _login_blocked_until = None
+            service_username = (Config.KITSU_USERNAME or "").strip()
+            existing_service_id = (
+                doc.get("service_user_id")
+                if doc and doc.get("service_username") == service_username
+                else None
+            )
+            if not existing_service_id:
+                try:
+                    profile = await kitsu_api.get_self(new_access_token)
+                    existing_service_id = str(profile["id"])
+                except Exception:
+                    existing_service_id = None
+            if existing_service_id:
+                global _mem_service_user_id, _mem_service_username
+                _mem_service_user_id = str(existing_service_id)
+                _mem_service_username = service_username
+
+            set_fields = {
+                "access_token": new_access_token,
+                "refresh_token": new_refresh_token,
+                "expires_at": exp_dt,
+                "updated_at": now_dt,
+                "service_username": service_username,
+            }
+            unset_fields = {
+                "refresh_lock_until": "",
+                "last_failure_at": "",
+            }
+            if existing_service_id:
+                set_fields["service_user_id"] = str(existing_service_id)
+            else:
+                unset_fields["service_user_id"] = ""
 
             try:
                 col.update_one(
                     {"_id": "auth_token"},
-                    {
-                        "$set": {
-                            "access_token": new_access_token,
-                            "refresh_token": new_refresh_token,
-                            "expires_at": exp_dt,
-                            "updated_at": now_dt,
-                        },
-                        "$unset": {
-                            "refresh_lock_until": "",
-                            "last_failure_at": "",
-                        },
-                    },
+                    {"$set": set_fields, "$unset": unset_fields},
                     upsert=True,
                 )
             except Exception as ex:

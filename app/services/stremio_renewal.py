@@ -7,6 +7,10 @@ from app.services.db.playback_grants import grants
 logger = get_logger("auth")
 
 
+class RenewalUnavailable(Exception):
+    """Transient network or server error preventing Stremio session renewal."""
+
+
 def stored_profile_pin(grant: dict) -> str:
     """The profile PIN is stored encrypted; older grants may still hold it in plain text."""
     encrypted = grant.get("encrypted_profile_pin")
@@ -55,6 +59,9 @@ async def renew_stremio_session(grant: dict) -> str | None:
         grant["auth_key"] = new_key
         grant["expired"] = False
         return new_key
-    except Exception as err:
-        logger.warning("Stremio session renewal failed: %s", type(err).__name__)
+    except stremio.SignInRejected as err:
+        logger.warning("Stremio session renewal rejected: %s", type(err).__name__)
         return None
+    except Exception as err:
+        logger.warning("Stremio session renewal unavailable: %s", type(err).__name__)
+        raise RenewalUnavailable(type(err).__name__) from err

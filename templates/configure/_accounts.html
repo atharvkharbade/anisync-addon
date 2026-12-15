@@ -55,6 +55,11 @@
                 {% else %}Reconnect to restore Simkl access.{% endif %}
             </p>
             {% endif %}
+            {% if id == 'kitsu' and expired %}
+            <p class="as-row-help">
+                Kitsu signed AniSync out. This usually happens after logging out of Kitsu or another app that uses the same Kitsu account. Reconnect to resume syncing.
+            </p>
+            {% endif %}
             {% if connected %}
             {{ tracker_switch(id ~ '_enabled', 'Use this tracker', enabled, expired) }}
             {{ tracker_switch(id ~ '_sync_progress', 'Sync my progress', user.get(id ~ '_sync_progress', true), expired or not enabled) }}

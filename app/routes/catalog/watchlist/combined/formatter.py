@@ -4,6 +4,7 @@ from app.lib.anilist_covers import best_cover, stable_image
 from app.lib.catalog_defaults import new_episode_badge_enabled
 from app.lib.log import get_logger
 from app.routes.catalog.formatting import (
+    POSTER_PATH_SEGMENT,
     get_anilist_title,
     get_kitsu_title,
     get_mal_title,
@@ -164,7 +165,7 @@ def format_combined_page_metas(
                 encoded_url = urllib.parse.quote_plus(poster)
                 badge_style = user.get("badge_style", "modern")
                 badge_type = "movie" if is_movie else "episode"
-                poster = f"{Config.PROTOCOL}://{Config.REDIRECT_URL}/{user_id}/poster/comb_{badge_id}_c_22.jpg?url={encoded_url}&badge=new&badge_type={badge_type}&tracker={badge_tracker}&style={badge_style}&v=hd_poster_v3"
+                poster = f"{Config.PROTOCOL}://{Config.REDIRECT_URL}/{POSTER_PATH_SEGMENT}/poster/comb_{badge_id}_c_22.jpg?url={encoded_url}&badge=new&badge_type={badge_type}&tracker={badge_tracker}&style={badge_style}&v=hd_poster_v3"
 
             mal_id = item.get("mal_id")
             anilist_id = item.get("anilist_id")
