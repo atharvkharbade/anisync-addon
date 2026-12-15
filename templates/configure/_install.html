@@ -169,7 +169,23 @@
                                id="stremio-web-install" target="_blank" rel="noopener noreferrer">Stremio Web</a>
                         </p>
                         {% endif %}
+                        <p class="as-row-help as-install-manual-hint">Installing manually? Place AniSync above other anime metadata addons.</p>
                     </div>
+
+                    <div class="as-addon-order" id="addon-order"{% if stremio_ready or nuvio_ready %} data-addon-order-check{% endif %}>
+                        <div id="addon-order-warnings"></div>
+                    </div>
+                    <dialog class="as-addon-order-dialog" id="addon-order-dialog" aria-labelledby="addon-order-dialog-title">
+                        <div class="as-addon-order-dialog-head">
+                            <span class="as-addon-order-badge" aria-hidden="true"><i class="fa-solid fa-triangle-exclamation"></i></span>
+                            <h2 id="addon-order-dialog-title" tabindex="-1">Another addon is overriding AniSync</h2>
+                            <button type="button" class="btn-close" data-addon-order-close aria-label="Close"></button>
+                        </div>
+                        <div class="as-addon-order-dialog-body" id="addon-order-dialog-body"></div>
+                        <div class="as-addon-order-dialog-foot">
+                            <button type="button" class="as-btn as-btn--compact" id="addon-order-dialog-dismiss" data-addon-order-close>Not now</button>
+                        </div>
+                    </dialog>
 
                     {% if install_reset_csrf %}
                     <div class="as-install-footer">

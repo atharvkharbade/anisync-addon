@@ -215,7 +215,7 @@ def select_profile(profiles: list[Profile], index: int, record_id: str | None = 
 
 async def addon_rows(token: str, account_id: str, profile_index: int) -> list[dict]:
     rows = await _request("GET", "/rest/v1/addons", token=token, params={
-        "select": "url,sort_order", "user_id": f"eq.{account_id}", "profile_id": f"eq.{profile_index}",
+        "select": "id,url,sort_order", "user_id": f"eq.{account_id}", "profile_id": f"eq.{profile_index}",
     })
     if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
         raise NuvioError()
@@ -227,6 +227,13 @@ async def insert_addon(token: str, account_id: str, profile_index: int, manifest
     await _request("POST", "/rest/v1/addons", token=token, headers={"Prefer": "return=minimal"}, body={
         "user_id": account_id, "profile_id": profile_index, "url": manifest,
         "name": "AniSync", "enabled": True, "sort_order": sort_order,
+    })
+
+
+async def set_addon_order(token: str, row_id: str, sort_order: int) -> None:
+    # Row-level security limits the update to the signed-in account's own rows.
+    await _request("PATCH", "/rest/v1/addons", token=token, params={"id": f"eq.{row_id}"}, body={
+        "sort_order": sort_order,
     })
 
 

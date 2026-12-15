@@ -93,14 +93,16 @@ def request_row_refresh(user: dict, now: datetime | None = None) -> tuple[str, i
     claimed = recommendations_cache_collection.update_one(
         {"uid": uid, "$or": [
             {"manual_refresh_at": {"$exists": False}},
+            {"manual_refresh_at": None},
             {"manual_refresh_at": {"$lte": now - MANUAL_REFRESH_COOLDOWN}},
         ]},
         {"$set": {"manual_refresh_at": now, "rotate_pending": True}},
     )
     if not claimed.matched_count:
         current = recommendations_cache_collection.find_one({"uid": uid}, {"manual_refresh_at": 1})
-        if current is not None:
-            last = current["manual_refresh_at"].replace(tzinfo=UTC)
+        last = current.get("manual_refresh_at") if current else None
+        if isinstance(last, datetime):
+            last = last.replace(tzinfo=UTC)
             return "cooldown", max(1, int((last + MANUAL_REFRESH_COOLDOWN - now).total_seconds()))
         # No rows yet: the first rebuild picks them, nothing to rotate.
     trigger_recommendation_update_background(uid, force=True)
@@ -133,7 +135,7 @@ def sanitize_legacy_description(item: dict) -> dict:
 
 
 def recommendation_signature(user: dict) -> str:
-    from app.services.recommendations.playback_history import STREMIO_HISTORY_VERSION
+    from app.services.recommendations.playback_history import PLAYBACK_HISTORY_VERSION
     from app.services.recommendations.slots import visible_slot_ids
     from app.services.recommendations.themes import visible_theme_ids
     preferences = {key: user.get(key) for key in REBUILD_PREFERENCES}
@@ -145,13 +147,14 @@ def recommendation_signature(user: dict) -> str:
     ]
     if user.get("uid") and (links := source_links(str(user["uid"]))):
         preferences["playback_links"] = links
-        if "stremio" in links:
-            preferences["stremio_history_version"] = STREMIO_HISTORY_VERSION
+        preferences["playback_history_version"] = PLAYBACK_HISTORY_VERSION
     return sha256(dumps(preferences, sort_keys=True, default=str).encode()).hexdigest()
 
 
 def is_fresh(cache: dict | None, *, schema_version: int = CACHE_SCHEMA_VERSION, signature: str | None = None) -> bool:
     if not cache or (cache.get("schema_version") or 0) < schema_version:
+        return False
+    if cache.get("rotate_pending"):
         return False
     if signature is not None and cache.get("settings_signature") != signature:
         return False
@@ -467,7 +470,8 @@ def trigger_recommendation_update_background(user_id: str, force: bool = False):
             return
         if not force:
             cached = recommendations_cache_collection.find_one(
-                {"uid": uid}, {"last_updated": 1, "schema_version": 1, "settings_signature": 1},
+                {"uid": uid},
+                {"last_updated": 1, "schema_version": 1, "settings_signature": 1, "degraded": 1, "rotate_pending": 1},
             )
             if is_fresh(cached, signature=recommendation_signature(user)):
                 return

@@ -9,6 +9,7 @@ from app.api import nuvio
 from app.lib.addon_url import manifest_url, owns_manifest_url
 from app.lib.log import get_logger
 from app.services import nuvio_user_auth
+from app.services.addon_order import nuvio_make_room_at_top
 from app.services.db.playback_grants import (
     LinkConflict,
     account_lock,
@@ -184,10 +185,10 @@ async def _install(token: str, grant: dict, user: dict, confirmation: str):
                 if _installed(rows, user):
                     mark_install_delivered(uid, PROVIDER)
                     return response(ok=True, result="already_installed", profile=profile.name)
-                orders = [row.get("sort_order") for row in rows]
-                if any(type(order) is not int for order in orders):
+                if any(type(row.get("sort_order")) is not int or not isinstance(row.get("id"), str) for row in rows):
                     raise nuvio.NuvioError()
-                position = max(orders, default=-1) + 1
+                # First in the list, so no addon above it replaces AniSync's details.
+                position = await nuvio_make_room_at_top(token, rows)
                 try:
                     await nuvio.insert_addon(token, account_id, profile.index, manifest_url(user), position)
                 except nuvio.InvalidSession:

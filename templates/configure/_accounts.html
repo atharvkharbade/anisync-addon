@@ -59,14 +59,21 @@
             {{ tracker_switch(id ~ '_enabled', 'Use this tracker', enabled, expired) }}
             {{ tracker_switch(id ~ '_sync_progress', 'Sync my progress', user.get(id ~ '_sync_progress', true), expired or not enabled) }}
             {% if activity and activity.at %}
-            <p class="as-row-help mb-3">
-                {% if activity.status == 'ok' %}
-                Last synced{% if activity.title %} {{ activity.title }}{% endif %}{% if activity.episode %} · Ep {{ activity.episode }}{% endif %} ·
-                {% else %}Last sync {{ 'failed' if activity.status == 'error' else 'incomplete' }} ·{% endif %}
-                {% if activity.at.strftime is defined %}
-                {#- The browser rewrites this as "10 minutes ago" in the viewer's timezone; UTC is the fallback. -#}
-                <time datetime="{{ activity.at.strftime('%Y-%m-%dT%H:%M:%SZ') }}" data-relative-time>{{ activity.at.strftime('%d %b %Y, %H:%M UTC') }}</time>
-                {%- else %}{{ activity.at }}{% endif %}
+            {#- Two lines that never break mid-way: when (muted), then what (title clipped with "…"). -#}
+            <p class="as-row-help as-last-sync mb-3">
+                <span class="as-last-sync-when">
+                    {%- if activity.status == 'ok' %}Last synced{% else %}Last sync {{ 'failed' if activity.status == 'error' else 'incomplete' }}{% endif %} ·
+                    {% if activity.at.strftime is defined %}
+                    {#- The browser rewrites this as "10 minutes ago" in the viewer's timezone; UTC is the fallback. -#}
+                    <time datetime="{{ activity.at.strftime('%Y-%m-%dT%H:%M:%SZ') }}" data-relative-time>{{ activity.at.strftime('%d %b %Y, %H:%M UTC') }}</time>
+                    {%- else %}{{ activity.at }}{% endif -%}
+                </span>
+                {%- if activity.status == 'ok' and (activity.title or activity.episode) %}
+                <span class="as-last-sync-what">
+                    {%- if activity.title %}<span class="as-last-sync-title" title="{{ activity.title }}">{{ activity.title }}</span>{% endif %}
+                    {%- if activity.episode %}<span class="as-last-sync-ep">{% if activity.title %} · {% endif %}Ep {{ activity.episode }}</span>{% endif -%}
+                </span>
+                {%- endif %}
             </p>
             {% endif %}
             {% endif %}

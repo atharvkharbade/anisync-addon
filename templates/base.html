@@ -277,13 +277,14 @@
         }
 
         const RELEASE_REPO = 'https://github.com/atharvkharbade/anisync-addon';
+        const SAFE_RELEASE_URL = /^https:\/\/github\.com\/atharvkharbade\/anisync-addon\/(?:commit\/[0-9a-f]{7,40}|(?:issues|pull)\/\d+)$/i;
         function releaseRefChips(list) {
             const chips = [];
             for (const match of list.matchAll(/\[?(#\d+|[0-9a-f]{7,40})\]?(?:\(([^)]*)\))?/gi)) {
                 const ref = match[1];
                 const given = match[2] || '';
-                // Only link to the project's own GitHub pages; otherwise build the link from the ref.
-                const url = given.startsWith(RELEASE_REPO + '/')
+                // Only link to validated project commit/issue/PR URLs; otherwise build the link from the ref.
+                const url = SAFE_RELEASE_URL.test(given)
                     ? given
                     : ref.startsWith('#') ? `${RELEASE_REPO}/issues/${ref.slice(1)}` : `${RELEASE_REPO}/commit/${ref}`;
                 const label = ref.startsWith('#') ? ref : ref.slice(0, 7);

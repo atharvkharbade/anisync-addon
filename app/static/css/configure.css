@@ -5228,6 +5228,7 @@ select[multiple]:is(.as-select, .form-select) option:checked {
 .as-search-subrow-control {
     display: flex;
     justify-content: flex-end;
+    width: auto;
 }
 
 body .as-switch-action-btn {
@@ -5307,7 +5308,6 @@ body .as-number-unit .as-input::-webkit-outer-spin-button {
     .as-field-row:has(.as-stepper, .as-field-action) { flex-direction: row; align-items: center; gap: .65rem; }
     .as-field-row:has(.as-stepper, .as-field-action) > .as-field-label { flex: 1 1 0%; min-width: 0; }
     .as-field-row:has(.as-stepper, .as-field-action) > .as-field-control { width: auto; flex: 0 0 auto; justify-content: flex-end; }
-    .as-search-subrow-control { justify-content: flex-start; }
     .as-number-unit { justify-content: flex-start; }
     #tab-recommendations .as-rec-genre-head { flex-direction: column; align-items: stretch; gap: .6rem; }
     #tab-recommendations .as-rec-seg { width: 100%; }
@@ -6060,3 +6060,177 @@ body .catalog-modal-input:disabled {
     opacity: 1;
 }
 #modalTitleNote:not([hidden]) { display: block; margin-top: .4rem; }
+
+/* Install: addons above AniSync that replace its details. */
+.as-addon-order { display: grid; gap: .6rem; }
+#addon-order-warnings:not(:empty) { margin-top: 1rem; }
+#addon-order-warnings { display: grid; gap: .6rem; }
+#addon-order-warnings:empty { display: none; }
+.as-addon-order-warning {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .75rem 1rem;
+    padding: .85rem 1rem;
+    border-radius: 12px;
+    background: rgba(245, 158, 11, 0.06);
+    border: 1px solid rgba(245, 158, 11, 0.24);
+    margin: 0;
+}
+.as-addon-order-warning.is-done {
+    background: rgba(52, 211, 153, 0.06);
+    border-color: rgba(52, 211, 153, 0.28);
+}
+.as-addon-order-warning.is-done .as-addon-order-badge {
+    background: rgba(52, 211, 153, 0.14);
+    border-color: rgba(52, 211, 153, 0.32);
+    color: #34d399;
+}
+.as-addon-order-inline-main {
+    display: flex;
+    align-items: flex-start;
+    gap: .75rem;
+    flex: 1 1 16rem;
+    min-width: 0;
+}
+.as-addon-order-copy {
+    display: grid;
+    gap: .2rem;
+    min-width: 0;
+}
+.as-addon-order-inline-title {
+    font-size: var(--as-text-sm);
+    font-weight: 600;
+    color: var(--as-fg);
+    line-height: 1.35;
+}
+.as-addon-order-desc {
+    color: var(--as-muted-fg);
+    font-size: var(--as-text-sm);
+    line-height: 1.5;
+}
+.as-addon-order-status {
+    margin-top: .25rem;
+    color: #fbbf24;
+}
+.as-addon-order-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .55rem;
+    flex: 0 0 auto;
+}
+.as-install-manual-hint { margin: .3rem 0 0; font-size: var(--as-text-xs); }
+
+/* Popup after Install/Save when an addon above AniSync overrides it. */
+.as-addon-order-dialog {
+    width: min(30rem, calc(100% - 2rem));
+    max-height: min(85dvh, 36rem);
+    padding: 0;
+    background: var(--as-popover);
+    border: 1px solid var(--as-hairline-strong);
+    border-radius: 16px;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
+    color: var(--as-fg);
+    overflow: hidden;
+}
+.as-addon-order-dialog[open] { display: flex; flex-direction: column; }
+.as-addon-order-dialog::backdrop { background: rgba(0, 0, 0, 0.72); backdrop-filter: blur(4px); }
+.as-addon-order-dialog-head {
+    display: flex;
+    align-items: center;
+    gap: .75rem;
+    padding: 1.15rem 1.25rem .75rem;
+}
+.as-addon-order-dialog-head h2 {
+    flex: 1 1 auto;
+    margin: 0;
+    font-size: var(--as-text-lg);
+    font-weight: 650;
+    line-height: 1.3;
+}
+body .as-addon-order-dialog-head h2[tabindex="-1"]:is(:focus, :focus-visible) { outline: none !important; }
+body .as-addon-order-dialog-head .btn-close {
+    width: 28px;
+    height: 28px;
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0;
+    flex: 0 0 auto;
+}
+.as-addon-order-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+    background: rgba(245, 158, 11, 0.14);
+    border: 1px solid rgba(245, 158, 11, 0.3);
+    color: #fbbf24;
+    font-size: .85rem;
+}
+.as-addon-order-dialog-body {
+    display: grid;
+    gap: .75rem;
+    padding: .25rem 1.25rem 1.15rem;
+    overflow-y: auto;
+}
+.as-addon-order-item {
+    display: grid;
+    gap: .65rem;
+    padding: .9rem 1rem;
+    border-radius: 12px;
+    background: var(--as-muted);
+    border: 1px solid var(--as-hairline);
+}
+.as-addon-order-item.is-done {
+    background: rgba(52, 211, 153, 0.06);
+    border-color: rgba(52, 211, 153, 0.28);
+}
+.as-addon-order-app {
+    display: flex;
+    align-items: center;
+    gap: .45rem;
+    margin: 0 0 .15rem;
+    font-size: var(--as-text-sm);
+    font-weight: 600;
+    color: var(--as-fg);
+}
+.as-addon-order-app img {
+    width: 18px;
+    height: 18px;
+    object-fit: contain;
+    border-radius: 4px;
+    flex-shrink: 0;
+}
+.as-addon-order-item.is-done .as-addon-order-desc { color: var(--as-fg); }
+.as-addon-order-item .as-addon-order-actions .as-btn--primary,
+.as-addon-order-dialog-foot .as-btn { min-height: 40px; }
+.as-addon-order-dialog-foot {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: .55rem;
+    padding: .85rem 1.25rem;
+    border-top: 1px solid var(--as-hairline);
+}
+@media (max-width: 480px) {
+    .as-addon-order-warning .as-addon-order-actions,
+    .as-addon-order-warning .as-addon-order-actions .as-btn,
+    .as-addon-order-item .as-addon-order-actions .as-btn { width: 100%; }
+    .as-addon-order-dialog-foot {
+        flex-direction: column-reverse;
+        align-items: stretch;
+    }
+    .as-addon-order-dialog-foot .as-btn { width: 100%; }
+}
+
+/* Accounts: "Last synced" as two lines that never break mid-way. */
+.as-last-sync { display: grid; gap: .15rem; min-width: 0; }
+.as-last-sync-when { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.as-last-sync-what { display: flex; min-width: 0; color: var(--as-fg, inherit); }
+.as-last-sync-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+.as-last-sync-ep { flex: 0 0 auto; white-space: pre; }

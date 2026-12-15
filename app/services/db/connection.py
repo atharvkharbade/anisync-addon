@@ -205,6 +205,7 @@ def init_indexes():
         tmdb_enrich_col = db.get_collection("tmdb_anilist_enrichment_cache")
         tmdb_enrich_col.create_index("key", unique=True)
         tmdb_enrich_col.create_index("purge_at", expireAfterSeconds=0)
+        db.get_collection("tmdb_credits_cache").create_index("expires_at", expireAfterSeconds=0)
 
         db.get_collection("recommendations_cache").create_index("uid", unique=True)
         db.get_collection("recommendations_cache").create_index("expires_at", expireAfterSeconds=0)

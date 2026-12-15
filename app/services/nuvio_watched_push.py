@@ -49,6 +49,13 @@ async def _read_watched(token: str, grant: dict, kinds: dict[str, str]) -> tuple
             ):
                 if season == 1:
                     watched.add((content_id, episode))
+            elif (
+                kind == "series" and row.get("content_type") in ("series", "anime")
+                and season is None and episode is None
+            ):
+                # Nuvio's own "whole show watched" mark, saved next to the episode rows when a show
+                # is marked complete. The episode rows still say what's missing, so nothing to do.
+                continue
             else:
                 unsafe.add(content_id)
                 logger.debug("Skipping Nuvio watched sync for %s: unexpected row shape", content_id)

@@ -130,7 +130,6 @@ async def _update_recommendations_cache_impl(user_id: str, force: bool = False, 
         # Non-empty when some AniList data was missing; such a rebuild goes stale sooner.
         "degraded": degraded_reasons(),
         "rotation_signature": rotation,
-        "rotate_pending": False,
     }
     previous_rotation = existing.get("rotation_signature")
     rotating = bool(existing.get("rotate_pending") or (previous_rotation and previous_rotation != rotation))
@@ -138,6 +137,7 @@ async def _update_recommendations_cache_impl(user_id: str, force: bool = False, 
         # "Refresh my rows" or a change to what rows are picked by: "Because you watched" rows get
         # new shows from this rebuild's candidates the next time the manifest is read (the push
         # after the rebuild reads it); theme rows get new themes below.
+        fields["rotate_pending"] = False
         fields["rotate_requested_at"] = datetime.now(UTC)
     published = publish_slot_snapshot(
         user_id, lease_owner, fields, history, prepared.slot_candidates, prepared.assigned_rows

@@ -200,30 +200,10 @@ async def sync_episode(
                 anizp_data = await fetch_anizp_metadata(anilist_id=anilist_id, mal_id=mal_id)
                 if anizp_data and isinstance(anizp_data, dict):
                     anizp_total_episodes = anizp_data.get("episodeCount")
-                    if isinstance(anizp_data.get("episodes"), dict):
-                        eps = anizp_data["episodes"]
-                        anizp_ep = eps.get(str(episode))
-                        if not anizp_ep:
-                            for ep_info in eps.values():
-                                if (
-                                    ep_info.get("absoluteEpisodeNumber") == episode
-                                    or ep_info.get("episodeNumber") == episode
-                                ):
-                                    anizp_ep = ep_info
-                                    break
-                        if anizp_ep:
-                            if anizp_ep.get("seasonNumber") is not None:
-                                try:
-                                    simkl_season = int(anizp_ep["seasonNumber"])
-                                except (ValueError, TypeError):
-                                    pass
-                            if anizp_ep.get("episodeNumber") is not None:
-                                try:
-                                    simkl_episode = int(anizp_ep["episodeNumber"])
-                                except (ValueError, TypeError):
-                                    pass
+                # No season/episode remap: Simkl numbers each anime entry from episode 1 of its
+                # own season 1 (JJK Season 2 ep 23 is season 1 ep 23 there; "season 2" matches nothing).
             except Exception as e:
-                _logger.debug("Could not resolve season from AniZip for Simkl: %s", type(e).__name__)
+                _logger.debug("Could not read the episode count from AniZip for Simkl: %s", type(e).__name__)
 
         simkl_options = {}
         if before_write:
@@ -301,7 +281,7 @@ async def sync_episode(
 
 
 def _cached_title(ids, user) -> str | None:
-    """Show title from our caches, for results whose tracker reply had none (e.g. a Simkl scrobble)."""
+    """Show title from our caches, in the user's title language."""
     try:
         from app.routes.catalog.formatting import get_anilist_title, get_kitsu_title
         from app.services.db import db
@@ -350,10 +330,12 @@ def record_sync_results(
         )
 
     completed_at = datetime.now(UTC)
-    title = next(
+    # AniSync's own title in the user's title language, so every tracker card names the show the
+    # same way the catalogs do; a tracker's own name only when AniSync has none cached.
+    title = _cached_title(ids, user) or next(
         (result.title for result in results.values() if isinstance(result.title, str) and result.title.strip()),
         None,
-    ) or _cached_title(ids, user)
+    )
     set_fields = {}
     kitsu_fields = {}
     notes = []

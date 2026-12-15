@@ -12,6 +12,7 @@ from app.routes.auth.anilist import (
 )
 from app.routes.auth.blueprint import auth_bp
 from app.routes.auth.helpers import resolve_or_create_user
+from app.routes.auth.addon_order import addon_order_status, addon_order_move
 from app.routes.auth.kitsu import connect_kitsu, disconnect_kitsu
 from app.routes.auth.mal import (
     authorize_mal,
@@ -32,6 +33,8 @@ from app.routes.auth.watched_sync import watched_sync_preference, watched_sync_r
 
 __all__ = [
     "auth_bp",
+    "addon_order_status",
+    "addon_order_move",
     "logout",
     "authorize_mal",
     "mal_callback",

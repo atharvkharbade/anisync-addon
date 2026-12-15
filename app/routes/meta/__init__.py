@@ -398,6 +398,11 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             else _noop((None, watched_progress, canonical_total_episodes, False))
         )
 
+        # Nuvio opens its person page from a TMDB person ID on each credit; fetch alongside other sources.
+        from app.services.tmdb_credits import apply_person_ids, fetch_person_ids
+
+        tmdb_credits_coro = fetch_person_ids(kitsu_id, is_movie, _budget(1.5))
+
         (
             cinemeta_res,
             fanart_res,
@@ -410,6 +415,7 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             mal_cast_res,
             kitsu_cast_res,
             status_res,
+            tmdb_credits_res,
         ) = await asyncio.gather(
             cinemeta_coro,
             fanart_coro,
@@ -422,6 +428,7 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             mal_cast_coro,
             kitsu_cast_coro,
             status_coro,
+            tmdb_credits_coro,
             return_exceptions=True,
         )
         if any(
@@ -429,7 +436,7 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             for r in (
                 cinemeta_res, fanart_res, tvdb_art_res, overrides_res,
                 tvdb_trans_res, tvdb_posters_res, tvdb_eps_res,
-                details_res, mal_cast_res, kitsu_cast_res, status_res,
+                details_res, mal_cast_res, kitsu_cast_res, status_res, tmdb_credits_res,
             )
         ):
             degraded = True
@@ -582,6 +589,15 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             al_data_override,
             preserve_localized_synopsis=preserve_localized_synopsis,
         )
+
+        # Nuvio opens its person page from a TMDB person ID on each credit.
+        if isinstance(tmdb_credits_res, Exception):
+            degraded = True
+        else:
+            tmdb_people, tmdb_credits_ok = tmdb_credits_res
+            if not tmdb_credits_ok:
+                degraded = True
+            apply_person_ids(meta, tmdb_people)
 
         # Sync single-video movie entry with final localized/provider title & overview
         if meta.get("type") == "movie" and meta.get("videos"):
