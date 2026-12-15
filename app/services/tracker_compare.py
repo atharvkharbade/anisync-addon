@@ -15,7 +15,7 @@ from app.lib.log import get_logger
 from app.services.db import db, id_cache_collection, users_collection
 from app.services.db.kitsu_grants import get_kitsu_grant
 from app.services.kitsu_user_auth import call_with_kitsu_token
-from app.services.simkl_auth import call_with_simkl_token
+from app.services.simkl_library import get_simkl_library
 
 logger = get_logger("catalog")
 
@@ -612,22 +612,8 @@ async def _fetch_anilist_complete(user: dict, token: str) -> TrackerReadResult:
 
 async def _fetch_simkl_complete(uid: str, token: str) -> TrackerReadResult:
     try:
-        async def _read(access_token: str):
-            response = await simkl_api._request(
-                "GET", "/sync/all-items/anime", token=access_token, params={"extended": "full"}
-            )
-            # Raise inside the callback so call_with_simkl_token can refresh and retry.
-            simkl_api._raise_for_status(response, access_token)
-            return response
-
-        resp = await call_with_simkl_token(uid, _read, token_hint=token)
-        data = resp.json()
-        if data == {}:
-            return TrackerReadResult("simkl", [], complete=True)
-        if not isinstance(data, dict) or not isinstance(data.get("anime"), list):
-            return TrackerReadResult("simkl", [], complete=False)
-
-        raw_items = simkl_api.normalize_anime_list(data["anime"])
+        # The shared library is kept current with Simkl's activities + date_from deltas.
+        raw_items = await get_simkl_library(uid, token)
         entries = []
         bad_rows = False
         for item in raw_items:
@@ -637,18 +623,7 @@ async def _fetch_simkl_complete(uid: str, token: str) -> TrackerReadResult:
                 bad_rows = True
                 continue
             entries.append(norm)
-
-        # Mark partial when Simkl pagination / truncation headers indicate the response was capped
-        headers = {str(k).lower(): str(v) for k, v in (resp.headers or {}).items()}
-        page_count = headers.get("x-pagination-page-count")
-        item_count = headers.get("x-pagination-total-count") or headers.get("x-pagination-item-count")
-        truncated = headers.get("x-simkl-truncated") == "1"
-        if page_count and page_count.isdigit() and int(page_count) > 1:
-            truncated = True
-        if item_count and item_count.isdigit() and int(item_count) > len(data["anime"]):
-            truncated = True
-
-        return TrackerReadResult("simkl", entries, complete=not truncated and not bad_rows)
+        return TrackerReadResult("simkl", entries, complete=not bad_rows)
     except Exception as exc:
         logger.warning("Compare Simkl read failed: %s", type(exc).__name__)
         return TrackerReadResult("simkl", [], complete=False)

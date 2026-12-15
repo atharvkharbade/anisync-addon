@@ -69,12 +69,6 @@
 
     <div class="as-card as-options-card">
         <h2>Episode and description extras</h2>
-        {% if release_time_source_available %}
-        {{ select_row('release_time_source', 'Episode release time', 'Exact times for airing shows when available. Other episodes use their broadcast time when known.', release_time_source, [
-            ('broadcast', 'Japanese broadcast'),
-            ('earliest', 'Earliest (JP or EN sub)')
-        ]) }}
-        {% endif %}
         {{ preference_switch('show_filler_tags', 'Label filler episodes', 'Add [Filler] before filler episodes and [Mixed] before episodes that mix canon and filler.', user.get('show_filler_tags', false)) }}
         {{ preference_switch('show_recap_tags', 'Label recap episodes', 'Add [Recap] before recap episode titles.', user.get('show_recap_tags', false)) }}
         {{ preference_switch('skip_filler_episodes', 'Hide filler episodes', 'Leave filler episodes out of the episode list.', user.get('skip_filler_episodes', false)) }}

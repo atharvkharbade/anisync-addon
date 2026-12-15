@@ -5,7 +5,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 
 from app.api import stremio
-from app.lib.watched_bitfield import InvalidWatchedField, add_watched
+from app.lib.watched_bitfield import InvalidWatchedField, add_watched, parse
 from app.services.episode_skip import SkipOptions
 from app.services.watched_titles import PushResult, WatchedTitle
 
@@ -57,6 +57,35 @@ def _new_item(title: WatchedTitle, now: datetime) -> dict:
     }
 
 
+def _preferred_copy(title: WatchedTitle, copies: dict[str, dict]) -> str | None:
+    """Pick the one library entry to update when a show is saved under several of its ids."""
+    active = [alias for alias, item in copies.items() if not item.get("removed")]
+    if len(active) == 1:
+        return active[0]
+    if not active and title.content_id in copies:
+        return title.content_id
+    return None
+
+
+def _reanchored(value, title: WatchedTitle, videos: list[str]):
+    """Read two harmless legacy shapes of Stremio's watched field that name no current video.
+
+    An all-clear field (e.g. Stremio's own ``undefined:1:…``) holds nothing to keep, so it is
+    treated as empty. A one-video field anchored on the bare show id comes from a special that
+    was once played as a single video; that video is this show's first episode.
+    """
+    if not isinstance(value, str) or not value or not videos:
+        return value
+    field = parse(value, len(videos))
+    if field.anchor in videos:
+        return value
+    if not any(field.values):
+        return None
+    if field.anchor == title.content_id and field.length == 1:
+        return f"{videos[0]}:1:{value.rsplit(':', 1)[1]}"
+    return value
+
+
 def _change(item: dict, title: WatchedTitle, start: int) -> dict | None:
     state = item.get("state")
     if not isinstance(state, dict) or item.get("type") != title.kind:
@@ -66,14 +95,18 @@ def _change(item: dict, title: WatchedTitle, start: int) -> dict | None:
         if type(watched) is not int or watched < 0:
             raise InvalidWatchedField()
         # AniSync's movie meta lists the film as one video with the meta id; Stremio's checkmark reads that bit.
-        value = add_watched(state.get("watched"), [title.content_id], 0, 1)
+        value = add_watched(_reanchored(state.get("watched"), title, [title.content_id]), [title.content_id], 0, 1)
         if watched and value is None:
             return None
         return {**state, "timesWatched": max(watched, 1), **({"watched": value} if value is not None else {})}
     videos = [f"{title.content_id}:{episode}" for episode in range(1, title.total + 1)]
-    value = add_watched(state.get("watched"), videos, start, title.progress)
+    value = add_watched(_reanchored(state.get("watched"), title, videos), videos, start, title.progress)
     current_video = state.get("video_id")
-    if value is not None and current_video not in (None, "") and current_video not in videos:
+    # A special once played as a single video keeps the bare show id as its last video; that is this show.
+    if (
+        value is not None and current_video not in (None, "", title.content_id)
+        and current_video not in videos
+    ):
         raise InvalidWatchedField()
     return {**state, "watched": value} if value is not None else None
 
@@ -135,8 +168,16 @@ async def push(
     for title, start in pending:
         ids = (title.content_id, *title.aliases)
         known = library.keys() & set(ids)
-        if len(known) > 1 or any(owners[alias] > 1 for alias in ids):
+        if any(owners[alias] > 1 for alias in ids):
             _foreign(result, title)
+        elif len(known) > 1:
+            # The ids are this show's own mapped aliases, so these are copies of one show
+            # (e.g. a mal:/anilist: entry left from another catalog). Write to exactly one.
+            target = _preferred_copy(title, {alias: library[alias] for alias in known})
+            if target is None:
+                _foreign(result, title)
+            else:
+                planned.append((title, start, target, ids))
         else:
             planned.append((title, start, next(iter(known), None), ids))
 
@@ -158,7 +199,7 @@ async def push(
         synced_records: list[WatchedTitle] = []
         for title, start, existing, aliases in chunk:
             known = current.keys() & set(aliases)
-            if len(known) > 1:
+            if existing is None and len(known) > 1:
                 _foreign(result, title)
                 continue
             if existing is None and ((metadata.keys() & set(aliases)) - known):

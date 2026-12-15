@@ -1261,6 +1261,10 @@ body .as-list-row:hover {
     border-color: var(--as-hairline-strong);
 }
 
+html.as-catalog-drag-active {
+    scroll-behavior: auto !important;
+}
+
 .as-catalog-dragging {
     opacity: .42;
 }
@@ -1268,6 +1272,64 @@ body .as-list-row:hover {
 .as-catalog-drag-preview {
     opacity: 1 !important;
     will-change: transform;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+    border-color: var(--as-hairline-strong) !important;
+    cursor: grabbing !important;
+    pointer-events: none !important;
+}
+
+@media (any-pointer: coarse) {
+    .as-catalog-drag-preview {
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+    }
+}
+
+.as-catalog-order-bar {
+    display: flex;
+    justify-content: flex-end;
+    margin: 0.1rem 0 0.5rem;
+}
+
+.as-catalog-order-bar[hidden] {
+    display: none;
+}
+
+.as-catalog-reset-link {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.25rem 0.45rem;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--as-subtle-fg);
+    font-size: 0.78rem;
+    font-weight: 500;
+    line-height: 1.2;
+    cursor: pointer;
+    transition: color .15s ease, background-color .15s ease;
+}
+
+.as-catalog-reset-link::after {
+    content: "";
+    position: absolute;
+    inset: -6px -4px;
+}
+
+.as-catalog-reset-link:hover,
+.as-catalog-reset-link:focus-visible {
+    color: var(--as-fg);
+    background: var(--as-hover);
+}
+
+.as-catalog-reset-link[data-mode="undo"] {
+    color: var(--as-fg);
+}
+
+.as-catalog-reset-link i {
+    font-size: 0.72rem;
+    opacity: 0.85;
 }
 
 .as-list-row .grip-handle {

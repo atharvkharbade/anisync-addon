@@ -7,7 +7,7 @@ from datetime import UTC, date, datetime
 from app.lib.anilist_covers import stable_image
 from app.lib.anilist_vocab import ANILIST_GENRE_SET
 from app.lib.art_patterns import entry_art_season, fill_art_pattern
-from app.lib.episode_release import ReleaseDate, normalize_release_time_source, schedule_overrides
+from app.lib.episode_release import ReleaseDate, schedule_overrides
 from app.lib.languages import get_anizp_language_key, normalize_metadata_language
 from app.lib.meta_providers import pick_backdrop
 from app.services.episode_skip import SkipOptions, is_hidden
@@ -506,7 +506,6 @@ def map_kitsu_to_stremio(
     art_patterns: dict | None = None,
     art_ids: dict | None = None,
     episode_schedule: list[dict] | None = None,
-    release_time_source: str | None = None,
     release_times: list[datetime] | None = None,
     show_details: dict | None = None,
     cast_source: str | None = None,
@@ -819,7 +818,7 @@ def map_kitsu_to_stremio(
 
         now = datetime.now(UTC)
         releases = schedule_overrides(
-            episode_schedule or (), baseline_dates, normalize_release_time_source(release_time_source), now,
+            episode_schedule or (), baseline_dates, now,
         ) if episode_schedule else {}
         unreleased = anime_status in {"upcoming", "unreleased", "not_yet_released"}
         now_release = ReleaseDate(now)

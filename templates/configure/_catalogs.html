@@ -36,8 +36,14 @@
         <input type="hidden" id="custom_catalogs_json" name="custom_catalogs_json" value='{{ (user.get("custom_catalogs") or []) | tojson }}'>
         <input type="hidden" id="mdblist_api_key" name="mdblist_api_key" disabled>
         {% endif %}
-        <div id="drag-drop-catalog-list" class="mb-4">
-            {% set default_order = catalog_editor_rows %}
+        {% set default_order = catalog_editor_rows %}
+        <div class="as-catalog-order-bar" id="catalog-order-reset-bar" hidden>
+            <button type="button" id="reset-catalog-order-btn" class="as-catalog-reset-link">
+                <i class="fa-solid fa-rotate-left" aria-hidden="true"></i>
+                <span>Reset order</span>
+            </button>
+        </div>
+        <div id="drag-drop-catalog-list" class="mb-4" data-default-order='{{ default_order | map(attribute=0) | list | tojson }}'>
 
             {% set saved_order = user.get('catalogs_order') or user.get('catalogs') or [] %}
             {% set active_user_order = [] %}

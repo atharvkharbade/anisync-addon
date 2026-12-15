@@ -549,7 +549,6 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             pending_episode_flags=pending_episode_flags,
             afl_types=afl_types,
             episode_schedule=episode_schedule,
-            release_time_source=user.get("release_time_source"),
             release_times=release_times,
             show_details=show_details,
             cast_source=cast_source,

@@ -27,10 +27,6 @@ def as_utc(value: datetime) -> datetime:
     return value.astimezone(UTC) if value.tzinfo else value.replace(tzinfo=UTC)
 
 
-def normalize_release_time_source(value: str | None) -> str:
-    return "earliest" if value == "earliest" else "broadcast"
-
-
 def _nearest_anchor(episode, rows, dates, premiere):
     for previous in range(episode - 1, max(0, episode - 4), -1):
         baseline = dates.get(previous)
@@ -61,8 +57,11 @@ def _best_time(candidates):
     return min(times) if max(times) - min(times) <= timedelta(hours=12) else None
 
 
-def schedule_overrides(rows, dates, source, now):
-    """Return exact updates and delay values keyed by the page's episode number."""
+def schedule_overrides(rows, dates, now):
+    """Return exact updates and delay values keyed by the page's episode number.
+
+    Uses the earlier of the Japanese broadcast and English sub times, or whichever one is known.
+    """
     by_route = defaultdict(dict)
     for row in rows:
         if row["air_type"] in {"raw", "sub"}:
@@ -71,8 +70,6 @@ def schedule_overrides(rows, dates, source, now):
     times = defaultdict(list)
     delays = defaultdict(list)
     for (route, air_type), episodes in by_route.items():
-        if source == "broadcast" and air_type == "sub" and (route, "raw") in by_route:
-            continue
         for episode, row in episodes.items():
             if episode not in dates:
                 continue
@@ -94,7 +91,7 @@ def schedule_overrides(rows, dates, source, now):
         raw = _best_time(times.get((episode, "raw")))
         sub = _best_time(times.get((episode, "sub")))
         if raw or sub:
-            at = min(raw, sub) if source == "earliest" and raw and sub else raw or sub
+            at = min(raw, sub) if raw and sub else raw or sub
             overrides[episode] = (ReleaseDate(at), False)
         elif candidates := delays.get(episode):
             nearest = max(anchor for anchor, _ in candidates)

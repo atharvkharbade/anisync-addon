@@ -245,6 +245,32 @@ async def get_user_anime_list(token: str, status: str | None = None) -> list:
     return _parse_anime_list(response, token)
 
 
+async def get_anime_changes(token: str, date_from: str) -> list:
+    """Anime list entries added or changed after ``date_from`` (sent exactly as /sync/activities gave it)."""
+    response = await _request(
+        "GET", "/sync/all-items/anime", token=token, params={"extended": "full", "date_from": date_from},
+    )
+    return _parse_anime_list(response, token)
+
+
+async def get_anime_simkl_ids(token: str) -> set[int]:
+    """Every Simkl id on the user's anime lists: the small call Simkl asks for to spot removals."""
+    response = await _request("GET", "/sync/all-items/anime", token=token, params={"extended": "simkl_ids_only"})
+    ids = set()
+    for item in _parse_anime_list(response, token):
+        media = item.get("show") if isinstance(item.get("show"), dict) else item.get("anime")
+        simkl_id = ((media if isinstance(media, dict) else item).get("ids") or {}).get("simkl")
+        if str(simkl_id).isdigit():
+            ids.add(int(simkl_id))
+    return ids
+
+
+async def get_anime_rating_changes(token: str, date_from: str) -> list:
+    """Anime entries whose rating changed after ``date_from``; a rating change skips the list delta."""
+    response = await _request("GET", "/sync/ratings/anime", token=token, params={"date_from": date_from})
+    return _parse_anime_list(response, token)
+
+
 def _parse_anime_list(response: httpx.Response, token: str) -> list:
     _raise_for_status(response, token)
     data = response.json()

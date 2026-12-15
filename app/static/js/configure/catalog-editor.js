@@ -109,28 +109,218 @@ function initCatalogEditor(list, updateOrder) {
             document.dispatchEvent(new Event('configure:changed'));
         });
     }
+    let isDraggingCatalog = false;
+
     if (groupSwitches.length) {
         list.addEventListener('change', syncGroupSwitches);
         document.addEventListener('configure:changed', syncGroupSwitches);
-        new MutationObserver(syncGroupSwitches)
-            .observe(list, {childList: true, subtree: true, attributes: true, attributeFilter: ['class']});
+        new MutationObserver(() => {
+            if (!isDraggingCatalog) syncGroupSwitches();
+        }).observe(list, {childList: true, subtree: true, attributes: true, attributeFilter: ['class']});
         syncGroupSwitches();
+    }
+
+    // Mini "Reset order" link above the list: appears only when visible rows differ from default,
+    // and flips to "Undo reset" right after clicking so accidental taps are reversible.
+    const resetBar = document.getElementById('catalog-order-reset-bar');
+    const resetBtn = document.getElementById('reset-catalog-order-btn');
+    let defaultRank = new Map();
+    try {
+        const parsed = JSON.parse(list.dataset.defaultOrder || '[]');
+        if (Array.isArray(parsed)) {
+            parsed.forEach((id, idx) => defaultRank.set(String(id), idx));
+        }
+    } catch (_) {
+        defaultRank = new Map();
+    }
+    let undoSnapshot = null;
+    let internalResetEvent = false;
+
+    function isDefaultOrder() {
+        if (!defaultRank.size) return true;
+        const rows = [...list.querySelectorAll(rowSelector)];
+        let prevRank = -1;
+        for (const row of rows) {
+            const rank = defaultRank.has(row.dataset.id) ? defaultRank.get(row.dataset.id) : Number.POSITIVE_INFINITY;
+            if (rank < prevRank) return false;
+            prevRank = rank;
+        }
+        return true;
+    }
+
+    function syncResetButton() {
+        if (!resetBar || !resetBtn) return;
+        const label = resetBtn.querySelector('span');
+        if (undoSnapshot) {
+            resetBar.hidden = false;
+            resetBtn.dataset.mode = 'undo';
+            if (label) label.textContent = 'Undo reset';
+        } else if (!isDefaultOrder()) {
+            resetBar.hidden = false;
+            resetBtn.dataset.mode = 'reset';
+            if (label) label.textContent = 'Reset order';
+        } else {
+            resetBar.hidden = true;
+            delete resetBtn.dataset.mode;
+            if (label) label.textContent = 'Reset order';
+        }
+    }
+
+    if (resetBtn) {
+        resetBtn.addEventListener('click', () => {
+            internalResetEvent = true;
+            try {
+                if (resetBtn.dataset.mode === 'undo' && undoSnapshot) {
+                    undoSnapshot.forEach(row => {
+                        if (row.parentNode === list) list.append(row);
+                    });
+                    undoSnapshot = null;
+                    updateOrder();
+                    if (status) status.textContent = 'Catalog order restored.';
+                    document.dispatchEvent(new Event('configure:changed'));
+                } else {
+                    const allRows = [...list.querySelectorAll('.catalog-order-item')];
+                    undoSnapshot = allRows.slice();
+                    const sorted = allRows
+                        .map((row, idx) => ({
+                            row,
+                            idx,
+                            rank: defaultRank.has(row.dataset.id) ? defaultRank.get(row.dataset.id) : Number.POSITIVE_INFINITY,
+                        }))
+                        .sort((a, b) => (a.rank - b.rank) || (a.idx - b.idx))
+                        .map(entry => entry.row);
+                    sorted.forEach(row => list.append(row));
+                    updateOrder();
+                    if (status) status.textContent = 'Catalog order reset to default.';
+                    document.dispatchEvent(new Event('configure:changed'));
+                }
+            } finally {
+                internalResetEvent = false;
+                syncResetButton();
+            }
+        });
+        document.addEventListener('configure:changed', () => {
+            if (!internalResetEvent) undoSnapshot = null;
+            syncResetButton();
+        });
+        new MutationObserver(() => {
+            if (!isDraggingCatalog) syncResetButton();
+        }).observe(list, {childList: true, subtree: true, attributes: true, attributeFilter: ['class']});
+        syncResetButton();
     }
 
     if (window.Sortable) {
         const touch = window.matchMedia('(any-pointer: coarse)').matches;
+        const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+        // On touch devices, drive edge auto-scroll via a VSync-locked rAF loop with instant
+        // scrolling and progressive speed instead of SortableJS's 24ms setInterval (which
+        // fights Bootstrap's `scroll-behavior: smooth` and stutters on mobile).
+        let touchScrollRaf = 0;
+        let lastFrameTs = 0;
+        let activePointerX = 0;
+        let activePointerY = 0;
+        let pointerActive = false;
+
+        function onActivePointerMove(evt) {
+            const pt = evt.touches && evt.touches[0] ? evt.touches[0] : evt;
+            if (typeof pt.clientY === 'number') {
+                activePointerX = pt.clientX;
+                activePointerY = pt.clientY;
+                pointerActive = true;
+            }
+        }
+
+        function stopTouchAutoScroll() {
+            if (touchScrollRaf) {
+                cancelAnimationFrame(touchScrollRaf);
+                touchScrollRaf = 0;
+            }
+            pointerActive = false;
+            lastFrameTs = 0;
+            window.removeEventListener('touchmove', onActivePointerMove, {passive: true});
+            window.removeEventListener('pointermove', onActivePointerMove, {passive: true});
+        }
+
+        function tickTouchAutoScroll(now) {
+            if (!isDraggingCatalog) {
+                stopTouchAutoScroll();
+                return;
+            }
+            const dt = lastFrameTs ? Math.min(32, now - lastFrameTs) / 1000 : 0.016;
+            lastFrameTs = now;
+
+            if (pointerActive) {
+                const vh = window.innerHeight || document.documentElement.clientHeight;
+                const zone = Math.min(140, Math.round(vh * 0.18));
+                let intensity = 0;
+                let dir = 0;
+                if (activePointerY < zone) {
+                    dir = -1;
+                    intensity = Math.min(1, (zone - activePointerY) / zone);
+                } else if (activePointerY > vh - zone) {
+                    dir = 1;
+                    intensity = Math.min(1, (activePointerY - (vh - zone)) / zone);
+                }
+
+                if (dir !== 0 && intensity > 0) {
+                    // Progressive quadratic ramp: 180 px/s at inner edge -> 1150 px/s near screen edge.
+                    const speedPxPerSec = 180 + (intensity * intensity * 970);
+                    const delta = dir * speedPxPerSec * dt;
+                    const prevY = window.scrollY;
+                    window.scrollBy({top: delta, left: 0, behavior: 'instant'});
+                    if (window.scrollY !== prevY) {
+                        // Nudge SortableJS fallback drag-over check so the placeholder tracks smoothly.
+                        document.dispatchEvent(new PointerEvent('pointermove', {
+                            bubbles: true,
+                            clientX: activePointerX,
+                            clientY: activePointerY,
+                            pointerType: 'touch',
+                            isPrimary: true,
+                        }));
+                    }
+                }
+            }
+            touchScrollRaf = requestAnimationFrame(tickTouchAutoScroll);
+        }
+
+        function startTouchAutoScroll(evt) {
+            const orig = evt && evt.originalEvent;
+            if (orig) onActivePointerMove(orig);
+            window.addEventListener('touchmove', onActivePointerMove, {passive: true});
+            window.addEventListener('pointermove', onActivePointerMove, {passive: true});
+            lastFrameTs = 0;
+            if (!touchScrollRaf) touchScrollRaf = requestAnimationFrame(tickTouchAutoScroll);
+        }
+
         window.Sortable.create(list, {
             draggable: rowSelector,
             handle: '.grip-handle',
             direction: 'vertical',
-            forceFallback: touch,
-            fallbackOnBody: touch,
+            forceFallback: true,
+            fallbackOnBody: true,
             fallbackClass: 'as-catalog-drag-preview',
             fallbackTolerance: 4,
-            animation: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : (touch ? 90 : 150),
+            scroll: !touch,
+            forceAutoScrollFallback: !touch,
+            bubbleScroll: !touch,
+            scrollSensitivity: 95,
+            scrollSpeed: 18,
+            // Skip sibling FLIP animations on touch so rapid scrolling never thrashes layout.
+            animation: (reducedMotion || touch) ? 0 : 150,
             ghostClass: 'as-catalog-dragging',
+            onStart: event => {
+                isDraggingCatalog = true;
+                document.documentElement.classList.add('as-catalog-drag-active');
+                if (touch) startTouchAutoScroll(event);
+            },
             onEnd: event => {
+                isDraggingCatalog = false;
+                document.documentElement.classList.remove('as-catalog-drag-active');
+                stopTouchAutoScroll();
                 if (event.oldIndex !== event.newIndex) announceMove(event.item);
+                if (groupSwitches.length) syncGroupSwitches();
+                syncResetButton();
             },
         });
     }

@@ -372,7 +372,6 @@ async def configure(user_id: str = ""):
         ANILIST_SORTS,
         ANILIST_STATUSES,
     )
-    from app.lib.episode_release import normalize_release_time_source
     from app.services.show_details import normalize_cast_source
     from app.services.spoiler_protection import normalize_spoiler_protection
     from app.services.tmdb import CONTENT_REGIONS, normalize_content_region
@@ -382,8 +381,6 @@ async def configure(user_id: str = ""):
         await _render(
             "configure.html",
             content_regions=CONTENT_REGIONS,
-            release_time_source=normalize_release_time_source(user.get("release_time_source")),
-            release_time_source_available=bool(Config.ANIMESCHEDULE_TOKEN),
             spoiler_protection=normalize_spoiler_protection(user.get("spoiler_protection")),
             cast_source=normalize_cast_source(user.get("cast_source")),
             tmdb_streaming_available=bool(Config.TMDB_READ_TOKEN or Config.TMDB_API_KEY),
@@ -432,7 +429,9 @@ async def configure(user_id: str = ""):
         )
     )
     resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
-    resp.headers["Referrer-Policy"] = "no-referrer"
+    # same-origin, not no-referrer: under no-referrer, browsers send "Origin: null" on this page's own
+    # form posts (e.g. Disconnect), which the same-origin check rightly refuses.
+    resp.headers["Referrer-Policy"] = "same-origin"
     return resp
 
 
@@ -577,5 +576,7 @@ async def compare_trackers():
     )
     resp = await make_response(await _render("configure/compare.html", user=user, comparison=comparison))
     resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
-    resp.headers["Referrer-Policy"] = "no-referrer"
+    # same-origin, not no-referrer: under no-referrer, browsers send "Origin: null" on this page's own
+    # form posts (e.g. Disconnect), which the same-origin check rightly refuses.
+    resp.headers["Referrer-Policy"] = "same-origin"
     return resp

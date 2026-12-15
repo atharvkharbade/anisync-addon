@@ -7,7 +7,6 @@ from app.api import mal as mal_api
 from app.api import simkl as simkl_api
 from app.lib.id_resolver import kitsu_id_from_kitsu_mappings
 from app.lib.log import get_logger
-from app.services.simkl_auth import call_with_simkl_token
 
 logger = get_logger("catalog")
 
@@ -252,9 +251,10 @@ async def get_cached_simkl_user_anime_list(user_id: str, token: str, status: str
         cached = None
 
     try:
-        collection = await call_with_simkl_token(
-            user_id, lambda access_token: simkl_api.get_user_anime_list(access_token, status=status), token_hint=token
-        )
+        # The shared library is kept current with Simkl's activities + date_from deltas.
+        from app.services.simkl_library import get_simkl_library, items_with_status
+
+        collection = items_with_status(await get_simkl_library(user_id, token), status)
         try:
             cache_col.update_one(
                 {"uid": user_id, "tracker": "simkl", "status": status},

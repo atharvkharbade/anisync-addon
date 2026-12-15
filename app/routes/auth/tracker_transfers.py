@@ -50,7 +50,7 @@ from app.services.db.playback_grants import (
 from app.services.db.users import observed_user_fields, user_document_selector
 from app.services.db.write_leases import claim_write_lease, release_write_lease, renew_write_lease
 from app.services.simkl_auth import collect_simkl_revocations, schedule_simkl_revocation
-from app.services.simkl_membership import SIMKL_MEMBERSHIP_COLLECTION
+from app.services.simkl_membership import SIMKL_LIBRARY_COLLECTION, SIMKL_MEMBERSHIP_COLLECTION
 
 logger = get_logger("auth")
 TRANSFERS = TRACKER_TRANSFERS
@@ -189,7 +189,7 @@ def prepare_transfer(claim, winner, loser, action, moves, keys):
 
 def invalidate_transfer_caches(user):
     keys = {"$in": account_cache_keys(user)}
-    for collection in ("user_watchlist_cache", "user_anime_status_cache", SIMKL_MEMBERSHIP_COLLECTION, "tracker_compare_cache"):
+    for collection in ("user_watchlist_cache", "user_anime_status_cache", SIMKL_MEMBERSHIP_COLLECTION, SIMKL_LIBRARY_COLLECTION, "tracker_compare_cache"):
         db.get_collection(collection).delete_many({"uid": keys})
     uid = str(user["uid"])
     db.get_collection("recommendations_cache").delete_many({"$or": [{"uid": uid}, {"user_id": uid}]})

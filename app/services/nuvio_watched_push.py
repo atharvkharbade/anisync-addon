@@ -12,7 +12,7 @@ logger = get_logger("sync")
 
 PAGE_LIMIT = 100
 CHUNK_SIZE = 200
-WRITE_LIMIT = 2_000
+WRITE_LIMIT = 10_000
 
 
 async def _read_watched(token: str, grant: dict, kinds: dict[str, str]) -> tuple[int, set, set[str]] | None:

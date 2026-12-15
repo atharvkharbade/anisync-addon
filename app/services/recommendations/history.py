@@ -5,7 +5,6 @@ import httpx
 from app.api import anilist as anilist_api
 from app.api import kitsu as kitsu_api
 from app.api import mal as mal_api
-from app.api import simkl as simkl_api
 from app.lib.log import get_logger
 from app.services.db import db, handle_invalid_anilist_token, update_user_fields
 from app.services.db.kitsu_grants import get_kitsu_grant
@@ -14,7 +13,6 @@ from app.services.db.watchlist import _resolve_canonical_tracker_data
 from app.services.kitsu_user_auth import call_with_kitsu_token
 from app.services.recommendations import playback_history
 from app.services.recommendations.utils import normalize_title, normalize_user_status
-from app.services.simkl_auth import call_with_simkl_token
 
 logger = get_logger("recs")
 ID_FIELDS = ("mal_id", "anilist_id", "kitsu_id", "simkl_id")
@@ -377,9 +375,9 @@ async def _fetch_tracker_rows(user: dict, user_id: str, *, for_watched: bool = F
 
     if user.get("simkl_access_token") and user.get("simkl_enabled", True):
         try:
-            items = await call_with_simkl_token(
-                user_id, simkl_api.get_user_anime_list, count_strikes=False, token_hint=user["simkl_access_token"]
-            )
+            from app.services.simkl_library import get_simkl_library
+
+            items = await get_simkl_library(user_id, user["simkl_access_token"], count_strikes=False)
             for item in items:
                 if isinstance(item, dict):
                     add("simkl", _simkl_show(item))
