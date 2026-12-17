@@ -80,3 +80,32 @@ async def watched_sync_preference():
 @auth_bp.post("/watched-sync/resync")
 async def watched_sync_resync():
     return await _configure(resync=True)
+
+
+@auth_bp.post("/resume-sync/preference")
+async def resume_sync_preference():
+    try:
+        data = await payload()
+        uid = target_uid()
+        provider = data.get("provider")
+        enabled = data.get("enabled")
+        if not uid:
+            return response(403)
+        if provider not in PROVIDERS or type(enabled) is not bool:
+            return response(400)
+        with account_lock(uid):
+            user = exact_user(uid)
+            grant = grants(provider).find_one({"_id": uid})
+            if not user or not grant:
+                raise LinkConflict()
+            if not owns_account(user, session.get(PROOF)):
+                return response(403)
+            if grant.get("expired") and enabled:
+                raise LinkConflict()
+            grants(provider).update_one(
+                {"_id": uid, "link_id": grant["link_id"]},
+                {"$set": {"resume_sync_enabled": enabled}},
+            )
+        return response(ok=True)
+    except Exception as error:
+        return connect_error(error)

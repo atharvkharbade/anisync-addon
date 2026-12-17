@@ -479,6 +479,8 @@ async def _run_claimed(uid: str, provider: str, key: str, owner: str) -> None:
                     except LinkConflict:
                         return
                     except stremio.InvalidKey:
+                        result.retry = False
+                        result.reasons.add("invalid_key")
                         status = "failed"
                     except (TimeoutError, anilist.AnilistRecommendationDeferred) as error:
                         result.retry = True
@@ -489,8 +491,12 @@ async def _run_claimed(uid: str, provider: str, key: str, owner: str) -> None:
                         result.reasons.add(f"error:{type(error).__name__}")
                         status = "partial" if result.written else "failed"
                 else:
+                    result.retry = False
+                    result.reasons.add("invalid_key")
                     status = "failed"
         else:
+            result.retry = False
+            result.reasons.add("invalid_key")
             status = "failed"
     except (TimeoutError, anilist.AnilistRecommendationDeferred) as error:
         result.retry = True

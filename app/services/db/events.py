@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, datetime, timedelta
 from secrets import token_hex
 
@@ -9,6 +10,7 @@ from .connection import db, users_collection
 sessions = db.get_collection("player_sessions")
 jobs = db.get_collection("event_jobs")
 episode_syncs = db.get_collection("episode_syncs")
+resume_writes = db.get_collection("resume_writes")
 DAY = timedelta(days=1)
 WATCH_WINDOW = timedelta(hours=12)
 JOB_CLAIM = timedelta(seconds=90)
@@ -81,6 +83,57 @@ def _fallback_key(uid, video, consent) -> str:
 
 def cancel_fallback(uid, video, consent) -> None:
     jobs.delete_one({"fallback_key": _fallback_key(uid, video, consent)})
+
+
+def _resume_key(uid, video, consent) -> str:
+    return f"{uid}:{video}:{consent}"
+
+
+def has_resume_target(uid: str) -> bool:
+    from .playback_grants import PROVIDERS, grants
+
+    return any(
+        grants(provider).find_one({"_id": uid, "expired": {"$ne": True}, "resume_sync_enabled": True}, {"_id": 1})
+        for provider in PROVIDERS
+    )
+
+
+def enqueue_resume(uid, video, consent, *, due_at, event_at, parsed, content_type, now=None) -> None:
+    now = now or utc_now()
+    resume_key = _resume_key(uid, video, consent)
+    key = f"{uid}:{video}:{token_hex(12)}:resume"
+    on_insert = {
+        "_id": key, "uid": uid, "video": video, "generation": token_hex(12),
+        "kind": "resume", "consent": consent, "state": "pending",
+        "attempts": 0, "outcomes": {}, "created_at": now, "resume_key": resume_key,
+    }
+    on_set = {
+        "due_at": due_at, "event_at": event_at, "parsed": parsed,
+        "content_type": content_type, "purge_at": now + 2 * DAY,
+    }
+    try:
+        jobs.update_one(
+            {"resume_key": resume_key, "state": "pending"},
+            {"$set": on_set, "$setOnInsert": on_insert},
+            upsert=True,
+        )
+    except DuplicateKeyError:
+        pass
+
+
+def bump_resume(uid, video, consent, due_at) -> None:
+    jobs.update_one({"resume_key": _resume_key(uid, video, consent), "state": "pending"}, {"$set": {"due_at": due_at}})
+
+
+def cancel_resume(uid, video, consent) -> None:
+    jobs.delete_one({"resume_key": _resume_key(uid, video, consent), "state": "pending"})
+
+
+def cancel_show_resumes(uid, show_prefix, consent) -> None:
+    jobs.delete_many({
+        "uid": uid, "consent": consent, "kind": "resume", "state": "pending",
+        "video": {"$regex": f"^{re.escape(show_prefix)}:"},
+    })
 
 
 def update_player(uid, video, consent, action, position, duration, parsed, content_type, threshold, now):
@@ -161,7 +214,15 @@ def finish_job(job: dict, outcomes: dict, *, retry: bool) -> None:
     else:
         updates.update(state="settled", settled_at=now, purge_at=now + DAY)
         unset["fallback_key"] = ""
+        unset["resume_key"] = ""
     jobs.update_one(owned_job(job), {"$set": updates, "$unset": unset})
+
+
+def requeue_job(job: dict, due_at: datetime) -> None:
+    jobs.update_one(
+        owned_job(job),
+        {"$set": {"state": "pending", "due_at": due_at}, "$unset": {"owner": "", "claim_until": ""}},
+    )
 
 
 def completed_trackers(key: str, now: datetime) -> set[str]:

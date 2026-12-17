@@ -61,6 +61,25 @@ def accept_player(user, content_type, parsed, action, position, duration):
         if reaches(played["current_time"], played["duration"], played["threshold"]):
             job_ids.append(store.enqueue(uid, video, played["generation"], "stop", consent, now=now, **data))
     store.cancel_fallback(uid, video, consent)
+    if content_type != "movie":
+        due_at = now + timedelta(minutes=5)
+        if action == "start":
+            store.bump_resume(uid, video, consent, due_at)
+        elif action in ("pause", "stop"):
+            pos, dur, thresh = played["current_time"], played["duration"], played["threshold"]
+            if reaches(pos, dur, thresh):
+                if action == "stop":
+                    store.cancel_resume(uid, video, consent)
+                    if store.has_resume_target(uid):
+                        store.enqueue(
+                            uid, video, played["generation"], "resume_clear", consent, now=now,
+                            parsed=played["parsed"], content_type=content_type, whole_show=False,
+                        )
+            elif dur > 0 and pos >= 60_000 and store.has_resume_target(uid):
+                store.enqueue_resume(
+                    uid, video, consent, due_at=due_at, event_at=now,
+                    parsed=played["parsed"], content_type=content_type, now=now,
+                )
     mirror = (
         content_type != "movie" and action != "stop" and changed
         and played.get("mirrored_at") == now and progress_sync_enabled(user, "simkl")
@@ -69,10 +88,33 @@ def accept_player(user, content_type, parsed, action, position, duration):
 
 
 def accept_library(user, content_type, parsed, videos) -> str:
+    uid = str(user["uid"])
+    consent = user.get("tracking_events_revision")
+    now = store.utc_now()
+    if content_type != "movie":
+        has_target = store.has_resume_target(uid)
+        if videos:
+            for ep in videos:
+                if ep.season == 0:
+                    continue
+                ep_video = video_key(ep)
+                store.cancel_resume(uid, ep_video, consent)
+                if has_target:
+                    store.enqueue(
+                        uid, ep_video, token_hex(12), "resume_clear", consent, now=now,
+                        parsed=asdict(ep), content_type=content_type, whole_show=False,
+                    )
+        else:
+            store.cancel_show_resumes(uid, f"{parsed.source}:{parsed.id}", consent)
+            if has_target:
+                store.enqueue(
+                    uid, f"{parsed.source}:{parsed.id}", token_hex(12), "resume_clear", consent, now=now,
+                    parsed=asdict(parsed), content_type=content_type, whole_show=True,
+                )
     return store.enqueue(
-        str(user["uid"]), f"{parsed.source}:{parsed.id}", token_hex(12), "library_watched",
-        user.get("tracking_events_revision"), now=store.utc_now(),
-        parsed=asdict(parsed), content_type=content_type, videos=[asdict(episode) for episode in videos],
+        uid, f"{parsed.source}:{parsed.id}", token_hex(12), "library_watched",
+        consent, now=now, parsed=asdict(parsed), content_type=content_type,
+        videos=[asdict(episode) for episode in videos],
     )
 
 
@@ -189,27 +231,39 @@ def _aired_episode_cap(ids) -> int | None:
                 {"anilist_id": int(ids.anilist_id)}, {"status": 1, "nextAiringEpisode": 1},
             )
             if doc:
-                upcoming = (doc.get("nextAiringEpisode") or {}).get("episode")
+                nxt = doc.get("nextAiringEpisode") or {}
+                upcoming = nxt.get("episode")
                 if type(upcoming) is int and upcoming > 0:
+                    airing_at = nxt.get("airingAt")
+                    now_epoch = int(datetime.now(UTC).timestamp())
+                    if type(airing_at) is int and airing_at <= now_epoch:
+                        return upcoming
                     return upcoming - 1
                 if doc.get("status") == "NOT_YET_RELEASED":
                     return 0
         if ids.mal_id and str(ids.mal_id).isdigit():
             now = datetime.now(UTC).replace(tzinfo=None)
-            aired, upcoming = 0, False
+            aired = 0
+            min_upcoming = None
             for row in db.get_collection("animeschedule_episodes").find(
                 {"mal_id": {"$in": [str(ids.mal_id), int(ids.mal_id)]}, "evidence_only": {"$ne": True}},
-                {"episode": 1, "at": 1},
+                {"episode": 1, "at": 1, "kind": 1, "until": 1},
             ):
                 at, number = row.get("at"), row.get("episode")
                 if not isinstance(at, datetime) or type(number) is not int:
                     continue
+                if row.get("kind") == "delayed":
+                    until = row.get("until")
+                    if isinstance(until, datetime) and until.replace(tzinfo=None) <= now:
+                        continue
+                    min_upcoming = number if min_upcoming is None else min(min_upcoming, number)
+                    continue
                 if at.replace(tzinfo=None) <= now:
                     aired = max(aired, number)
                 else:
-                    upcoming = True
-            if upcoming:
-                return aired
+                    min_upcoming = number if min_upcoming is None else min(min_upcoming, number)
+            if min_upcoming is not None:
+                return max(aired, min_upcoming - 1)
     except Exception as error:
         _logger.debug("Aired episode lookup failed: %s", type(error).__name__)
     return None
@@ -252,6 +306,15 @@ async def _library_episodes(job, ids, parsed):
 
 async def process_job(job):
     uid, kind = job["uid"], job["kind"]
+    if kind in ("resume", "resume_clear"):
+        from app.services import resume_sync
+
+        retry = await (resume_sync.push_resume(job) if kind == "resume" else resume_sync.clear_resume(job))
+        if retry is not None:
+            # Keep each app's result so a retry only redoes the app that failed.
+            current = store.jobs.find_one({"_id": job["_id"]}, {"outcomes": 1}) or {}
+            store.finish_job(job, current.get("outcomes") or {}, retry=bool(retry))
+        return
     source = _JOB_SOURCES.get(kind, "events")
     previous = job["outcomes"]
     requested = _JOB_TRACKERS.get(kind, TRACKER_TOKENS.keys())

@@ -354,7 +354,7 @@ async def configure(user_id: str = ""):
 
             fields = dict.fromkeys((
                 "email_hint", "profile_name", "expired", "push_enabled", "login_enabled", "can_manage_addons",
-                "watched_sync_enabled", "watched_synced_at", "watched_sync_status",
+                "watched_sync_enabled", "resume_sync_enabled", "watched_synced_at", "watched_sync_status",
                 "watched_sync_counts", "watched_sync_items", "watched_sync_progress",
             ), 1)
             playback_grants = {provider: grants(provider).find_one({"_id": uid}, fields) for provider in PROVIDERS}
@@ -377,10 +377,13 @@ async def configure(user_id: str = ""):
     from app.services.tmdb import CONTENT_REGIONS, normalize_content_region
     from app.services.tracker_compare import count_connected_trackers
 
+    from app.services.db.events import tracking_events_enabled
+
     resp = await make_response(
         await _render(
             "configure.html",
             content_regions=CONTENT_REGIONS,
+            playback_events_enabled=tracking_events_enabled(user),
             spoiler_protection=normalize_spoiler_protection(user.get("spoiler_protection")),
             cast_source=normalize_cast_source(user.get("cast_source")),
             tmdb_streaming_available=bool(Config.TMDB_READ_TOKEN or Config.TMDB_API_KEY),

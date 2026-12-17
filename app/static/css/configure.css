@@ -5556,6 +5556,7 @@ body .as-exclusion-trigger {
 .as-options-flat { padding: 0; }
 .as-options-nested { margin-top: .9rem; }
 .as-key-field { max-width: 32rem; margin-top: .75rem; }
+#poster-provider-section > .as-row + .poster-provider-field { border-top: 0; padding-top: 0; margin-top: .75rem; }
 .as-card-foot { margin: .9rem 0 0; padding-top: .9rem; border-top: 1px solid var(--as-hairline); }
 
 .as-options-card :is(#recommendations-options, #ai-recommendations-options) .as-rec-group > .as-row + .as-row,

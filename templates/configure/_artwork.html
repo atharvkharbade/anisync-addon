@@ -9,6 +9,13 @@
                 <div class="col-12 col-lg-5 col-xl-5 order-2 order-lg-1 as-artwork-controls">
                     <h2>Posters</h2>
                     <div id="poster-provider-section" class="as-options-card as-options-flat">
+                        {% if not user.get('is_guest') %}
+                        {{ preference_switch('enable_new_episodes_badge', 'New-episode badge', 'Mark posters with new episodes you haven’t watched.', new_episode_badge_enabled) }}
+                        {{ select_row('badge_style', 'Badge style', 'How the badge looks on posters.', user.get('badge_style', 'modern'), [
+                            ('modern', 'Modern'),
+                            ('classic', 'Classic')
+                        ]) }}
+                        {% endif %}
                         {% set current_provider = user.get('poster_provider', 'none') %}
                         {% set custom_poster = current_provider == 'custom' %}
                         {% call field_row('poster_provider', 'Poster art', 'Custom posters with ratings. Compare them in the preview.') %}
@@ -22,13 +29,6 @@
                             <option value="custom"{% if custom_poster %} selected{% endif %}>Custom</option>
                         </select>
                         {% endcall %}
-                        {% if not user.get('is_guest') %}
-                        {{ preference_switch('enable_new_episodes_badge', 'New-episode badge', 'Mark posters with new episodes you haven’t watched.', new_episode_badge_enabled) }}
-                        {{ select_row('badge_style', 'Badge style', 'How the badge looks on posters.', user.get('badge_style', 'modern'), [
-                            ('modern', 'Modern'),
-                            ('classic', 'Classic')
-                        ]) }}
-                        {% endif %}
 
                         <!-- Dynamic Sub-Sections -->
                         <!-- RPDB Container -->

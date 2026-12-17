@@ -81,6 +81,19 @@
            {% if grant.expired or not watched_available %}disabled{% endif %}>
 </div>
 {% if not watched_available %}<p class="as-row-help">Watch progress sync is currently unavailable for Nuvio.</p>{% endif %}
+{% set events_on = playback_events_enabled|default(false) %}
+<div class="as-row form-check form-switch as-auth-option">
+    <label class="form-check-label" for="{{ provider }}-resume">
+        <strong>Sync where I stopped watching</strong>
+        <span class="as-row-help d-block">{{ 'If you stop an episode partway in Nuvio, it shows in Stremio’s Continue Watching so you can pick up where you left off.' if provider == 'stremio' else 'If you stop an episode partway in Stremio, it shows in Nuvio’s Continue Watching so you can pick up where you left off. This only works while Nuvio’s Watch Progress setting (Settings → Tracking → Watch Progress) is set to Nuvio Sync.' }}</span>
+    </label>
+    <input class="form-check-input as-switch" role="switch" type="checkbox" id="{{ provider }}-resume"
+           data-grant-expired="{{ '1' if grant.expired else '0' }}"
+           {% if grant.resume_sync_enabled is sameas true %}checked{% endif %}
+           {% if grant.expired or not events_on %}disabled{% endif %}>
+</div>
+<p class="as-row-help" id="{{ provider }}-resume-hint"{% if events_on or grant.expired %} hidden{% endif %}>Turn on Playback Events to use this.</p>
+<p class="as-row-help" id="{{ provider }}-resume-status" role="status" aria-live="polite" hidden></p>
 {% endif %}
 <div class="as-watched-progress" id="{{ provider }}-watched-progress"{% if not is_running %} hidden{% endif %}>
     <div class="as-watched-progress-head">
@@ -729,6 +742,9 @@
         });
 
         const watched = get(provider + '-watched');
+        const resume = get(provider + '-resume');
+        const resumeHint = get(provider + '-resume-hint');
+        const resumeStatus = get(provider + '-resume-status');
         const resync = get(provider + '-watched-resync');
         const watchedStatus = get(provider + '-watched-status');
         const badgeEl = get(provider + '-watched-badge');
@@ -1116,6 +1132,35 @@
                 watched.disabled = false;
                 resync.disabled = !watched.checked || syncingNow;
             }
+        });
+        resume?.addEventListener('change', async () => {
+            resume.disabled = true;
+            if (resumeStatus) {
+                resumeStatus.hidden = true;
+                resumeStatus.textContent = '';
+            }
+            try {
+                await aniSync('/resume-sync/preference', {provider, enabled: resume.checked});
+                if (resumeStatus) {
+                    resumeStatus.textContent = 'Preference saved.';
+                    resumeStatus.hidden = false;
+                }
+            } catch (error) {
+                resume.checked = !resume.checked;
+                if (resumeStatus) {
+                    resumeStatus.textContent = 'Could not save the resume sync preference.';
+                    resumeStatus.hidden = false;
+                }
+            } finally {
+                resume.disabled = false;
+            }
+        });
+        document.addEventListener('configure:saved', event => {
+            if (!resume || !event?.detail?.get) return;
+            const enabled = event.detail.get('tracking_events_enabled') === 'true';
+            const expired = resume.dataset.grantExpired === '1';
+            if (!expired) resume.disabled = !enabled;
+            if (resumeHint) resumeHint.hidden = enabled || expired;
         });
         resync?.addEventListener('click', async () => {
             const label = provider === 'stremio' ? 'Stremio' : 'Nuvio';

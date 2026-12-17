@@ -222,8 +222,13 @@ def init_indexes():
         db.get_collection("event_jobs").create_index(
             "fallback_key", unique=True, partialFilterExpression={"fallback_key": {"$exists": True}}
         )
+        db.get_collection("event_jobs").create_index(
+            "resume_key", unique=True, partialFilterExpression={"resume_key": {"$exists": True}}
+        )
         db.get_collection("event_jobs").create_index([("state", 1), ("due_at", 1)])
         db.get_collection("event_jobs").create_index([("state", 1), ("claim_until", 1), ("due_at", 1)])
+        db.get_collection("resume_writes").create_index("uid")
+        db.get_collection("resume_writes").create_index("purge_at", expireAfterSeconds=0)
         db.get_collection("tracker_write_leases").create_index("expires_at", expireAfterSeconds=0)
 
         compare_col = db.get_collection("tracker_compare_cache")

@@ -86,6 +86,21 @@ def _reanchored(value, title: WatchedTitle, videos: list[str]):
     return value
 
 
+def _stale(value, videos: list[str]):
+    """A field whose every watched bit lands outside the show's episodes (Stremio wrote it for a different
+    video list) marks nothing real, so it is treated as empty. A field that is only partly off is still refused."""
+    if not isinstance(value, str) or not value or not videos:
+        return value
+    field = parse(value, len(videos))
+    if field.anchor not in videos:
+        return value
+    offset = field.length - videos.index(field.anchor) - 1
+    bits = [index for index in range(len(field.values) * 8) if field.values[index // 8] & (1 << (index % 8))]
+    if bits and all(not 0 <= index - offset < len(videos) for index in bits):
+        return None
+    return value
+
+
 def _change(
     item: dict,
     title: WatchedTitle,
@@ -108,7 +123,7 @@ def _change(
         return {**state, "timesWatched": max(watched, 1), **({"watched": value} if value is not None else {})}
     videos = [f"{title.content_id}:{episode}" for episode in range(1, title.total + 1)]
     value = (
-        add_watched(_reanchored(state.get("watched"), title, videos), videos, start, title.progress)
+        add_watched(_stale(_reanchored(state.get("watched"), title, videos), videos), videos, start, title.progress)
         if start < title.progress
         else None
     )

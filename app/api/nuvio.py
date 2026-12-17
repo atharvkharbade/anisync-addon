@@ -262,3 +262,15 @@ async def push_watched(token: str, profile_index: int, items: list[dict]) -> Non
 async def watch_progress(token: str, profile_index: int) -> list[dict]:
     # Unverified live: fields written for AniSync playback and whether delta can establish rows beyond this cap.
     return await _rpc("sync_pull_watch_progress", token, {"p_profile_id": profile_index, "p_limit": PROGRESS_LIMIT})
+
+
+async def push_watch_progress(token: str, profile_index: int, entries: list[dict]) -> None:
+    await _request("POST", "/rest/v1/rpc/sync_push_watch_progress", token=token, body={
+        "p_profile_id": profile_index, "p_entries": entries,
+    }, expected_status=204)
+
+
+async def delete_watch_progress(token: str, profile_index: int, keys: list[str]) -> None:
+    await _request("POST", "/rest/v1/rpc/sync_delete_watch_progress", token=token, body={
+        "p_profile_id": profile_index, "p_keys": keys,
+    }, expected_status=204)
