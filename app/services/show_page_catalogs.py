@@ -7,7 +7,7 @@ from quart import request
 
 from app.api import anilist as anilist_api
 from app.api import jikan as jikan_api
-from app.lib.anilist_vocab import ANILIST_GENRE_SET
+from app.lib.anilist_vocab import ANILIST_GENRES, ANILIST_GENRE_SET
 from app.lib.id_resolver import resolve, resolve_mal_to_kitsu
 from app.lib.log import get_logger
 from app.routes.catalog.custom import _anilist_media_to_metas, _localize_meta_titles
@@ -117,8 +117,8 @@ query ($id: Int) {{
 }}
 """
 
-_AL_ID_RE = re.compile(r"^al:(\d{1,12})$")
-_PERSON_ID_RE = re.compile(r"^(al|mal):(\d{1,12})$")
+_AL_ID_RE = re.compile(r"^al[:-](\d{1,12})$")
+_PERSON_ID_RE = re.compile(r"^(al|mal)[:-](\d{1,12})$")
 _SIMILAR_ID_RE = re.compile(r"^(kitsu|mal|anilist):(\d{1,12})$")
 
 
@@ -426,6 +426,20 @@ def _read_raw_cache(cache_key: str) -> list[dict] | None:
     return None
 
 
+def _raw_cache_fresh(cache_key: str, min_remaining: datetime.timedelta = datetime.timedelta(hours=2)) -> bool:
+    from app.services.db import db
+
+    col = db.get_collection(_CACHE_COLLECTION)
+    now = _now_naive_utc()
+    try:
+        doc = col.find_one({"key": cache_key}, {"expires_at": 1, "items": 1})
+        exp = _to_naive_utc(doc.get("expires_at")) if doc else None
+        return bool(doc and exp and exp > now + min_remaining and isinstance(doc.get("items"), list))
+    except Exception as exc:
+        logger.warning("Failed to check show_page_catalog_cache freshness for %s: %s", cache_key, type(exc).__name__)
+        return False
+
+
 def _write_raw_cache(cache_key: str, items: list[dict]) -> None:
     from app.services.db import db
 
@@ -449,7 +463,62 @@ def _write_raw_cache(cache_key: str, items: list[dict]) -> None:
 
 
 _REQUEST_WAIT_SECONDS = 2.8
+_PERSON_STUDIO_WAIT_SECONDS = 5.0
+_WARM_LEASE_KEY = "warm_genre_catalogs"
+_WARM_LEASE_SECONDS = 300
+_WARM_INTERVAL_SECONDS = 12 * 3600
 _inflight_fetches: dict[str, asyncio.Task] = {}
+
+
+def _wait_timeout(catalog_id: str) -> float:
+    if catalog_id in ("anisync_person", "anisync_studio") and _REQUEST_WAIT_SECONDS >= 2.8:
+        return _PERSON_STUDIO_WAIT_SECONDS
+    return _REQUEST_WAIT_SECONDS
+
+
+async def warm_genre_catalogs_once(pause: float = 2.0) -> int:
+    from app.services.db.write_leases import claim_write_lease, release_write_lease, renew_write_lease
+
+    owner = await asyncio.to_thread(claim_write_lease, _WARM_LEASE_KEY, _WARM_LEASE_SECONDS)
+    if not owner:
+        return 0
+    warmed = 0
+    try:
+        for genre in ANILIST_GENRES:
+            cache_key = f"genre:{genre}"
+            # Refresh anything that would expire before the next round, so a genre never sits cold between rounds.
+            if await asyncio.to_thread(
+                _raw_cache_fresh, cache_key, datetime.timedelta(seconds=_WARM_INTERVAL_SECONDS + 7200)
+            ):
+                continue
+            if not await asyncio.to_thread(renew_write_lease, _WARM_LEASE_KEY, owner, _WARM_LEASE_SECONDS):
+                break
+            items, deferred, failed = await _fetch_genre_raw(genre)
+            if deferred:
+                logger.info("Genre warm stopped at %s after AniList quota limit", genre)
+                break
+            if not failed:
+                await asyncio.to_thread(_write_raw_cache, cache_key, items)
+                warmed += 1
+            if pause > 0:
+                await asyncio.sleep(pause)
+    finally:
+        await asyncio.to_thread(release_write_lease, _WARM_LEASE_KEY, owner)
+    return warmed
+
+
+async def warm_genre_catalogs_loop() -> None:
+    await asyncio.sleep(10)
+    while True:
+        try:
+            warmed = await warm_genre_catalogs_once()
+            if warmed:
+                logger.info("Warmed %d genre catalogs", warmed)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("Genre catalog warm failed: %s", type(exc).__name__)
+        await asyncio.sleep(_WARM_INTERVAL_SECONDS)
 
 
 def _get_or_start_fetch_task(cache_key: str, coro_factory) -> asyncio.Task:
@@ -488,7 +557,7 @@ async def handle_show_page_catalog(user: dict, user_id: str, catalog_type: str, 
         if not m:
             return await respond_with({"metas": []})
         studio_id = int(m.group(1))
-        cache_key = f"studio:{raw_val}"
+        cache_key = f"studio:al:{studio_id}"
         cache_max_age = 21600
         fetcher_fn, fetcher_arg = _fetch_studio_raw, (studio_id,)
     elif catalog_id == "anisync_person":
@@ -499,7 +568,7 @@ async def handle_show_page_catalog(user: dict, user_id: str, catalog_type: str, 
         if not m:
             return await respond_with({"metas": []})
         src, pid = m.group(1), int(m.group(2))
-        cache_key = f"person:{raw_val}"
+        cache_key = f"person:{src}:{pid}"
         cache_max_age = 21600
         fetcher_fn = _fetch_anilist_person_raw if src == "al" else _fetch_mal_person_raw
         fetcher_arg = (pid,)
@@ -532,7 +601,7 @@ async def handle_show_page_catalog(user: dict, user_id: str, catalog_type: str, 
 
         task = _get_or_start_fetch_task(cache_key, _fetch_and_cache)
         try:
-            raw_items, deferred, failed = await asyncio.wait_for(asyncio.shield(task), timeout=_REQUEST_WAIT_SECONDS)
+            raw_items, deferred, failed = await asyncio.wait_for(asyncio.shield(task), timeout=_wait_timeout(catalog_id))
         except TimeoutError:
             return await respond_with({"metas": []}, max_age=30)
         if deferred or failed:

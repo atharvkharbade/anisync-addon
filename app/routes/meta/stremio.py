@@ -1038,10 +1038,11 @@ def map_kitsu_to_stremio(
 
     def _person_link(name: str, category: str, person_id: str | None = None) -> dict:
         if enc_manifest and person_id:
+            link_id = str(person_id).replace(":", "-", 1)
             return {
                 "name": name,
                 "category": category,
-                "url": f"stremio:///discover/{enc_manifest}/anime/anisync_person?person={urllib.parse.quote(str(person_id), safe=':')}",
+                "url": f"stremio:///discover/{enc_manifest}/anime/anisync_person?person={urllib.parse.quote(link_id, safe='')}",
             }
         return _search_link(name, category)
 
@@ -1065,11 +1066,11 @@ def map_kitsu_to_stremio(
                 })
         for studio in (show_details or {}).get("studios") or []:
             if isinstance(studio, dict) and studio.get("id") and studio.get("name"):
-                studio_val = f"al:{studio['id']}"
+                studio_val = f"al-{studio['id']}"
                 links.append({
                     "name": studio["name"],
                     "category": "Studios",
-                    "url": f"stremio:///discover/{enc_manifest}/anime/anisync_studio?studio={urllib.parse.quote(studio_val, safe=':')}",
+                    "url": f"stremio:///discover/{enc_manifest}/anime/anisync_studio?studio={urllib.parse.quote(studio_val, safe='')}",
                 })
 
     if norm_cast == "cinemeta":
@@ -1108,10 +1109,10 @@ def map_kitsu_to_stremio(
     writers = [s for s in staff if isinstance(s, dict) and s.get("role") == "Original Creator" and s.get("name")]
     if directors:
         app_extras["directors"] = [{"name": d["name"]} for d in directors]
-        links.extend(_person_link(d["name"], "Directors", f"al:{d['id']}" if d.get("id") else None) for d in directors)
+        links.extend(_person_link(d["name"], "Directors", f"al-{d['id']}" if d.get("id") else None) for d in directors)
     if writers:
         app_extras["writers"] = [{"name": w["name"]} for w in writers]
-        links.extend(_person_link(w["name"], "Writers", f"al:{w['id']}" if w.get("id") else None) for w in writers)
+        links.extend(_person_link(w["name"], "Writers", f"al-{w['id']}" if w.get("id") else None) for w in writers)
 
     resolved_kitsu_id = str(data.get("id") or "").strip()
     if enc_manifest and resolved_kitsu_id:

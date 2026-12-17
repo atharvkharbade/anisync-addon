@@ -67,7 +67,9 @@ def _start(uid: str, provider: str) -> None:
 def _progress_doc(
     state: str, stage: str, request_id: str | None, processed: int, total: int, result: PushResult | None = None
 ) -> dict:
-    skipped = (result.skipped_foreign + len(result.skipped_hidden_episodes)) if result else 0
+    skipped = (
+        result.skipped_foreign + result.skipped_conflicts + len(result.skipped_hidden_episodes)
+    ) if result else 0
     return {
         "state": state,
         "stage": stage,
@@ -130,6 +132,7 @@ def get_sync_status(provider: str, grant: dict) -> dict:
                 "written": int(counts.get("written") or 0),
                 "titles_updated": int(updated_titles) if updated_titles is not None else None,
                 "skipped_foreign": int(counts.get("skipped_foreign") or 0),
+                "skipped_conflicts": int(counts.get("skipped_conflicts") or 0),
                 "skipped_hidden_episodes": int(counts.get("skipped_hidden_episodes") or 0),
             },
             "items": items,
@@ -284,6 +287,11 @@ async def _sync(
         if not history_complete:
             result.partial = result.retry = True
             result.reasons.add("history_incomplete")
+        for conflict in history.conflicts:
+            result.record_conflict(conflict["title"], conflict.get("ids_text", ""))
+        if history.conflicts:
+            result.partial = True
+            result.reasons.add(f"id_conflict:{len(history.conflicts)}")
         rows = list(history.values())
     if await warm_metadata(user, rows):
         result.partial = result.retry = True
@@ -359,6 +367,8 @@ def _finish(provider: str, grant: dict, mode: str, result: PushResult, status: s
             },
             "watched_sync_items": result.items_payload(),
         }
+        if result.skipped_conflicts:
+            fields["watched_sync_counts"]["skipped_conflicts"] = result.skipped_conflicts
         if result.skipped_hidden_episodes:
             fields["watched_sync_counts"]["skipped_hidden_episodes"] = len(result.skipped_hidden_episodes)
         unset = {}
@@ -512,9 +522,9 @@ async def _run_claimed(uid: str, provider: str, key: str, owner: str) -> None:
     if status == "failed" and not result.retry:
         expire(provider, grant)
     logger.info(
-        "Watched sync provider=%s uid_ref=%s status=%s titles=%d written=%d skipped_foreign=%d skipped_hidden_episodes=%d duration_ms=%d reasons=%s",
+        "Watched sync provider=%s uid_ref=%s status=%s titles=%d written=%d skipped_foreign=%d skipped_conflicts=%d skipped_hidden_episodes=%d duration_ms=%d reasons=%s",
         provider, uid.removeprefix("stremio_").removeprefix("nuvio_")[:4], status,
-        result.titles, result.written, result.skipped_foreign, len(result.skipped_hidden_episodes),
+        result.titles, result.written, result.skipped_foreign, result.skipped_conflicts, len(result.skipped_hidden_episodes),
         (monotonic() - started) * 1000, ",".join(sorted(result.reasons)) or "-",
     )
 

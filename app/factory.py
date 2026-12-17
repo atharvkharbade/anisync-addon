@@ -58,10 +58,11 @@ def create_app() -> App:
     afl_sweep = None
     schedule_sweep = None
     transfer_sweep = None
+    genre_warm_sweep = None
 
     @app_.before_serving
     async def startup():
-        nonlocal event_sweep, push_sweep, watched_sweep, afl_sweep, schedule_sweep, transfer_sweep
+        nonlocal event_sweep, push_sweep, watched_sweep, afl_sweep, schedule_sweep, transfer_sweep, genre_warm_sweep
         # The CLI configures worker logging before importing run:app. Reapply at
         # startup for launchers which configure uvicorn after importing the app.
         setup_logging()
@@ -80,6 +81,9 @@ def create_app() -> App:
                 _http_logger.exception("Failed to pre-generate logo on startup")
 
         init_client()
+        from app.api.jikan import warn_if_jikan_unconfigured
+
+        warn_if_jikan_unconfigured()
         event_sweep = asyncio.create_task(sweep_event_jobs())
         push_sweep = asyncio.create_task(sweep_pushes())
         watched_sweep = asyncio.create_task(sweep_watched_pushes())
@@ -143,11 +147,15 @@ def create_app() -> App:
 
             schedule_sweep = asyncio.create_task(refresh_animeschedule_loop())
 
+        from app.services.show_page_catalogs import warm_genre_catalogs_loop
+
+        genre_warm_sweep = asyncio.create_task(warm_genre_catalogs_loop())
+
     @app_.after_serving
     async def shutdown():
         sweeps = [
             task
-            for task in (event_sweep, push_sweep, watched_sweep, afl_sweep, schedule_sweep, transfer_sweep)
+            for task in (event_sweep, push_sweep, watched_sweep, afl_sweep, schedule_sweep, transfer_sweep, genre_warm_sweep)
             if task
         ]
         for task in sweeps:

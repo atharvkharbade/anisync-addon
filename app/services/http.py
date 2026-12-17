@@ -18,24 +18,61 @@ _SERVICE_NAMES = {
     "api.simkl.com": "Simkl",
     "api4.thetvdb.com": "TVDB",
     "api.jikan.moe": "Jikan",
+    "jikanfortheweebs.midnightignite.me": "Jikan (mirror)",
+    "api.tenrai.org": "Jikan (Tenrai)",
     "api.ani.zip": "AniZip",
     "webservice.fanart.tv": "Fanart",
     "api.rpdb.co": "RPDB",
     "api.ratingposterdb.com": "RPDB",
+    "api.themoviedb.org": "TMDB",
+    "api.malsync.moe": "MALSync",
+    "api.strem.io": "Stremio",
+    "api.nuvio.tv": "Nuvio",
 }
 _IMAGE_HOSTS = {"media.kitsu.app", "media.kitsu.io", "images.metahub.space", "s4.anilist.co", "cdn.myanimelist.net"}
 _IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif")
 
 
+def _url_host(url: str | None) -> str | None:
+    if not url:
+        return None
+    try:
+        parsed = urlsplit(str(url).strip())
+        return parsed.hostname.lower() if parsed.scheme in ("http", "https") and parsed.hostname else None
+    except ValueError:
+        return None
+
+
+def _jikan_public_hosts() -> list[str]:
+    raw = getattr(Config, "JIKAN_PUBLIC_URLS", ())
+    urls = [part.strip() for part in raw.split(",")] if isinstance(raw, str) else list(raw or ())
+    hosts: list[str] = []
+    for url in urls:
+        host = _url_host(url)
+        if host and host not in hosts:
+            hosts.append(host)
+    return hosts
+
+
 def _service_name(host: str) -> str:
-    name = _SERVICE_NAMES.get(host)
+    norm_host = (host or "").lower()
+    if norm_host and norm_host == _url_host(getattr(Config, "CUSTOM_JIKAN_URL", "")):
+        return "Jikan (self-hosted)"
+    for url_attr, label in (
+        ("NUVIO_BASE_URL", "Nuvio"),
+        ("ANILIST_API_URL", "AniList"),
+        ("MAL_API_URL", "MAL"),
+        ("SIMKL_API_URL", "Simkl"),
+        ("KITSU_API_BASE", "Kitsu"),
+    ):
+        if norm_host and norm_host == _url_host(getattr(Config, url_attr, "")):
+            return label
+    name = _SERVICE_NAMES.get(norm_host)
     if name:
         return name
-    try:
-        jikan_host = urlsplit(Config.CUSTOM_JIKAN_URL).hostname
-    except ValueError:
-        jikan_host = None
-    return "Jikan" if jikan_host == host else host
+    if norm_host in _jikan_public_hosts():
+        return "Jikan (mirror)"
+    return host
 
 
 class PersistentAsyncClient(httpx.AsyncClient):
@@ -105,13 +142,12 @@ def init_client():
         # Determine global proxy
         global_proxy = Config.PROXY_URL if Config.PROXY_URL else None
 
-        # Specific proxy overrides
+        # Specific proxy overrides (derive dynamic hosts from configured base URLs).
         services = {
             "graphql.anilist.co": Config.PROXY_ANILIST,
             "api.myanimelist.net": Config.PROXY_MAL,
             "myanimelist.net": Config.PROXY_MAL,
             "api.simkl.com": Config.PROXY_SIMKL,
-            "api.jikan.moe": Config.PROXY_JIKAN,
             "kitsu.io": Config.PROXY_KITSU,
             "kitsu.app": Config.PROXY_KITSU,
             "api.ani.zip": Config.PROXY_ANIZP,
@@ -123,7 +159,22 @@ def init_client():
             "api.ratingposterdb.com": Config.PROXY_RPDB,
             "webservice.fanart.tv": Config.PROXY_FANART,
             "api4.thetvdb.com": Config.PROXY_TVDB,
+            "api.themoviedb.org": getattr(Config, "PROXY_TMDB", ""),
+            "api.malsync.moe": getattr(Config, "PROXY_MALSYNC", ""),
+            "api.strem.io": getattr(Config, "PROXY_STREMIO", ""),
+            _url_host(getattr(Config, "NUVIO_BASE_URL", "")) or "api.nuvio.tv": getattr(Config, "PROXY_NUVIO", ""),
         }
+        for url_attr, proxy_val in (
+            ("ANILIST_API_URL", Config.PROXY_ANILIST),
+            ("MAL_API_URL", Config.PROXY_MAL),
+            ("SIMKL_API_URL", Config.PROXY_SIMKL),
+            ("KITSU_API_BASE", Config.PROXY_KITSU),
+        ):
+            host = _url_host(getattr(Config, url_attr, ""))
+            if host:
+                services.setdefault(host, proxy_val)
+        for jikan_host in _jikan_public_hosts():
+            services[jikan_host] = Config.PROXY_JIKAN
 
         for domain, proxy_val in services.items():
             if proxy_val:
@@ -140,6 +191,15 @@ def init_client():
         # General default fallback for all other domains
         if global_proxy:
             mounts["all://"] = httpx.AsyncHTTPTransport(proxy=global_proxy, limits=proxy_limits)
+
+        # Self-hosted Jikan stays direct even if PROXY_URL is set or host repeats in JIKAN_PUBLIC_URLS.
+        custom_jikan_host = _url_host(getattr(Config, "CUSTOM_JIKAN_URL", ""))
+        if custom_jikan_host:
+            custom_proxy = (getattr(Config, "PROXY_JIKAN_CUSTOM", "") or "").strip()
+            if custom_proxy and custom_proxy.lower() not in ("direct", "none"):
+                mounts[f"all://{custom_jikan_host}"] = httpx.AsyncHTTPTransport(proxy=custom_proxy, limits=proxy_limits)
+            else:
+                mounts[f"all://{custom_jikan_host}"] = httpx.AsyncHTTPTransport(limits=direct_limits)
 
         _client = PersistentAsyncClient(
             timeout=default_timeout,

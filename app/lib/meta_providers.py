@@ -297,8 +297,10 @@ def _pick_sequel_backdrop(
     anizp_entries: tuple[dict | None, ...],
     backdrop_pref: str,
     disallow: tuple[str, ...],
+    tmdb_images: dict[str, list[dict]] | None = None,
 ) -> str | None:
     from app.services.fanart import pick_fanart_seasonthumb, rank_fanart_series_backgrounds
+    from app.services.tmdb_images import rank_tmdb_backdrops
     from app.services.tvdb import rank_tvdb_backgrounds
 
     tvdb_id, season, kitsu_id = item["fribb_season"]
@@ -328,6 +330,13 @@ def _pick_sequel_backdrop(
     distinct = list(dict.fromkeys(url.strip() for url in ranked if isinstance(url, str) and url.strip()))
     if len(distinct) >= season and distinct[season - 1] not in disallow:
         return distinct[season - 1]
+
+    tmdb_tv_id = item.get("tmdb_tv_id")
+    if tmdb_tv_id and tmdb_images:
+        ranked_tmdb = rank_tmdb_backdrops(tmdb_images.get(str(tmdb_tv_id)))
+        unused = [url for url in ranked_tmdb if url not in disallow]
+        if unused:
+            return unused[(season - 1) % len(unused)]
 
     for entry in anizp_entries:
         episodes = entry.get("episodes") if isinstance(entry, dict) else None
@@ -434,11 +443,11 @@ def enrich_catalog_metas_artwork(
     if s_strs:
         or_clauses.append({"simkl_id": {"$in": list(set(s_strs + s_ints))}})
 
+    use_season_backdrops = landscape and backdrop_pref != "kitsu"
     if or_clauses:
         try:
             id_docs = list(db.id_cache.find({"$or": or_clauses}))
             fribb_docs = list(db.fribb_mappings.find({"$or": or_clauses}))
-            use_season_backdrops = landscape and backdrop_pref != "kitsu"
             if use_season_backdrops or patterns:
                 _match_fribb_seasons(extracted_items, fribb_docs, use_backdrops=use_season_backdrops)
 
@@ -486,7 +495,7 @@ def enrich_catalog_metas_artwork(
                     if tv_id and not existing_entry.get("tvdb_id"):
                         existing_entry["tvdb_id"] = tv_id
 
-                if patterns:
+                if patterns or use_season_backdrops:
                     for is_movie, field in ((True, "tmdb_movie_id"), (False, "tmdb_tv_id")):
                         tmdb_id = tmdb_from_mapping(doc, is_movie=is_movie)
                         if tmdb_id:
@@ -531,9 +540,23 @@ def enrich_catalog_metas_artwork(
                 item_info["tmdb_id"] = tmdb_from_mapping(
                     resolved, is_movie=item_info["meta"].get("type") == "movie"
                 )
+            if use_season_backdrops and "fribb_season" in item_info:
+                item_info["tmdb_tv_id"] = tmdb_from_mapping(resolved, is_movie=False)
 
     # 3. Bulk fetch cached rich metadata (AniZip, Cinemeta, Kitsu, Fanart)
     sequel_tvdb_ids = {item["fribb_season"][0] for item in extracted_items if "fribb_season" in item}
+    from app.services.tmdb_images import has_credentials as tmdb_has_credentials, read_tmdb_images_cache
+
+    tmdb_creds = use_season_backdrops and tmdb_has_credentials()
+    sequel_tmdb_ids = {
+        item["tmdb_tv_id"] for item in extracted_items if "fribb_season" in item and item.get("tmdb_tv_id")
+    }
+    tmdb_images_by_id = read_tmdb_images_cache(sequel_tmdb_ids) if (tmdb_creds and sequel_tmdb_ids) else {}
+    sequel_tmdb_warm = (
+        [tid for tid in sorted(sequel_tmdb_ids) if tid not in tmdb_images_by_id][:25]
+        if (tmdb_creds and sequel_tmdb_ids)
+        else []
+    )
     anizp_by_key = {}
     anizp_keys = [f"al_{a}" for a in known_al if a] + [f"mal_{m}" for m in known_mal if m]
     if anizp_keys:
@@ -699,7 +722,14 @@ def enrich_catalog_metas_artwork(
             clean_poster = m.get("clean_poster")
             disallow = tuple(url.strip() for url in (poster_url, clean_poster) if isinstance(url, str))
             override = _pick_sequel_backdrop(
-                item_info, fanart_by_key, kitsu_by_id, tvdb_by_key, (anizp_al, anizp_mal), backdrop_pref, disallow
+                item_info,
+                fanart_by_key,
+                kitsu_by_id,
+                tvdb_by_key,
+                (anizp_al, anizp_mal),
+                backdrop_pref,
+                disallow,
+                tmdb_images=tmdb_images_by_id,
             )
             if override:
                 landscape_overrides[index] = override
@@ -835,6 +865,14 @@ def enrich_catalog_metas_artwork(
             unique_tvdb = list(dict.fromkeys(missing_for_tvdb))
             tvdb_batch = unique_tvdb[:25]
             _schedule_bg(lambda: bg_warm_tvdb(tvdb_batch))
+        except (RuntimeError, Exception):
+            pass
+
+    if sequel_tmdb_warm:
+        try:
+            from app.services.tmdb_images import bg_warm_tmdb_images
+            tmdb_batch = sequel_tmdb_warm[:25]
+            _schedule_bg(lambda: bg_warm_tmdb_images(tmdb_batch))
         except (RuntimeError, Exception):
             pass
 

@@ -46,6 +46,7 @@ class PushResult:
     written: int = 0
     titles_updated: int = 0
     skipped_foreign: int = 0
+    skipped_conflicts: int = 0
     titles: int = 0
     partial: bool = False
     retry: bool = False
@@ -60,15 +61,18 @@ class PushResult:
     _skipped_idx: dict[str, int] = field(default_factory=dict, repr=False)
 
     @staticmethod
-    def _record_in(bucket: list[dict], index: dict[str, int], title: WatchedTitle, **fields) -> None:
-        kid = title.kitsu_id
-        entry = {"id": kid, "title": str(title.title or "Unknown Title")[:120], **fields}
-        pos = index.get(kid)
+    def _record_entry(bucket: list[dict], index: dict[str, int], entry_id: str, entry_title: str, **fields) -> None:
+        entry = {"id": entry_id, "title": str(entry_title or "Unknown Title")[:120], **fields}
+        pos = index.get(entry_id)
         if pos is not None:
             bucket[pos] = entry
         elif len(bucket) < ITEMS_CAP:
-            index[kid] = len(bucket)
+            index[entry_id] = len(bucket)
             bucket.append(entry)
+
+    @staticmethod
+    def _record_in(bucket: list[dict], index: dict[str, int], title: WatchedTitle, **fields) -> None:
+        PushResult._record_entry(bucket, index, title.kitsu_id, title.title, **fields)
 
     def record_checked(self, title: WatchedTitle, status: str, detail: str = "") -> None:
         self._record_in(self.checked_items, self._checked_idx, title, status=status, detail=detail)
@@ -80,6 +84,13 @@ class PushResult:
     def record_skipped(self, title: WatchedTitle, reason: str) -> None:
         self._record_in(self.skipped_items, self._skipped_idx, title, detail=reason)
         self.record_checked(title, "skipped", reason)
+
+    def record_conflict(self, title: str, ids: str = "") -> None:
+        self.skipped_conflicts += 1
+        detail = f"Trackers disagree on which show this is (IDs: {ids})" if ids else "Trackers disagree on which show this is"
+        entry_id = f"conflict:{self.skipped_conflicts}"
+        self._record_entry(self.skipped_items, self._skipped_idx, entry_id, title, detail=detail)
+        self._record_entry(self.checked_items, self._checked_idx, entry_id, title, status="skipped", detail=detail)
 
     def record_synced(self, title: WatchedTitle) -> None:
         if title.kitsu_id not in self._checked_idx:

@@ -1205,8 +1205,16 @@ body .modal-content :is(.modal-header, .modal-footer) {
     margin-bottom: .75rem;
 }
 
+.as-account-head > div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .3rem .6rem;
+    min-width: 0;
+}
+
 .as-account-head h3 {
-    margin: 0 0 .25rem;
+    margin: 0;
 }
 
 .as-account-actions {
@@ -1217,6 +1225,10 @@ body .modal-content :is(.modal-header, .modal-footer) {
 .as-account-status {
     color: var(--as-muted-fg);
     font-size: .82rem;
+    white-space: nowrap;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .as-account-status--ok,
@@ -3583,6 +3595,22 @@ body .as-card--danger {
     --bs-modal-width: 29rem;
 }
 
+.as-auth-dialog.as-confirm-dialog {
+    --bs-modal-width: 26rem;
+}
+
+.as-confirm-message {
+    margin: 0 0 1.1rem;
+    color: var(--as-muted-fg);
+    font-size: var(--as-text-sm);
+    line-height: 1.5;
+}
+
+.as-confirm-dialog .as-btn--danger {
+    background: var(--as-danger-bg);
+    font-weight: 650;
+}
+
 .as-auth-dialog .modal-title {
     display: flex;
     align-items: center;
@@ -4182,7 +4210,7 @@ body button.as-watched-drawer-close::after {
     .as-auth-option-btn {
         width: 100%;
     }
-    .as-auth-actions :is(.as-btn--primary, .as-btn--connect) { flex: 1; }
+    .as-auth-actions :is(.as-btn--primary, .as-btn--connect, .as-btn--danger) { flex: 1; }
     .as-watched-stats {
         gap: .45rem;
     }

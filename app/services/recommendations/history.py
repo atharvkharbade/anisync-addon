@@ -16,6 +16,8 @@ from app.services.recommendations.utils import normalize_title, normalize_user_s
 
 logger = get_logger("recs")
 ID_FIELDS = ("mal_id", "anilist_id", "kitsu_id", "simkl_id")
+OWN_ID_FIELD = {"mal": "mal_id", "anilist": "anilist_id", "kitsu": "kitsu_id", "simkl": "simkl_id"}
+_ID_LABELS = {"mal_id": "MAL", "anilist_id": "AniList", "kitsu_id": "Kitsu", "simkl_id": "Simkl"}
 MIN_DATE = datetime.min.replace(tzinfo=UTC)
 MAL_PAGE_SIZE = 1000
 # Only a guard against a paging loop; real lists end long before. A cap below a list's size marks
@@ -31,6 +33,7 @@ class HistoryShows(dict):
         self.complete = True
         # A source could not be read at all (unlike a capped or partial list).
         self.failed = False
+        self.conflicts: list[dict] = []
 
 
 def _date(value) -> datetime | None:
@@ -271,8 +274,13 @@ def _merge_rows(rows: list[dict], merged: HistoryShows, *, tracker_totals: bool 
     mapping = _mapping_index(rows, strict=True) if tracker_totals else _mapping_index(rows)
     groups = {}
     tracker_entries = {}
+    group_sources = {}
     indexed = {}
     for row in rows:
+        if tracker_totals:
+            row_direct = {field: row[field] for field in ID_FIELDS if row.get(field)}
+            own_field = OWN_ID_FIELD.get(row.get("_tracker"))
+            row_own = {own_field: row[own_field]} if own_field and row.get(own_field) else {}
         for field in ID_FIELDS:
             for key, value in mapping.get((field, row.get(field)), {}).items():
                 row[key] = row.get(key) or value
@@ -285,10 +293,20 @@ def _merge_rows(rows: list[dict], merged: HistoryShows, *, tracker_totals: bool 
             groups[group] = (row, set(aliases))
             if tracker_totals:
                 tracker_entries[group] = []
+                group_sources[group] = {
+                    "own": {f: {v} for f, v in row_own.items()},
+                    "direct": {f: {v} for f, v in row_direct.items()},
+                }
         else:
             group, *duplicates = matches
             target, group_aliases = groups[group]
             group_aliases.update(aliases)
+            if tracker_totals:
+                sources = group_sources[group]
+                for f, v in row_own.items():
+                    sources["own"].setdefault(f, set()).add(v)
+                for f, v in row_direct.items():
+                    sources["direct"].setdefault(f, set()).add(v)
         if tracker_totals:
             tracker_entries[group].append({
                 "tracker": row["_tracker"], "total_episodes": row["episodes"],
@@ -302,13 +320,42 @@ def _merge_rows(rows: list[dict], merged: HistoryShows, *, tracker_totals: bool 
                 _merge_show(target, former)
                 if tracker_totals:
                     tracker_entries[group].extend(tracker_entries.pop(duplicate))
+                    dup_sources = group_sources.pop(duplicate)
+                    for bucket_name in ("own", "direct"):
+                        for f, vals in dup_sources[bucket_name].items():
+                            group_sources[group][bucket_name].setdefault(f, set()).update(vals)
             aliases = group_aliases
         indexed.update(dict.fromkeys(aliases, group))
 
     for group, (row, aliases) in groups.items():
         if tracker_totals:
             if len(aliases) != len({field for field, _ in aliases}):
-                continue
+                sources = group_sources[group]
+                clashing = {
+                    field: sorted({val for f, val in aliases if f == field})
+                    for field in ID_FIELDS
+                    if len({val for f, val in aliases if f == field}) > 1
+                }
+                unresolved = {}
+                for field, vals in clashing.items():
+                    own = sources["own"].get(field, set())
+                    direct = sources["direct"].get(field, set())
+                    if len(own) == 1 and (direct == own or len(clashing) == 1):
+                        # A tracker's ID for its own entry beats the mapping table and other trackers' guesses
+                        # (e.g. Simkl listing an older Kitsu ID). Several clashing fields mean two shows were merged.
+                        row[field] = next(iter(own))
+                    else:
+                        unresolved[field] = vals
+                if unresolved:
+                    ids_text = ", ".join(
+                        f"{_ID_LABELS.get(field, field)} {'/'.join(vals)}" for field, vals in unresolved.items()
+                    )
+                    merged.conflicts.append({
+                        "title": row.get("title") or "Unknown Title",
+                        "conflicts": unresolved,
+                        "ids_text": ids_text,
+                    })
+                    continue
             latest = {}
             for entry in sorted(tracker_entries[group], key=lambda entry: entry["date"]):
                 latest[entry["tracker"]] = entry

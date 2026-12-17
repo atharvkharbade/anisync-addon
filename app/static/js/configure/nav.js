@@ -1,11 +1,23 @@
     // Tracker disconnect handler (dynamic form avoids invalid HTML nested forms)
-    window.disconnectTracker = function(actionUrl, providerName) {
-        if (!window.confirm(`Disconnect ${providerName}? Progress sync with this tracker will pause.`)) return;
-        const form = document.createElement('form');
-        form.method = 'POST';
-        form.action = actionUrl;
-        document.body.appendChild(form);
-        form.submit();
+    window.disconnectTracker = async function(actionUrl, providerName) {
+        if (window.disconnectTracker._busy) return;
+        window.disconnectTracker._busy = true;
+        try {
+            const ok = await window.asConfirm({
+                title: `Disconnect ${providerName}?`,
+                message: 'Progress sync with this tracker will pause.',
+                confirmLabel: 'Disconnect',
+                danger: true,
+            });
+            if (!ok) return;
+            const form = document.createElement('form');
+            form.method = 'POST';
+            form.action = actionUrl;
+            document.body.appendChild(form);
+            form.submit();
+        } finally {
+            window.disconnectTracker._busy = false;
+        }
     };
 
     // Global user & catalog state
@@ -102,6 +114,7 @@ function switchTab(section, {historyEntry = true, focus = false} = {}) {
     const position = buttons.findIndex(button => button.dataset.tab === section);
     if (position < 0) return;
 
+    const changed = activeSection !== undefined && activeSection !== section;
     activeSection = section;
     const shell = document.getElementById('settings-shell');
     shell.dataset.mobileMenu = 'false';
@@ -149,7 +162,10 @@ function switchTab(section, {historyEntry = true, focus = false} = {}) {
     } catch {}
     if (section === 'catalogs') window.prefetchVisibleCatalogs?.();
     if (section === 'artwork') window.updateArtworkLivePreview?.();
-    if (focus) heading.focus();
+    if (changed && historyEntry) {
+        window.scrollTo({top: 0, behavior: 'instant'});
+    }
+    if (focus) heading.focus({preventScroll: true});
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -166,7 +182,13 @@ document.addEventListener('DOMContentLoaded', () => {
     kitsuDisconnectForm?.addEventListener('submit', async event => {
         event.preventDefault();
         if (kitsuDisconnectForm.dataset.submitting === 'true') return;
-        if (!window.confirm('Disconnect Kitsu? Progress sync with this tracker will pause.')) return;
+        const ok = await window.asConfirm({
+            title: 'Disconnect Kitsu?',
+            message: 'Progress sync with this tracker will pause.',
+            confirmLabel: 'Disconnect',
+            danger: true,
+        });
+        if (!ok) return;
         kitsuDisconnectForm.dataset.submitting = 'true';
         const btn = document.querySelector('button[form="disconnect-kitsu-form"]');
         if (btn) btn.disabled = true;

@@ -594,6 +594,8 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
         )
 
         # Nuvio opens its person page from a TMDB person ID on each credit.
+        from app.services.tmdb_credits import resolve_missing_person_ids
+
         if isinstance(tmdb_credits_res, Exception):
             degraded = True
         else:
@@ -601,6 +603,8 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             if not tmdb_credits_ok:
                 degraded = True
             apply_person_ids(meta, tmdb_people)
+        if not await resolve_missing_person_ids(meta, _budget(1.5)):
+            degraded = True
 
         # Sync single-video movie entry with final localized/provider title & overview
         if meta.get("type") == "movie" and meta.get("videos"):

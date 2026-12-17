@@ -32,7 +32,7 @@
 {% set checked_total = counts.get('titles', 0) or 0 %}
 {% set written_raw = counts.get('written', 0) or 0 %}
 {% set updated_total = counts.get('titles_updated') if counts.get('titles_updated') is not none else (written_raw if provider == 'stremio' or written_raw <= checked_total else '-') %}
-{% set skipped_total = (counts.get('skipped_foreign', 0) or 0) + (counts.get('skipped_hidden_episodes', 0) or 0) %}
+{% set skipped_total = (counts.get('skipped_foreign', 0) or 0) + (counts.get('skipped_conflicts', 0) or 0) + (counts.get('skipped_hidden_episodes', 0) or 0) %}
 {% set note = watched_note_text(sync_status, counts, provider, sync_items) if grant.get('watched_synced_at') else '' %}
 <div class="as-watched-head">
     <div class="as-watched-head-copy">
@@ -75,6 +75,7 @@
 <div class="as-row form-check form-switch as-auth-option">
     <label class="form-check-label" for="{{ provider }}-watched">
         <strong>Mark episodes watched when my trackers update</strong>
+        <span class="as-row-help d-block">When you turn this on, your tracker history is marked in {{ app_label }} once, then new episodes are marked as you watch them.</span>
     </label>
     <input class="form-check-input as-switch" role="switch" type="checkbox" id="{{ provider }}-watched"
            {% if grant.watched_sync_enabled is sameas true %}checked{% endif %}
@@ -728,8 +729,14 @@
 
         get(provider + '-disconnect')?.addEventListener('click', async (event) => {
             const label = provider === 'stremio' ? 'Stremio' : 'Nuvio';
-            if (!window.confirm(`Disconnect ${label}? Progress sync with this app will pause.`)) return;
-            const button = event.currentTarget;
+            const ok = await window.asConfirm({
+                title: `Disconnect ${label}?`,
+                message: 'Progress sync with this app will pause.',
+                confirmLabel: 'Disconnect',
+                danger: true,
+            });
+            if (!ok) return;
+            const button = get(provider + '-disconnect') || event.currentTarget;
             button.disabled = true;
             try {
                 const result = await aniSync('/disconnect-' + provider);
@@ -868,7 +875,7 @@
                 return Number.isFinite(parsed) ? parsed : 0;
             }
             if (bucket === 'skipped') {
-                return (Number(currentCounts?.skipped_foreign || 0) + Number(currentCounts?.skipped_hidden_episodes || 0)) || 0;
+                return (Number(currentCounts?.skipped_foreign || 0) + Number(currentCounts?.skipped_conflicts || 0) + Number(currentCounts?.skipped_hidden_episodes || 0)) || 0;
             }
             return 0;
         }
@@ -1164,7 +1171,12 @@
         });
         resync?.addEventListener('click', async () => {
             const label = provider === 'stremio' ? 'Stremio' : 'Nuvio';
-            if (!window.confirm(`Re-sync watched progress to ${label}? This can restore marks you removed there.`)) return;
+            const ok = await window.asConfirm({
+                title: `Re-sync to ${label}?`,
+                message: 'This can restore marks you removed there.',
+                confirmLabel: 'Re-sync',
+            });
+            if (!ok) return;
             resync.disabled = true;
             watched.disabled = true;
             try {
@@ -1235,7 +1247,12 @@
                 try {
                     let result = await aniSync('/nuvio/install');
                     if (result.result === 'confirm_primary') {
-                        if (!window.confirm('This profile shares addons with ' + result.profile + '. Install AniSync there?')) return;
+                        const ok = await window.asConfirm({
+                            title: `Install in ${result.profile} too?`,
+                            message: `This profile shares addons with ${result.profile}.`,
+                            confirmLabel: 'Install',
+                        });
+                        if (!ok) return;
                         result = await aniSync('/nuvio/install', {confirmation: result.confirmation});
                     }
                     if (result.ok) {

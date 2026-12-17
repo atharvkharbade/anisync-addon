@@ -209,6 +209,25 @@
         </div>
     </div>
 
+    <!-- Confirm Dialog (Global) -->
+    <div class="modal fade as-auth-dialog as-confirm-dialog" id="asConfirmModal" tabindex="-1" aria-labelledby="asConfirmTitle" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content text-start">
+                <div class="modal-header">
+                    <h2 class="modal-title" id="asConfirmTitle"></h2>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="as-confirm-message" id="asConfirmMessage"></p>
+                    <div class="as-auth-actions">
+                        <button type="button" class="as-btn" id="asConfirmCancel" data-bs-dismiss="modal">Cancel</button>
+                        <button type="button" class="as-btn" id="asConfirmOk">Confirm</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <div class="container pt-2 pt-sm-4 pb-2 {% if session.get('user') %}flash-wrap{% endif %}">
         {% block content %}{% endblock %}
     </div>
@@ -249,6 +268,61 @@
                 setTimeout(() => toast.remove(), 400);
             }, duration);
         }
+
+        window.asConfirm = function ({title = '', message = '', confirmLabel = 'Confirm', cancelLabel = 'Cancel', danger = false} = {}) {
+            const modalEl = document.getElementById('asConfirmModal');
+            if (!modalEl || !window.bootstrap?.Modal) {
+                return Promise.resolve(window.confirm(title && message ? `${title}\n\n${message}` : (title || message)));
+            }
+            if (window.asConfirm._finish) window.asConfirm._finish(false);
+            const titleEl = document.getElementById('asConfirmTitle');
+            const messageEl = document.getElementById('asConfirmMessage');
+            const cancelBtn = document.getElementById('asConfirmCancel');
+            const okBtn = document.getElementById('asConfirmOk');
+            const trigger = document.activeElement;
+            if (titleEl) titleEl.textContent = title;
+            if (messageEl) {
+                messageEl.textContent = message;
+                messageEl.hidden = !message;
+            }
+            if (cancelBtn) cancelBtn.textContent = cancelLabel;
+            if (okBtn) {
+                okBtn.textContent = confirmLabel;
+                okBtn.className = danger ? 'as-btn as-btn--danger' : 'as-btn as-btn--primary';
+            }
+            const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+            return new Promise(resolve => {
+                let done = false;
+                let confirmed = false;
+                const finish = (value) => {
+                    if (done) return;
+                    done = true;
+                    modalEl.removeEventListener('shown.bs.modal', onShown);
+                    modalEl.removeEventListener('hidden.bs.modal', onHidden);
+                    okBtn?.removeEventListener('click', onOk);
+                    if (window.asConfirm._finish === finish) delete window.asConfirm._finish;
+                    resolve(value);
+                };
+                const onShown = () => {
+                    (danger ? cancelBtn : okBtn)?.focus({preventScroll: true});
+                };
+                const onOk = () => {
+                    confirmed = true;
+                    modal.hide();
+                };
+                const onHidden = () => {
+                    finish(confirmed);
+                    if (trigger && trigger.isConnected && typeof trigger.focus === 'function') {
+                        trigger.focus({preventScroll: true});
+                    }
+                };
+                window.asConfirm._finish = finish;
+                modalEl.addEventListener('shown.bs.modal', onShown);
+                modalEl.addEventListener('hidden.bs.modal', onHidden);
+                okBtn?.addEventListener('click', onOk);
+                modal.show();
+            });
+        };
 
         async function copyToClipboard(id) {
             const input = document.getElementById(id);
