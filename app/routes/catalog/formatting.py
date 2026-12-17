@@ -82,12 +82,21 @@ def get_anilist_title(title_obj: dict, title_lang: str | None) -> str:
         return title_obj.get("userPreferred") or title_obj.get("english") or title_obj.get("romaji") or "Unknown"
 
 
-def get_kitsu_title(attrs: dict, title_lang: str | None) -> str:
+def get_kitsu_title(
+    attrs: dict,
+    title_lang: str | None,
+    kitsu_id: str | int | None = None,
+    english_titles: dict[str, str] | None = None,
+) -> str:
     if not attrs:
         return "Unknown"
     title_lang = _normalize_title_lang(title_lang)
     titles = attrs.get("titles", {})
     if title_lang == "english":
+        if english_titles and kitsu_id is not None and not isinstance(kitsu_id, bool):
+            cached_en = english_titles.get(str(kitsu_id).removeprefix("kitsu:").strip())
+            if isinstance(cached_en, str) and cached_en.strip():
+                return cached_en.strip()
         return titles.get("en") or titles.get("en_us") or attrs.get("canonicalTitle") or titles.get("en_jp") or "Unknown"
     elif title_lang == "romaji":
         return titles.get("en_jp") or attrs.get("canonicalTitle") or titles.get("en") or "Unknown"
@@ -191,7 +200,14 @@ def prefetch_simkl_cache_titles(shows: list[dict], title_lang: str | None) -> di
 
         kitsu_map = {}
         if kitsu_ids:
+            from app.services.english_titles import read_english_titles_cache
+
             clean_kids = [k for k in kitsu_ids if len(k) <= 12]
+            eng_titles = (
+                {k: v for k, v in read_english_titles_cache(clean_kids).items() if v}
+                if title_lang == "english"
+                else {}
+            )
             k_q = clean_kids + [int(k) for k in clean_kids if k.isdigit()]
             for d in db.get_collection("kitsu_meta_cache").find(
                 {"kitsu_id": {"$in": k_q}},
@@ -201,7 +217,7 @@ def prefetch_simkl_cache_titles(shows: list[dict], title_lang: str | None) -> di
                 data_obj = d.get("data") or {}
                 attrs = data_obj.get("attributes") or (data_obj.get("data") or {}).get("attributes")
                 if kid and attrs:
-                    t = get_kitsu_title(attrs, title_lang)
+                    t = get_kitsu_title(attrs, title_lang, kitsu_id=kid, english_titles=eng_titles)
                     if t and t != "Unknown":
                         kitsu_map[kid] = t
 
@@ -319,7 +335,16 @@ def get_simkl_display_title(
             k_query = {"$or": [{"kitsu_id": str(kitsu_id)}, {"kitsu_id": int(kitsu_id)}]} if str(kitsu_id).isdigit() else {"kitsu_id": str(kitsu_id)}
             kdoc = db.get_collection("kitsu_meta_cache").find_one(k_query)
             if kdoc and kdoc.get("data", {}).get("attributes"):
-                t = get_kitsu_title(kdoc["data"]["attributes"], title_lang)
+                from app.services.english_titles import read_english_titles_cache
+
+                eng_titles = (
+                    {k: v for k, v in read_english_titles_cache([str(kitsu_id)]).items() if v}
+                    if title_lang == "english"
+                    else {}
+                )
+                t = get_kitsu_title(
+                    kdoc["data"]["attributes"], title_lang, kitsu_id=kitsu_id, english_titles=eng_titles
+                )
                 if t and t != "Unknown":
                     return t
     except Exception as e:
@@ -491,6 +516,35 @@ def format_catalog_metas(metas_list: list, user: dict, catalog_type: str, catalo
         if (hide_nsfw and not is_watchlist_catalog)
         else set()
     )
+    english_titles_map = {}
+    if title_lang == "english":
+        from app.lib.meta_providers import _schedule_bg
+        from app.services.english_titles import bg_warm_english_titles, read_english_titles_cache
+
+        kitsu_title_ids = []
+        for m in metas_list:
+            if not isinstance(m, dict):
+                continue
+            t_obj = m.get("title_obj")
+            if isinstance(t_obj, dict) and ("canonicalTitle" in t_obj or "titles" in t_obj):
+                kid = str(m.get("kitsu_id") or "").strip() or (
+                    str(m.get("id") or "").split(":", 1)[1]
+                    if str(m.get("id") or "").startswith("kitsu:")
+                    else ""
+                )
+                if kid:
+                    kitsu_title_ids.append(kid)
+        if kitsu_title_ids:
+            cached_english = read_english_titles_cache(kitsu_title_ids)
+            english_titles_map = {k: v for k, v in cached_english.items() if v}
+            missing_english = [kid for kid in dict.fromkeys(kitsu_title_ids) if kid not in cached_english]
+            if missing_english:
+                try:
+                    warm_batch = missing_english[:50]
+                    _schedule_bg(lambda: bg_warm_english_titles(warm_batch))
+                except (RuntimeError, Exception):
+                    pass
+
     formatted_metas = []
     for m in metas_list:
         if hide_nsfw and not is_watchlist_catalog:
@@ -510,7 +564,14 @@ def format_catalog_metas(metas_list: list, user: dict, catalog_type: str, catalo
             t_obj = m_copy["title_obj"]
             if t_obj:
                 if "canonicalTitle" in t_obj or "titles" in t_obj:
-                    m_copy["name"] = get_kitsu_title(t_obj, title_lang)
+                    item_kid = str(m_copy.get("kitsu_id") or "").strip() or (
+                        str(m_copy.get("id") or "").split(":", 1)[1]
+                        if str(m_copy.get("id") or "").startswith("kitsu:")
+                        else ""
+                    )
+                    m_copy["name"] = get_kitsu_title(
+                        t_obj, title_lang, kitsu_id=item_kid or None, english_titles=english_titles_map
+                    )
                 else:
                     m_copy["name"] = get_anilist_title(t_obj, title_lang)
 

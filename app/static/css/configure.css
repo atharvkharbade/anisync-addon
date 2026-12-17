@@ -1231,6 +1231,19 @@ body .modal-content :is(.modal-header, .modal-footer) {
     text-overflow: ellipsis;
 }
 
+/* On phones the green check already says "connected": keep only the account name visible so the
+   badge fits beside the title. Screen readers still hear "Connected". */
+@media (max-width: 600px) {
+    .as-account-status .as-status-word {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        white-space: nowrap;
+    }
+}
+
 .as-account-status--ok,
 .as-account-status--warn {
     display: inline-block;

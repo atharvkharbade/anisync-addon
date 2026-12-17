@@ -1,8 +1,9 @@
-"""Cached TMDB series backdrops for landscape sequel catalog cards."""
+"""Cached TMDB backdrops and logos for sequel cards and localized show-page logos."""
 
 import asyncio
 from datetime import UTC, datetime, timedelta
 
+from app.lib.languages import get_anizp_language_key
 from app.lib.log import get_logger
 from app.services.db import db
 from app.services.http import get_client
@@ -16,6 +17,22 @@ MISSING_DAYS = 7
 MIN_WIDTH = 1280
 _TEXTLESS_LANGS = (None, "", "xx")
 _inflight: dict[str, asyncio.Task] = {}
+
+
+def _normalize_ref(ref_or_id: str | int | None) -> str | None:
+    if ref_or_id is None or isinstance(ref_or_id, bool):
+        return None
+    raw = str(ref_or_id).strip()
+    if not raw:
+        return None
+    if ":" in raw:
+        media, _, tid = raw.partition(":")
+        media = media.strip().lower()
+        tid = tid.strip()
+        if media in ("tv", "movie") and tid.isdigit() and tid != "0":
+            return f"{media}:{tid}"
+        return None
+    return f"tv:{raw}" if raw.isdigit() and raw != "0" else None
 
 
 def _serialize_backdrops(payload: dict) -> list[dict]:
@@ -46,6 +63,35 @@ def _serialize_backdrops(payload: dict) -> list[dict]:
     return serialized
 
 
+def _serialize_logos(payload: dict) -> list[dict]:
+    serialized: list[dict] = []
+    for item in payload.get("logos") or []:
+        if not isinstance(item, dict):
+            continue
+        path = item.get("file_path")
+        if not isinstance(path, str) or not path.startswith("/"):
+            continue
+        raw_lang = item.get("iso_639_1")
+        lang = raw_lang.strip().lower() if isinstance(raw_lang, str) and raw_lang.strip() else None
+        width = item.get("width") if type(item.get("width")) is int else 0
+        try:
+            votes = float(item.get("vote_average") or 0)
+        except (TypeError, ValueError):
+            votes = 0.0
+        try:
+            vote_count = int(item.get("vote_count") or 0)
+        except (TypeError, ValueError):
+            vote_count = 0
+        serialized.append({
+            "path": path,
+            "width": width,
+            "lang": lang,
+            "votes": votes,
+            "vote_count": vote_count,
+        })
+    return serialized
+
+
 def rank_tmdb_backdrops(backdrops: list[dict] | None) -> list[str]:
     """Return distinct w1280 backdrop URLs ranked textless-first, then by votes and width."""
     candidates: list[tuple[tuple[int, float, int, int], str]] = []
@@ -55,6 +101,9 @@ def rank_tmdb_backdrops(backdrops: list[dict] | None) -> list[str]:
         path = item.get("path")
         width = item.get("width")
         if not isinstance(path, str) or not path.startswith("/") or type(width) is not int or width < MIN_WIDTH:
+            continue
+        # The images call now returns every language (for logos); keep backdrops to textless or English art.
+        if item.get("lang") not in _TEXTLESS_LANGS and item.get("lang") != "en":
             continue
         try:
             votes = float(item.get("votes") or 0)
@@ -68,6 +117,71 @@ def rank_tmdb_backdrops(backdrops: list[dict] | None) -> list[str]:
         candidates.append((score, f"https://image.tmdb.org/t/p/w1280{path}"))
     candidates.sort(key=lambda pair: pair[0], reverse=True)
     return list(dict.fromkeys(url for _, url in candidates))
+
+
+def wanted_logo_language(title_language: str | None, metadata_language: str | None) -> str:
+    if isinstance(title_language, str) and title_language.strip().lower() == "japanese":
+        return "ja"
+    code = get_anizp_language_key(metadata_language).split("-", 1)[0].strip().lower()
+    return code or "en"
+
+
+def pick_tmdb_logo(logos: list[dict] | None, lang: str) -> str | None:
+    target = (lang or "").strip().lower()
+    if not target or not logos:
+        return None
+    candidates: list[tuple[tuple[int, float, int, int], str]] = []
+    for item in logos:
+        if not isinstance(item, dict):
+            continue
+        item_lang = (item.get("lang") or "").strip().lower()
+        path = item.get("path")
+        if item_lang != target or not isinstance(path, str) or not path.startswith("/"):
+            continue
+        width = item.get("width") if type(item.get("width")) is int else 0
+        try:
+            votes = float(item.get("votes") or 0)
+        except (TypeError, ValueError):
+            votes = 0.0
+        try:
+            vote_count = int(item.get("vote_count") or 0)
+        except (TypeError, ValueError):
+            vote_count = 0
+        non_svg = 0 if path.lower().endswith(".svg") else 1
+        candidates.append(((non_svg, votes, vote_count, width), f"https://image.tmdb.org/t/p/w500{path}"))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda pair: pair[0], reverse=True)
+    return candidates[0][1]
+
+
+def resolve_logo_url(
+    logos: list[dict] | None,
+    *,
+    title_language: str | None,
+    metadata_language: str | None,
+    anizp_logo: str | None,
+    cinemeta_logo: str | None,
+    metahub_logo: str | None,
+) -> str | None:
+    wanted = wanted_logo_language(title_language, metadata_language)
+    is_japanese = (
+        isinstance(title_language, str) and title_language.strip().lower() == "japanese"
+    ) or wanted == "ja"
+    if is_japanese:
+        order = (pick_tmdb_logo(logos, "ja"), anizp_logo, cinemeta_logo, metahub_logo)
+    else:
+        order = (
+            pick_tmdb_logo(logos, wanted),
+            pick_tmdb_logo(logos, "en") if wanted != "en" else None,
+            anizp_logo,
+            cinemeta_logo,
+            metahub_logo,
+        )
+    for cand in order:
+        if isinstance(cand, str) and cand.strip():
+            return cand.strip()
+    return None
 
 
 def read_tmdb_images_cache(tmdb_ids: set[str] | list[str]) -> dict[str, list[dict]]:
@@ -88,59 +202,84 @@ def read_tmdb_images_cache(tmdb_ids: set[str] | list[str]) -> dict[str, list[dic
     return found
 
 
-async def _fetch(tmdb_id: str) -> list[dict]:
+def read_tmdb_logos_cache(refs: set[str] | list[str]) -> dict[str, list[dict]]:
+    """Read cached TMDB logos by ref ('tv:<id>' / 'movie:<id>'). Legacy docs without 'logos' miss."""
+    keys = [ref for raw in (refs or ()) if (ref := _normalize_ref(raw))]
+    if not keys:
+        return {}
+    keys = list(dict.fromkeys(keys))
+    now = datetime.now(UTC)
+    found: dict[str, list[dict]] = {}
+    try:
+        for doc in db.get_collection(COLLECTION).find({"_id": {"$in": keys}, "expires_at": {"$gt": now}}, {"logos": 1}):
+            doc_id = doc.get("_id")
+            if isinstance(doc_id, str) and "logos" in doc and isinstance(doc.get("logos"), list):
+                found[doc_id] = doc["logos"]
+    except Exception as exc:
+        logger.warning("TMDB logos cache read failed: %s", type(exc).__name__)
+    return found
+
+
+async def _fetch(ref: str) -> dict[str, list[dict]]:
+    norm_ref = _normalize_ref(ref)
+    if not norm_ref:
+        return {"backdrops": [], "logos": []}
+    media, _, tmdb_id = norm_ref.partition(":")
     token, key = Config.TMDB_READ_TOKEN, Config.TMDB_API_KEY
-    params = {"include_image_language": "xx,en,null"}
-    if not token:
-        params["api_key"] = key
+    params = None if token else {"api_key": key}
     async with _slots:
         response = await get_client().get(
-            f"https://api.themoviedb.org/3/tv/{tmdb_id}/images",
+            f"https://api.themoviedb.org/3/{media}/{tmdb_id}/images",
             headers={"Authorization": f"Bearer {token}"} if token else {},
             params=params,
             timeout=10,
         )
     if response.status_code == 404:
-        backdrops, days = [], MISSING_DAYS
+        backdrops, logos, days = [], [], MISSING_DAYS
     else:
         response.raise_for_status()
-        payload = response.json()
-        backdrops = _serialize_backdrops(payload if isinstance(payload, dict) else {})
-        days = FOUND_DAYS if backdrops else MISSING_DAYS
+        raw_payload = response.json()
+        payload = raw_payload if isinstance(raw_payload, dict) else {}
+        backdrops = _serialize_backdrops(payload)
+        logos = _serialize_logos(payload)
+        days = FOUND_DAYS if (backdrops or logos) else MISSING_DAYS
     await asyncio.to_thread(
         db.get_collection(COLLECTION).update_one,
-        {"_id": f"tv:{tmdb_id}"},
-        {"$set": {"backdrops": backdrops, "expires_at": datetime.now(UTC) + timedelta(days=days)}},
+        {"_id": norm_ref},
+        {"$set": {"backdrops": backdrops, "logos": logos, "expires_at": datetime.now(UTC) + timedelta(days=days)}},
         upsert=True,
     )
-    return backdrops
+    return {"backdrops": backdrops, "logos": logos}
 
 
-def _start(tmdb_id: str) -> asyncio.Task:
-    task = _inflight.get(tmdb_id)
+def _start(ref: str) -> asyncio.Task:
+    norm_ref = _normalize_ref(ref) or str(ref)
+    task = _inflight.get(norm_ref)
     if task is None or task.done():
-        task = asyncio.create_task(_fetch(tmdb_id))
-        _inflight[tmdb_id] = task
-        task.add_done_callback(lambda done: (_inflight.pop(tmdb_id, None), done.cancelled() or done.exception()))
+        task = asyncio.create_task(_fetch(norm_ref))
+        _inflight[norm_ref] = task
+        task.add_done_callback(lambda done: (_inflight.pop(norm_ref, None), done.cancelled() or done.exception()))
     return task
 
 
 async def fetch_tmdb_tv_images(tmdb_id: str) -> list[dict]:
     if not has_credentials() or not tmdb_id:
         return []
-    return await _start(str(tmdb_id))
+    result = await _start(f"tv:{tmdb_id}")
+    return result.get("backdrops") or []
 
 
-async def bg_warm_tmdb_images(tmdb_ids: list[str]) -> None:
-    if not has_credentials() or not tmdb_ids:
+async def bg_warm_tmdb_images(tmdb_refs: list[str]) -> None:
+    if not has_credentials() or not tmdb_refs:
         return
 
-    async def warm_one(tid: str) -> None:
-        if not tid:
+    async def warm_one(raw_ref: str) -> None:
+        norm_ref = _normalize_ref(raw_ref)
+        if not norm_ref:
             return
         try:
-            await fetch_tmdb_tv_images(tid)
+            await _start(norm_ref)
         except Exception as exc:
-            logger.debug("TMDB image warm skipped for tv:%s: %s", tid, type(exc).__name__)
+            logger.debug("TMDB image warm skipped for %s: %s", norm_ref, type(exc).__name__)
 
-    await asyncio.gather(*(warm_one(str(tid)) for tid in tmdb_ids), return_exceptions=True)
+    await asyncio.gather(*(warm_one(str(ref)) for ref in tmdb_refs), return_exceptions=True)

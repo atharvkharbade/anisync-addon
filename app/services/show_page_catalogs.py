@@ -264,6 +264,8 @@ async def _fetch_anilist_person_raw(person_id: int) -> tuple[list[dict], bool, b
 async def _fetch_mal_person_raw(person_id: int) -> tuple[list[dict], bool, bool]:
     from app.services.db import db
 
+    if not jikan_api.get_jikan_endpoints():
+        return [], False, True
     try:
         person = await jikan_api.get_person_full(person_id, raise_on_error=True)
     except Exception as exc:
@@ -552,7 +554,13 @@ async def handle_show_page_catalog(user: dict, user_id: str, catalog_type: str, 
     elif catalog_id == "anisync_studio":
         if catalog_type != "anime":
             return await respond_with({"metas": []})
-        raw_val = (filters.get("studio") or request.args.get("studio") or "").strip()
+        raw_val = (
+            filters.get("genre")
+            or request.args.get("genre")
+            or filters.get("studio")
+            or request.args.get("studio")
+            or ""
+        ).strip()
         m = _AL_ID_RE.match(raw_val)
         if not m:
             return await respond_with({"metas": []})
@@ -563,7 +571,13 @@ async def handle_show_page_catalog(user: dict, user_id: str, catalog_type: str, 
     elif catalog_id == "anisync_person":
         if catalog_type != "anime":
             return await respond_with({"metas": []})
-        raw_val = (filters.get("person") or request.args.get("person") or "").strip()
+        raw_val = (
+            filters.get("genre")
+            or request.args.get("genre")
+            or filters.get("person")
+            or request.args.get("person")
+            or ""
+        ).strip()
         m = _PERSON_ID_RE.match(raw_val)
         if not m:
             return await respond_with({"metas": []})

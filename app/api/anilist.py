@@ -61,14 +61,19 @@ query ($mediaId: Int) {
       status
       score
       repeat
+      startedAt {
+        year
+        month
+        day
+      }
     }
   }
 }
 """
 
 SAVE_MUTATION = """
-mutation ($mediaId: Int, $progress: Int, $status: MediaListStatus, $repeat: Int) {
-  SaveMediaListEntry(mediaId: $mediaId, progress: $progress, status: $status, repeat: $repeat) {
+mutation ($mediaId: Int, $progress: Int, $status: MediaListStatus, $repeat: Int, $startedAt: FuzzyDateInput) {
+  SaveMediaListEntry(mediaId: $mediaId, progress: $progress, status: $status, repeat: $repeat, startedAt: $startedAt) {
     id
     status
     progress
@@ -221,10 +226,13 @@ async def save_entry(
     status: str,
     repeat: int | None = None,
     timeout: float = SCROBBLE_TIMEOUT,
+    started_at: dict | None = None,
 ) -> dict:
     variables = {"mediaId": anilist_id, "progress": progress, "status": status}
     if repeat is not None:
         variables["repeat"] = repeat
+    if started_at is not None:
+        variables["startedAt"] = started_at
     data = await _gql(
         token,
         SAVE_MUTATION,

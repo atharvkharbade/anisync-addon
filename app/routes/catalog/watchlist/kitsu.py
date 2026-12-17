@@ -177,7 +177,23 @@ async def handle_kitsu_catalog(user, user_id, catalog_type, catalog_id, filters,
 
     metas = []
     filter_before_paging = favourites or is_catalog_dubbed_enabled(user, catalog_id)
-    for entry in entries if filter_before_paging else entries[offset : offset + limit]:
+    target_entries = entries if filter_before_paging else entries[offset : offset + limit]
+    english_titles_map = {}
+    if title_lang == "english" and target_entries:
+        from app.lib.meta_providers import _schedule_bg
+        from app.services.english_titles import bg_warm_english_titles, read_english_titles_cache
+
+        entry_kids = [str(e["kitsu_id"]) for e in target_entries if e.get("kitsu_id")]
+        cached_eng = read_english_titles_cache(entry_kids)
+        english_titles_map = {k: v for k, v in cached_eng.items() if v}
+        missing_eng = [kid for kid in dict.fromkeys(entry_kids) if kid not in cached_eng]
+        if missing_eng:
+            try:
+                warm_batch = missing_eng[:50]
+                _schedule_bg(lambda: bg_warm_english_titles(warm_batch))
+            except (RuntimeError, Exception):
+                pass
+    for entry in target_entries:
         kitsu_id = entry["kitsu_id"]
         anime = entry["anime"]
         posters = anime.get("posterImage") or {}
@@ -193,7 +209,7 @@ async def handle_kitsu_catalog(user, user_id, catalog_type, catalog_id, filters,
             {
                 "id": f"kitsu:{kitsu_id}",
                 "type": "movie" if str(anime.get("subtype") or "").lower() == "movie" else "series",
-                "name": get_kitsu_title(anime, title_lang),
+                "name": get_kitsu_title(anime, title_lang, kitsu_id=kitsu_id, english_titles=english_titles_map),
                 "poster": poster or "",
                 "kitsu_id": kitsu_id,
                 "ageRating": anime.get("ageRating"),

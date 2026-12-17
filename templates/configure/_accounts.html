@@ -37,7 +37,7 @@
                     {% elif connected %}
                     <span class="as-account-status as-account-status--ok">
                         <i class="fa-solid fa-circle-check" aria-hidden="true"></i>
-                        Connected{% if username %} · {{ username }}{% endif %}
+                        {% if username %}<span class="as-status-word">Connected · </span>{{ username }}{% else %}Connected{% endif %}
                     </span>
                     {% else %}
                     <span class="as-account-status">Not connected</span>

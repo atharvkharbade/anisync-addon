@@ -208,6 +208,7 @@ def init_indexes():
         db.get_collection("tmdb_credits_cache").create_index("expires_at", expireAfterSeconds=0)
         db.get_collection("tmdb_person_search_cache").create_index("expires_at", expireAfterSeconds=0)
         db.get_collection("tmdb_images_cache").create_index("expires_at", expireAfterSeconds=0)
+        db.get_collection("english_title_cache").create_index("expires_at", expireAfterSeconds=0)
 
         db.get_collection("recommendations_cache").create_index("uid", unique=True)
         db.get_collection("recommendations_cache").create_index("expires_at", expireAfterSeconds=0)

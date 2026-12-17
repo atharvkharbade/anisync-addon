@@ -123,6 +123,60 @@ class PersistentAsyncClient(httpx.AsyncClient):
             _logger.exception("Failed to cleanly close shared connection pool")
 
 
+_PROXY_DOWN_ERRORS = (httpx.ProxyError, httpx.ConnectError, httpx.ConnectTimeout)
+_PROXY_COOLDOWN_SECONDS = 120.0
+_proxy_down_until: dict[str, float] = {}
+
+
+class ProxyFallbackTransport(httpx.AsyncBaseTransport):
+    """Send through the proxy; if the proxy can't be reached, send the same request directly.
+
+    Only connection-stage failures fall back, so the request never reached the service and a
+    resend is safe (single-use OAuth codes included). A dead proxy is skipped for a short while.
+    """
+
+    def __init__(self, proxy_url: str, *, proxy_limits: httpx.Limits, direct_limits: httpx.Limits):
+        self._proxy_url = proxy_url
+        self._proxy = httpx.AsyncHTTPTransport(proxy=proxy_url, limits=proxy_limits)
+        self._direct = httpx.AsyncHTTPTransport(limits=direct_limits)
+
+    @property
+    def _pool(self):
+        return self._proxy._pool
+
+    def _down(self, host: str | None = None) -> bool:
+        now = monotonic()
+        if _proxy_down_until.get(self._proxy_url, 0.0) > now:
+            return True
+        if host and _proxy_down_until.get((self._proxy_url, host), 0.0) > now:
+            return True
+        return False
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        resendable = isinstance(request.stream, httpx.ByteStream)
+        host = request.url.host
+        if resendable and self._down(host):
+            return await self._direct.handle_async_request(request)
+        try:
+            return await self._proxy.handle_async_request(request)
+        except _PROXY_DOWN_ERRORS as exc:
+            if not (resendable and getattr(Config, "PROXY_DIRECT_FALLBACK", True)):
+                raise
+            # ProxyError on CONNECT 502/503/504 can come from one dead origin; only scope it to that host.
+            key = (self._proxy_url, host) if isinstance(exc, httpx.ProxyError) else self._proxy_url
+            if not self._down(host):
+                _logger.warning(
+                    "Proxy for %s unreachable (%s); using the server IP for %.0fs",
+                    _service_name(host), type(exc).__name__, _PROXY_COOLDOWN_SECONDS,
+                )
+            _proxy_down_until[key] = monotonic() + _PROXY_COOLDOWN_SECONDS
+            return await self._direct.handle_async_request(request)
+
+    async def aclose(self) -> None:
+        await self._proxy.aclose()
+        await self._direct.aclose()
+
+
 def init_client():
     global _client
     if _client is None:
@@ -183,21 +237,21 @@ def init_client():
                     mounts[f"all://{domain}"] = httpx.AsyncHTTPTransport(limits=direct_limits)
                 else:
                     # Proxy transport: disable keepalive so rotating proxies change IP on every request
-                    mounts[f"all://{domain}"] = httpx.AsyncHTTPTransport(proxy=proxy_val, limits=proxy_limits)
+                    mounts[f"all://{domain}"] = ProxyFallbackTransport(proxy_val, proxy_limits=proxy_limits, direct_limits=direct_limits)
             elif global_proxy:
                 # Fallback to global proxy explicitly with rotating limits
-                mounts[f"all://{domain}"] = httpx.AsyncHTTPTransport(proxy=global_proxy, limits=proxy_limits)
+                mounts[f"all://{domain}"] = ProxyFallbackTransport(global_proxy, proxy_limits=proxy_limits, direct_limits=direct_limits)
 
         # General default fallback for all other domains
         if global_proxy:
-            mounts["all://"] = httpx.AsyncHTTPTransport(proxy=global_proxy, limits=proxy_limits)
+            mounts["all://"] = ProxyFallbackTransport(global_proxy, proxy_limits=proxy_limits, direct_limits=direct_limits)
 
         # Self-hosted Jikan stays direct even if PROXY_URL is set or host repeats in JIKAN_PUBLIC_URLS.
         custom_jikan_host = _url_host(getattr(Config, "CUSTOM_JIKAN_URL", ""))
         if custom_jikan_host:
             custom_proxy = (getattr(Config, "PROXY_JIKAN_CUSTOM", "") or "").strip()
             if custom_proxy and custom_proxy.lower() not in ("direct", "none"):
-                mounts[f"all://{custom_jikan_host}"] = httpx.AsyncHTTPTransport(proxy=custom_proxy, limits=proxy_limits)
+                mounts[f"all://{custom_jikan_host}"] = ProxyFallbackTransport(custom_proxy, proxy_limits=proxy_limits, direct_limits=direct_limits)
             else:
                 mounts[f"all://{custom_jikan_host}"] = httpx.AsyncHTTPTransport(limits=direct_limits)
 

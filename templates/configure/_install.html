@@ -26,7 +26,7 @@
         {% if stremio_ready %}
         <span class="as-account-status as-account-status--ok">
             <i class="fa-solid fa-circle-check" aria-hidden="true"></i>
-            Connected{% if stremio_grant.profile_name %} · {{ stremio_grant.profile_name }}{% endif %}
+            {% if stremio_grant.profile_name %}<span class="as-status-word">Connected · </span>{{ stremio_grant.profile_name }}{% else %}Connected{% endif %}
         </span>
         {% elif stremio_grant and stremio_grant.expired %}
         <span class="as-account-status as-account-status--warn">
@@ -67,7 +67,7 @@
         {% if nuvio_ready %}
         <span class="as-account-status as-account-status--ok">
             <i class="fa-solid fa-circle-check" aria-hidden="true"></i>
-            Connected{% if nuvio_grant.profile_name %} · {{ nuvio_grant.profile_name }}{% endif %}
+            {% if nuvio_grant.profile_name %}<span class="as-status-word">Connected · </span>{{ nuvio_grant.profile_name }}{% else %}Connected{% endif %}
         </span>
         {% elif nuvio_grant and nuvio_grant.expired %}
         <span class="as-account-status as-account-status--warn">

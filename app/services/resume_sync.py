@@ -175,14 +175,14 @@ async def _load_kitsu_show_meta(kitsu_id: str, user: dict) -> tuple[str, str | N
     return str(title)[:300], poster
 
 
+RETRYABLE_ERRORS = (httpx.HTTPError, TimeoutError, nuvio.NuvioError, stremio.StremioError, RenewalUnavailable)
+
+
 async def _stremio_with_key(grant: dict, operation):
     try:
         return await operation(grant["auth_key"])
     except stremio.InvalidKey as err:
-        try:
-            new_key = await renew_stremio_session(grant)
-        except RenewalUnavailable as renew_err:
-            raise _NonRetryableSkip("error:RenewalUnavailable") from renew_err
+        new_key = await renew_stremio_session(grant)
         if not new_key:
             raise _NonRetryableSkip("error:InvalidKey") from err
         try:
@@ -351,6 +351,8 @@ async def push_resume(job: dict) -> bool | None:
         return False
 
     parsed = ParsedId(**job["parsed"])
+    if parsed.season == 0:
+        return False
     ids = ResolvedIds(**job["ids"]) if "ids" in job else await resolve_ids(parsed)
     if not ids.kitsu_id:
         for p in enabled_providers:
@@ -364,7 +366,14 @@ async def push_resume(job: dict) -> bool | None:
     )
     season = parsed.season if parsed.season is not None else 1
     episode = parsed.episode
-    outcomes = dict(job.get("outcomes") or {})
+    prev_event_at = job.get("last_event_at")
+    if isinstance(prev_event_at, datetime) and _naive(event_at) > _naive(prev_event_at):
+        outcomes = {}
+        store.jobs.update_one(store.owned_job(job), {"$set": {"outcomes": {}, "last_event_at": _naive(event_at)}})
+    else:
+        outcomes = dict(job.get("outcomes") or {})
+        if prev_event_at is None:
+            store.jobs.update_one(store.owned_job(job), {"$set": {"last_event_at": _naive(event_at)}})
     needs_retry = False
 
     for provider in _PROVIDERS:
@@ -400,7 +409,7 @@ async def push_resume(job: dict) -> bool | None:
         except Exception as err:
             reason = f"error:{type(err).__name__}"
             _log(provider, uid, video, "skip", reason)
-            if isinstance(err, (httpx.HTTPError, TimeoutError, nuvio.NuvioError, stremio.StremioError)):
+            if isinstance(err, RETRYABLE_ERRORS):
                 needs_retry = True
                 outcomes[provider] = "retry"
             else:
@@ -569,7 +578,7 @@ async def clear_resume(job: dict) -> bool | None:
         except Exception as err:
             reason = f"error:{type(err).__name__}"
             _log(provider, uid, video, "skip", reason)
-            if isinstance(err, (httpx.HTTPError, TimeoutError, nuvio.NuvioError, stremio.StremioError)):
+            if isinstance(err, RETRYABLE_ERRORS):
                 needs_retry = True
                 outcomes[provider] = "retry"
             else:

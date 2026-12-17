@@ -31,12 +31,13 @@ def format_combined_page_metas(
     Transforms paged combined watchlist items into Stremio meta objects,
     resolving localized titles, poster artwork, episode badges, and metadata fields.
     """
+    from app.routes.catalog.formatting import prefetch_simkl_cache_titles
+    from app.routes.catalog.sorting.preferences import resolve_title_lang
+
     metas = []
-    title_lang = user.get("title_language", "english")
+    title_lang = resolve_title_lang(user)
     sort_by_new_ep = user.get("sort_by_new_episodes", False)
     enable_new_ep_badge = new_episode_badge_enabled(user)
-
-    from app.routes.catalog.formatting import prefetch_simkl_cache_titles
 
     simkl_shows = [
         it["simkl_item"].get("show") or it["simkl_item"].get("anime") or it["simkl_item"]
@@ -44,6 +45,27 @@ def format_combined_page_metas(
         if it.get("simkl_item") and isinstance(it["simkl_item"], dict)
     ]
     prefetched_simkl_titles = prefetch_simkl_cache_titles(simkl_shows, title_lang)
+    prefetched_english_titles = {}
+    if title_lang == "english":
+        from app.lib.meta_providers import _schedule_bg
+        from app.services.english_titles import bg_warm_english_titles, read_english_titles_cache
+
+        k_ids = [
+            str(it.get("kitsu_id") or (it.get("kitsu_item") or {}).get("id") or "")
+            for it in paged_items
+            if isinstance(it, dict) and it.get("kitsu_item")
+        ]
+        k_ids = [kid for kid in k_ids if kid]
+        if k_ids:
+            cached_eng = read_english_titles_cache(k_ids)
+            prefetched_english_titles = {k: v for k, v in cached_eng.items() if v}
+            missing_eng = [kid for kid in dict.fromkeys(k_ids) if kid not in cached_eng]
+            if missing_eng:
+                try:
+                    warm_batch = missing_eng[:50]
+                    _schedule_bg(lambda: bg_warm_english_titles(warm_batch))
+                except (RuntimeError, Exception):
+                    pass
 
     for item in paged_items:
         try:
@@ -111,7 +133,13 @@ def format_combined_page_metas(
 
             if kitsu_item:
                 if name == "Unknown" or not name:
-                    name = get_kitsu_title(kitsu_anime, title_lang)
+                    item_kitsu_id = item.get("kitsu_id") or kitsu_item.get("id")
+                    name = get_kitsu_title(
+                        kitsu_anime,
+                        title_lang,
+                        kitsu_id=item_kitsu_id,
+                        english_titles=prefetched_english_titles,
+                    )
                 if not poster:
                     posters = kitsu_anime.get("posterImage") or {}
                     poster = stable_image(posters, "large", "original", "medium", "small")

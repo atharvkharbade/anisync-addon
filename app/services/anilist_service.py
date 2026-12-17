@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from enum import Enum
 
 from app.api import anilist as al_api
@@ -108,10 +109,24 @@ async def sync_anilist_result(
         else:
             new_status = "CURRENT"
 
+    send_started_at = None
+    started_at = list_entry.get("startedAt") if isinstance(list_entry, dict) else None
+    if (
+        new_status == "COMPLETED"
+        and not is_rewatching
+        and progress == 0
+        and not (isinstance(started_at, dict) and started_at.get("year"))
+    ):
+        today = datetime.now(UTC).date()
+        send_started_at = {"year": today.year, "month": today.month, "day": today.day}
+
     try:
         if before_write:
             before_write(token)
-        await al_api.save_entry(token, int(anilist_id), episode, new_status, repeat=send_repeat)
+        save_kwargs = {"repeat": send_repeat}
+        if send_started_at is not None:
+            save_kwargs["started_at"] = send_started_at
+        await al_api.save_entry(token, int(anilist_id), episode, new_status, **save_kwargs)
         logger.debug("AniList updated: id=%s ep=%d status=%s repeat=%s", anilist_id, episode, new_status, send_repeat)
         if user.get("anilist_consecutive_auth_errors", 0) > 0:
             reset_anilist_error_counter(user.get("uid"))

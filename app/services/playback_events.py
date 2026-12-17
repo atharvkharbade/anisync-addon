@@ -61,7 +61,7 @@ def accept_player(user, content_type, parsed, action, position, duration):
         if reaches(played["current_time"], played["duration"], played["threshold"]):
             job_ids.append(store.enqueue(uid, video, played["generation"], "stop", consent, now=now, **data))
     store.cancel_fallback(uid, video, consent)
-    if content_type != "movie":
+    if content_type != "movie" and parsed.season != 0:
         due_at = now + timedelta(minutes=5)
         if action == "start":
             store.bump_resume(uid, video, consent, due_at)
@@ -309,7 +309,11 @@ async def process_job(job):
     if kind in ("resume", "resume_clear"):
         from app.services import resume_sync
 
-        retry = await (resume_sync.push_resume(job) if kind == "resume" else resume_sync.clear_resume(job))
+        try:
+            retry = await (resume_sync.push_resume(job) if kind == "resume" else resume_sync.clear_resume(job))
+        except Exception as error:
+            _logger.warning("Resume sync job (%s) failed: %s", kind, type(error).__name__)
+            retry = isinstance(error, resume_sync.RETRYABLE_ERRORS)
         if retry is not None:
             # Keep each app's result so a retry only redoes the app that failed.
             current = store.jobs.find_one({"_id": job["_id"]}, {"outcomes": 1}) or {}

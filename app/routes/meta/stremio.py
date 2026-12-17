@@ -28,6 +28,7 @@ _RE_YEAR = re.compile(r"^(\d{4})$")
 _RE_YEAR_MONTH = re.compile(r"^(\d{4})[-/](\d{1,2})$")
 _RE_YMD = re.compile(r"^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$")
 _RE_ISO_MS_Z = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+Z$")
+_RE_IMDB_ID = re.compile(r"^tt\d{5,12}$")
 
 
 def _normalize_iso_released(val) -> str | None:
@@ -514,6 +515,8 @@ def map_kitsu_to_stremio(
     show_page_links: bool = False,
     transport_url: str | None = None,
     tvdb_title_plan: dict | None = None,
+    tmdb_logos: list[dict] | None = None,
+    english_title: str | None = None,
 ) -> dict:
     data = kitsu_data.get("data", {})
     if not data:
@@ -528,9 +531,12 @@ def map_kitsu_to_stremio(
     titles = attributes.get("titles", {})
     subtype = (attributes.get("subtype") or "tv").lower()
     anizp_episodes = anizp_data.get("episodes", {}) if anizp_data else {}
+    from app.services.english_titles import tidy_english_title
+
+    english_title = tidy_english_title(english_title)
 
     if title_language == "english":
-        title = titles.get("en") or titles.get("en_us") or attributes.get("canonicalTitle") or titles.get("en_jp") or "Unknown Title"
+        title = english_title or titles.get("en") or titles.get("en_us") or attributes.get("canonicalTitle") or titles.get("en_jp") or "Unknown Title"
     elif title_language == "romaji":
         title = titles.get("en_jp") or attributes.get("canonicalTitle") or titles.get("en") or "Unknown Title"
     elif title_language == "japanese":
@@ -599,11 +605,18 @@ def map_kitsu_to_stremio(
 
     imdb_id = clean_imdb_id(anizp_data.get("mappings", {}).get("imdb_id") if anizp_data else None)
 
-    logo = anizp_logo
-    if not logo and cinemeta_data:
-        logo = cinemeta_data.get("logo")
-    if not logo and imdb_id:
-        logo = f"https://images.metahub.space/logo/medium/{imdb_id}/img"
+    from app.services.tmdb_images import resolve_logo_url
+
+    metahub_logo = f"https://images.metahub.space/logo/medium/{imdb_id}/img" if imdb_id else None
+    cinemeta_logo = cinemeta_data.get("logo") if cinemeta_data else None
+    logo = resolve_logo_url(
+        tmdb_logos,
+        title_language=title_language,
+        metadata_language=metadata_language,
+        anizp_logo=anizp_logo,
+        cinemeta_logo=cinemeta_logo,
+        metahub_logo=metahub_logo,
+    )
 
     average_rating = attributes.get("averageRating")
     rating = str(round(float(average_rating) / 10.0, 1)) if average_rating else None
@@ -682,7 +695,16 @@ def map_kitsu_to_stremio(
             except ValueError:
                 pass
 
+        anizp_ep_count = anizp_data.get("episodeCount") if isinstance(anizp_data, dict) else None
         total_ep = max(kitsu_ep_count, max_kitsu_ep, max_anizp_ep)
+        if (
+            type(kitsu_ep_count) is int
+            and kitsu_ep_count > 0
+            and type(anizp_ep_count) is int
+            and anizp_ep_count == kitsu_ep_count
+            and anime_status == "finished"
+        ):
+            total_ep = min(total_ep, kitsu_ep_count)
         if total_ep == 0:
             total_ep = canonical_total_episodes if (canonical_total_episodes and canonical_total_episodes > 0) else 12
         elif canonical_total_episodes and canonical_total_episodes > 0:
@@ -958,6 +980,7 @@ def map_kitsu_to_stremio(
                 episodes_provider,
                 title_language,
             )
+            ep_title = tidy_english_title(ep_title) or ep_title
             # Last-resort TVDB text only fills blanks; Kitsu/ani.zip titles always win once they exist.
             if planned_tvdb and norm_lang == "eng":
                 tvdb_name = (tvdb_ep.get("name") or "").strip()
@@ -1042,7 +1065,7 @@ def map_kitsu_to_stremio(
             return {
                 "name": name,
                 "category": category,
-                "url": f"stremio:///discover/{enc_manifest}/anime/anisync_person?person={urllib.parse.quote(link_id, safe='')}",
+                "url": f"stremio:///discover/{enc_manifest}/anime/anisync_person?genre={urllib.parse.quote(link_id, safe='')}",
             }
         return _search_link(name, category)
 
@@ -1070,7 +1093,7 @@ def map_kitsu_to_stremio(
                 links.append({
                     "name": studio["name"],
                     "category": "Studios",
-                    "url": f"stremio:///discover/{enc_manifest}/anime/anisync_studio?studio={urllib.parse.quote(studio_val, safe='')}",
+                    "url": f"stremio:///discover/{enc_manifest}/anime/anisync_studio?genre={urllib.parse.quote(studio_val, safe='')}",
                 })
 
     if norm_cast == "cinemeta":
@@ -1140,6 +1163,8 @@ def map_kitsu_to_stremio(
         "genres": genres,
         "links": links,
     }
+    if meta_obj.get("type") == "movie" and imdb_id and _RE_IMDB_ID.match(imdb_id):
+        meta_obj["imdb_id"] = imdb_id
     if trailer_id:
         meta_obj["trailers"] = [{"source": trailer_id, "type": "Trailer"}]
         meta_obj["trailerStreams"] = [{"title": "Trailer", "ytId": trailer_id}]

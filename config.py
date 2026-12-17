@@ -66,6 +66,8 @@ class Config:
 
     # Proxy Support
     PROXY_URL = os.getenv("PROXY_URL", "")
+    # When a proxy can't be reached, resend the request from the server IP (set false to never go direct).
+    PROXY_DIRECT_FALLBACK = os.getenv("PROXY_DIRECT_FALLBACK", "true").strip().lower() not in ("0", "false", "no", "off")
     PROXY_ANILIST = os.getenv("PROXY_ANILIST", "")
     PROXY_MAL = os.getenv("PROXY_MAL", "")
     PROXY_SIMKL = os.getenv("PROXY_SIMKL", "")

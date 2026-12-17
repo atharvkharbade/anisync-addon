@@ -24,6 +24,9 @@ query ($id: Int, $idMal: Int) {
   Media(id: $id, idMal: $idMal, type: ANIME) {
     id
     status
+    title {
+      english
+    }
     genres
     coverImage {
       extraLarge
@@ -241,6 +244,7 @@ def _parse_anilist_media(media: dict) -> dict:
         "banner": (media.get("bannerImage") or "").strip(),
         # Episode number -> unix air time; dates airing episodes that ani.zip and Kitsu haven't caught up on.
         "aired": _airing_times(media.get("airingSchedule")),
+        "english_title": ((media.get("title") or {}).get("english") or "").strip(),
     }
 
 
@@ -370,6 +374,8 @@ async def get_mal_cast(mal_id: int | str | None, *, is_finished: bool = False) -
     from app.routes.meta.fetchers import _get_or_start_task
 
     async def _do_fetch() -> list[dict]:
+        if not jikan_api.get_jikan_endpoints():
+            return []
         try:
             rows = await jikan_api.get_anime_characters(mal_str, raise_on_error=True)
         except Exception as exc:

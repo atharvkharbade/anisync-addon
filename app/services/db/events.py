@@ -105,11 +105,12 @@ def enqueue_resume(uid, video, consent, *, due_at, event_at, parsed, content_typ
     on_insert = {
         "_id": key, "uid": uid, "video": video, "generation": token_hex(12),
         "kind": "resume", "consent": consent, "state": "pending",
-        "attempts": 0, "outcomes": {}, "created_at": now, "resume_key": resume_key,
+        "created_at": now, "resume_key": resume_key,
     }
     on_set = {
         "due_at": due_at, "event_at": event_at, "parsed": parsed,
         "content_type": content_type, "purge_at": now + 2 * DAY,
+        "attempts": 0, "outcomes": {}, "post_write_requeued": False,
     }
     try:
         jobs.update_one(

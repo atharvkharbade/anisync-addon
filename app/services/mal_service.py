@@ -60,9 +60,12 @@ def _watch_dates(
         start_date = list_status.get("start_date") or ""
         finish_date = list_status.get("finish_date") or ""
 
-    if not start_date and current_episode == 1:
+    watched_episodes = (list_status or {}).get("num_episodes_watched") or 0
+    is_finishing = total_episodes > 0 and current_episode >= total_episodes
+
+    if not start_date and (current_episode == 1 or (is_finishing and watched_episodes == 0)):
         start_date = today
-    if not finish_date and total_episodes > 0 and current_episode >= total_episodes:
+    if not finish_date and is_finishing:
         finish_date = today
 
     return start_date, finish_date

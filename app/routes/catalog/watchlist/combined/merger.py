@@ -196,9 +196,21 @@ def _merge_kitsu_items(combined_items, entries, kitsu_aliases):
         matches = set()
         for key in keys:
             alias_owners[key].add(kid)
-            for index in by_alias[key]:
-                group_owners[index].add(kid)
-                matches.add(index)
+            matches.update(by_alias[key])
+        aliases = kitsu_aliases.get(kid, {})
+        if _has_primary_agreement(aliases, [combined_items[index] for index in matches]):
+            # Simkl groups seasons under one show, so a row reached only through simkl_id may be
+            # another season. Once MAL/AniList agree, drop rows whose own MAL/AniList IDs differ.
+            matches = {
+                index for index in matches
+                if all(
+                    not aliases.get(field) or not combined_items[index].get(field)
+                    or combined_items[index][field] == aliases[field]
+                    for field in _PRIMARY_IDS
+                )
+            }
+        for index in matches:
+            group_owners[index].add(kid)
         linked[kid] = sorted(matches)
 
     removed = set()

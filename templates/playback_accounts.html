@@ -176,7 +176,7 @@
                     {% elif grant %}
                     <span class="as-account-status as-account-status--ok">
                         <i class="fa-solid fa-circle-check" aria-hidden="true"></i>
-                        Connected{% if grant.profile_name %} · {{ grant.profile_name }}{% endif %}
+                        {% if grant.profile_name %}<span class="as-status-word">Connected · </span>{{ grant.profile_name }}{% else %}Connected{% endif %}
                     </span>
                     {% else %}
                     <span class="as-account-status">Not connected</span>

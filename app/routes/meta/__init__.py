@@ -72,6 +72,21 @@ def _finish_keep_alive(task: asyncio.Future) -> None:
             pass
 
 
+async def anilist_english_title(kitsu_id, show_details) -> str | None:
+    """English show title from AniList: the details already fetched, else the cache catalog rows share.
+
+    AniZip's English titles are user-style labels for sequels ("gintama4", "Show (2026)") and are
+    never used. Makes no extra network call.
+    """
+    from app.services.english_titles import read_english_titles_cache, save_english_title
+
+    title = show_details.get("english_title") if isinstance(show_details, dict) else None
+    if title:
+        await asyncio.to_thread(save_english_title, kitsu_id, title)
+        return title
+    return (await asyncio.to_thread(read_english_titles_cache, [kitsu_id])).get(str(kitsu_id))
+
+
 @meta_bp.route("/meta/<string:meta_type>/<string:meta_id>.json")
 @rate_limit(limit=120, period_seconds=60)
 async def handle_root_meta(meta_type: str, meta_id: str):
@@ -150,6 +165,26 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
         kitsu_id = None
 
     if not kitsu_id:
+        if mal_id or anilist_id:
+            from .fallback import build_fallback_meta
+
+            try:
+                fallback = await _shielded(
+                    build_fallback_meta(
+                        meta_id,
+                        mal_id=mal_id,
+                        anilist_id=anilist_id,
+                        title_language=(user or {}).get("title_language", "english"),
+                        hide_adult=bool((user or {}).get("hide_nsfw", True)),
+                    ),
+                    _budget(2.5),
+                )
+            except TimeoutError:
+                logger.warning("Timed out building fallback meta for meta_id=%s", meta_id)
+                fallback = None
+            if fallback:
+                # Short cache: once Kitsu adds the title, the full page takes over.
+                return await respond_with({"meta": fallback}, max_age=3600, stale_while_revalidate=3600)
         logger.warning("Could not map meta_id=%s to Kitsu ID", meta_id)
         return await respond_with({"meta": {}})
 
@@ -535,6 +570,42 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
         )
         episode_schedule = await asyncio.to_thread(get_episode_schedule, mal_id) if schedule_eligible else []
 
+        from app.services.tmdb_credits import tmdb_ref as _tmdb_ref
+        from app.services.tmdb_images import (
+            bg_warm_tmdb_images,
+            has_credentials as tmdb_images_has_credentials,
+            read_tmdb_logos_cache,
+        )
+
+        tmdb_image_ref = None
+        if tmdb_images_has_credentials():
+            raw_tmdb = art_ids.get("tmdb_id") if art_ids else None
+            if raw_tmdb and str(raw_tmdb).strip().isdigit() and int(str(raw_tmdb).strip()) > 0:
+                tmdb_image_ref = f"{'movie' if is_movie else 'tv'}:{str(raw_tmdb).strip()}"
+            if not tmdb_image_ref:
+                tmdb_image_ref = await asyncio.to_thread(_tmdb_ref, kitsu_id, is_movie)
+            if not tmdb_image_ref and isinstance(anizp_data, dict):
+                az_map = anizp_data.get("mappings") or {}
+                if isinstance(az_map, dict):
+                    az_tmdb = str(az_map.get("themoviedb_id") or "").strip()
+                    az_type = str(az_map.get("type") or "").upper()
+                    if az_tmdb.isdigit() and int(az_tmdb) > 0 and not (is_movie and az_type == "TV"):
+                        tmdb_image_ref = f"{'movie' if is_movie else 'tv'}:{az_tmdb}"
+
+        tmdb_logos = None
+        if tmdb_image_ref:
+            cached_logos = await asyncio.to_thread(read_tmdb_logos_cache, [tmdb_image_ref])
+            if tmdb_image_ref in cached_logos:
+                tmdb_logos = cached_logos[tmdb_image_ref]
+            else:
+                from app.lib.meta_providers import _schedule_bg
+
+                _schedule_bg(lambda ref=tmdb_image_ref: bg_warm_tmdb_images([ref]))
+
+        english_title = (
+            await anilist_english_title(kitsu_id, show_details) if kitsu_id and title_lang == "english" else None
+        )
+
         # Offload CPU-bound mapping to worker threads
         run_loop = asyncio.get_running_loop()
         pending_episode_flags = set()
@@ -579,6 +650,8 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
             tvdb_posters=tvdb_posters,
             tvdb_episodes=tvdb_episodes,
             tvdb_title_plan=tvdb_title_plan,
+            tmdb_logos=tmdb_logos,
+            english_title=english_title,
         )
 
         # Apply user preferred Metadata Provider override (MAL / AniList with Kitsu fallback)
