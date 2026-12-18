@@ -45,7 +45,7 @@ from app.routes.catalog.watchlist import (
     handle_mal_catalog,
     handle_simkl_catalog,
 )
-from app.routes.install_access import NOTICE_CATALOG, reinstall_meta, resolve_install
+from app.routes.install_access import NOTICE_CATALOG, notice_metas, resolve_install
 from app.routes.utils import is_valid_user_id, rate_limit, respond_with
 
 # CRITICAL: Expose get_user and store_user for mock patches in tests (e.g. test_dubbed_catalogs)
@@ -103,15 +103,92 @@ async def handle_catalog(user_id: str, catalog_type: str, catalog_id: str, extra
     if not access:
         logger.warning("Catalog request: Unknown user")
         return await _empty_catalog(catalog_id)
-    if access.legacy and catalog_id == NOTICE_CATALOG["id"] and catalog_type == NOTICE_CATALOG["type"]:
+    if access.has_notice and catalog_id == NOTICE_CATALOG["id"] and catalog_type == NOTICE_CATALOG["type"]:
         skip = _parse_stremio_filters(extras).get("skip")
-        metas = [] if skip not in (None, "", 0, "0") else [reinstall_meta(notice_only=access.notice_only)]
+        metas = [] if skip not in (None, "", 0, "0") else notice_metas(access)
         response = await respond_with({"metas": metas})
         response.headers["Cache-Control"] = "no-store"
         return response
     if access.notice_only:
-        return await _empty_catalog(catalog_id)
+        return await _with_notices(await _empty_catalog(catalog_id), access, catalog_id, extras)
+    if access.has_notice:
+        return await _with_notices(
+            await _user_catalog(access, user_id, catalog_type, catalog_id, extras), access, catalog_id, extras,
+        )
+    return await _user_catalog(access, user_id, catalog_type, catalog_id, extras)
 
+
+_NOTICE_ROWS: dict[str, tuple[float, dict[str, bool]]] = {}
+NOTICE_ROW_COUNT = 2
+
+
+def _notice_rows(user: dict) -> dict[str, bool]:
+    """The user's first two rows (catalog id -> landscape?), from their saved order.
+
+    Most people never reorder after installing, so these are almost always the top rows
+    in the app too. Cached briefly: a Home screen loads every row at once.
+    """
+    import time
+
+    from app.routes.manifest.catalogs import SHOW_PAGE_CATALOG_IDS, filter_user_catalogs
+
+    uid = str(user.get("uid") or "")
+    now = time.monotonic()
+    cached = _NOTICE_ROWS.get(uid)
+    if cached and now - cached[0] < 60:
+        return cached[1]
+    rows = {}
+    for catalog in filter_user_catalogs(user):
+        if catalog.get("id") in ("anisync_search", *SHOW_PAGE_CATALOG_IDS):
+            continue
+        if any(extra.get("isRequired") for extra in catalog.get("extra") or [] if isinstance(extra, dict)):
+            continue
+        rows.setdefault(catalog["id"], catalog.get("posterShape") == "landscape")
+        if len(rows) >= NOTICE_ROW_COUNT:
+            break
+    if len(_NOTICE_ROWS) > 5000:
+        _NOTICE_ROWS.clear()
+    _NOTICE_ROWS[uid] = (now, rows)
+    return rows
+
+
+async def _with_notices(response, access, catalog_id: str, extras: str):
+    """Put the notice poster first in the first page of the user's top two rows.
+
+    Stremio keeps the catalog list from install day, so an old install never sees a new notice
+    row. Its existing rows still load from here, so the notice goes in front of them. A cut-off
+    install has nothing else to show, so every row gets it.
+    """
+    if _parse_stremio_filters(extras).get("skip") not in (None, "", 0, "0"):
+        return response
+    if access.notice_only:
+        landscape = False
+    else:
+        try:
+            rows = _notice_rows(access.user)
+        except Exception as error:
+            logger.warning("Could not pick notice rows: %s", type(error).__name__)
+            return response
+        if catalog_id not in rows:
+            return response
+        landscape = rows[catalog_id]
+    try:
+        body = await response.get_json()
+    except Exception:
+        return response
+    if not isinstance(body, dict) or not isinstance(body.get("metas"), list):
+        return response
+    notices = notice_metas(access, landscape=landscape)
+    shown = {meta.get("id") for meta in notices}
+    body["metas"] = [*notices, *(meta for meta in body["metas"] if meta.get("id") not in shown)]
+    updated = await respond_with(body)
+    updated.status_code = response.status_code
+    # Gone as soon as the user reinstalls, so the app must not keep this page.
+    updated.headers["Cache-Control"] = "no-store"
+    return updated
+
+
+async def _user_catalog(access, user_id: str, catalog_type: str, catalog_id: str, extras: str):
     user = access.user
     canonical_uid = user.get("uid") or user_id
 

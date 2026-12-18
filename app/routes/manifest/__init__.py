@@ -1,6 +1,6 @@
 from quart import Blueprint
 
-from app.routes.install_access import add_reinstall_notice, resolve_install
+from app.routes.install_access import add_notices, resolve_install
 from app.routes.utils import is_valid_user_id, rate_limit, respond_with
 
 from .assets import (
@@ -83,11 +83,9 @@ async def user_manifest(user_id: str):
         return resp
 
     if access.notice_only:
-        manifest_data = add_reinstall_notice(MANIFEST, notice_only=True)
+        manifest_data = add_notices(MANIFEST, access)
     else:
-        manifest_data = build_user_manifest(user_id, access.user)
-        if access.legacy:
-            manifest_data = add_reinstall_notice(manifest_data, notice_only=False)
+        manifest_data = add_notices(build_user_manifest(user_id, access.user), access)
     resp = await respond_with(manifest_data)
     resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     resp.headers["Pragma"] = "no-cache"

@@ -25,9 +25,21 @@ INSTALL_DELIVERY_LABELS = {
     "failed": "Update failed. Reinstall with the new link.",
 }
 
-REINSTALL_SUMMARY = "Action needed: reinstall AniSync from your settings page — this install link will stop working soon."
+REINSTALL_SUMMARY = "Action needed: your AniSync addon is outdated. Reinstall it from the configuration page."
 REINSTALL_TITLE = "Reinstall AniSync"
-REINSTALL_DETAIL = "This install uses an old link. Sign in to your settings and install AniSync again."
-REINSTALL_CUTOFF_DETAIL = "This install link has expired. Sign in to your settings and install AniSync again."
-REINSTALL_SETTINGS = "Open settings"
+REINSTALL_CUTOFF_SUMMARY = "Your AniSync addon has stopped working. Reinstall it from the configuration page."
+_REINSTALL_AFTER = (
+    "Open the configuration page and install AniSync again. Your configuration and trackers stay the same.\n\n"
+    "This notice disappears as soon as you reinstall. If the old AniSync is still listed in your addons, remove it."
+)
+REINSTALL_DETAIL = "Your current addon is outdated and will stop working soon. " + _REINSTALL_AFTER
+REINSTALL_CUTOFF_DETAIL = "Your current addon has stopped working. " + _REINSTALL_AFTER
+REINSTALL_SETTINGS = "Configure AniSync"
+DOMAIN_TITLE = "AniSync has moved"
+DOMAIN_SUMMARY = "AniSync has moved to {host}. Reinstall it from the new site."
+DOMAIN_DETAIL = (
+    "AniSync has moved to {host}. Open the configuration page and install AniSync from the new site. "
+    "Your configuration and trackers stay the same.\n\n"
+    "This notice disappears as soon as you install from {host}. If the old AniSync is still listed in your addons, remove it."
+)
 REINSTALL_CATEGORY = "AniSync"

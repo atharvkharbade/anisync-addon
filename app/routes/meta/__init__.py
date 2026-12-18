@@ -10,7 +10,7 @@ from app.lib.episode_release import as_utc
 from app.lib.id_resolver import resolve, resolve_anilist_to_kitsu, resolve_mal_to_kitsu, resolve_simkl_to_kitsu
 from app.lib.log import get_logger
 from app.lib.meta_providers import get_effective_meta_providers
-from app.routes.install_access import NOTICE_CATALOG, NOTICE_ID, reinstall_meta, resolve_install
+from app.routes.install_access import is_notice_id, notice_meta, resolve_install
 from app.routes.utils import is_valid_user_id, rate_limit, respond_with
 from app.services.animeschedule import get_episode_schedule
 from app.services.episode_skip import skip_options
@@ -110,8 +110,8 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
         logger.warning("Meta request: Unknown user")
         return await respond_with({"meta": {}})
 
-    if access.legacy and meta_id == NOTICE_ID and meta_type == NOTICE_CATALOG["type"]:
-        response = await respond_with({"meta": reinstall_meta(notice_only=access.notice_only)})
+    if access.has_notice and is_notice_id(meta_id):
+        response = await respond_with({"meta": notice_meta(access, meta_id) or {}})
         response.headers["Cache-Control"] = "no-store"
         return response
     if access.notice_only:

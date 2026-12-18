@@ -7,8 +7,12 @@ from pymongo.errors import DuplicateKeyError
 from app.lib.legacy_uid import legacy_uid_ref
 from app.lib.log import get_logger, user_id_var
 from app.lib.notices import (
+    DOMAIN_DETAIL,
+    DOMAIN_SUMMARY,
+    DOMAIN_TITLE,
     REINSTALL_CATEGORY,
     REINSTALL_CUTOFF_DETAIL,
+    REINSTALL_CUTOFF_SUMMARY,
     REINSTALL_DETAIL,
     REINSTALL_SETTINGS,
     REINSTALL_SUMMARY,
@@ -21,9 +25,15 @@ from app.services.db.users import legacy_uid_allowed, lookup_user_key
 from config import Config
 
 logger = get_logger("http")
-NOTICE_ID = "anisync:notice:reinstall"
+# Old installs keep the manifest from install day and only open details for IDs starting with
+# kitsu/mal/anilist/simkl, so notice IDs use the kitsu prefix (real Kitsu IDs are numeric).
+NOTICE_ID = "kitsu:anisync-notice-reinstall"
+DOMAIN_NOTICE_ID = "kitsu:anisync-notice-domain"
 NOTICE_PREFIX = "anisync:notice:"
+NOTICE_ID_PREFIX = "kitsu:anisync-notice-"
+_OLD_NOTICE_IDS = {"anisync:notice:reinstall": NOTICE_ID, "anisync:notice:domain": DOMAIN_NOTICE_ID}
 NOTICE_CATALOG = {"type": "series", "id": "anisync_reinstall", "name": REINSTALL_TITLE}
+POSTER_VERSION = "3"
 LEGACY_OBSERVATIONS = "legacy_uid_observations"
 
 
@@ -32,6 +42,22 @@ class InstallAccess:
     user: dict
     legacy: bool = False
     notice_only: bool = False
+    # The app calls AniSync through an old domain (proxied, not redirected).
+    old_domain: bool = False
+
+    @property
+    def has_notice(self) -> bool:
+        return self.legacy or self.old_domain
+
+
+def on_old_domain() -> bool:
+    """Whether this addon request came in through one of the old AniSync domains."""
+    from quart import has_request_context, request
+
+    if not has_request_context() or not Config.ADDON_LEGACY_HOSTS:
+        return False
+    host = (request.host or "").split(":")[0].strip().lower().rstrip(".")
+    return bool(host) and host in {h.split(":")[0].strip().lower().rstrip(".") for h in Config.ADDON_LEGACY_HOSTS}
 
 
 def _observe_legacy_uid(uid: str, now: datetime) -> None:
@@ -59,8 +85,9 @@ def resolve_install(key: str) -> InstallAccess | None:
     user, lookup = lookup_user_key(key)
     if not user:
         return None
+    old_domain = on_old_domain()
     if lookup == "token":
-        return InstallAccess(user)
+        return InstallAccess(user, old_domain=old_domain)
     if not legacy_uid_allowed(user, lookup):
         return None
     if lookup == "prefixed_uid" and db.get_collection(RETIRED_LEGACY_INSTALL_KEYS).find_one(
@@ -71,35 +98,92 @@ def resolve_install(key: str) -> InstallAccess | None:
     now = datetime.now(UTC)
     _observe_legacy_uid(str(user["uid"]), now)
     cutoff = Config.LEGACY_UID_CUTOFF
-    return InstallAccess(user, legacy=True, notice_only=cutoff is not None and now.date() >= cutoff)
+    return InstallAccess(user, legacy=True, notice_only=cutoff is not None and now.date() >= cutoff, old_domain=old_domain)
 
 
-def reinstall_meta(*, notice_only: bool) -> dict:
+def _site() -> tuple[str, str]:
     base = f"{Config.PROTOCOL}://{Config.REDIRECT_URL}"
-    settings = f"{base}/configure"
+    return base, f"{base}/configure"
+
+
+def _poster(name: str, landscape: bool) -> dict:
+    base, _ = _site()
+    portrait = f"{base}/assets/{name}_poster.jpg?v={POSTER_VERSION}"
+    wide = f"{base}/assets/{name}_landscape.jpg?v={POSTER_VERSION}"
+    return {"poster": wide if landscape else portrait, "posterShape": "landscape" if landscape else "poster",
+            "background": wide}
+
+
+def reinstall_meta(*, notice_only: bool, landscape: bool = False) -> dict:
+    _, configure = _site()
     detail = REINSTALL_CUTOFF_DETAIL if notice_only else REINSTALL_DETAIL
     return {
         "id": NOTICE_ID, "type": NOTICE_CATALOG["type"], "name": REINSTALL_TITLE,
-        # A portrait card that says what to do; the square logo was cropped and read like a normal show.
-        "poster": f"{base}/assets/reinstall_poster.png", "posterShape": "poster",
-        "description": f"{detail}\n\n{settings}",
-        "links": [{"name": REINSTALL_SETTINGS, "category": REINSTALL_CATEGORY, "url": settings}],
+        **_poster("reinstall", landscape),
+        "description": f"{detail}\n\n{configure}",
+        "links": [{"name": REINSTALL_SETTINGS, "category": REINSTALL_CATEGORY, "url": configure}],
         "videos": [],
     }
 
 
-def add_reinstall_notice(manifest: dict, *, notice_only: bool) -> dict:
-    # Copy shared manifest containers before adding legacy-only data.
-    description = REINSTALL_CUTOFF_DETAIL if notice_only else REINSTALL_SUMMARY
-    if manifest["description"] and not notice_only:
-        description += f"\n{manifest['description']}"
-    if notice_only:
-        return {
-            **manifest, "description": description, "catalogs": [NOTICE_CATALOG.copy()],
-            "resources": ["catalog", "meta"], "idPrefixes": [NOTICE_PREFIX],
-        }
+def domain_meta(*, landscape: bool = False) -> dict:
+    _, configure = _site()
+    host = Config.REDIRECT_URL
     return {
-        **manifest, "description": description, "catalogs": [NOTICE_CATALOG.copy(), *manifest["catalogs"]],
-        "resources": [*manifest["resources"], *(name for name in ("catalog", "meta") if name not in manifest["resources"])],
-        "idPrefixes": [*manifest["idPrefixes"], NOTICE_PREFIX],
+        "id": DOMAIN_NOTICE_ID, "type": NOTICE_CATALOG["type"], "name": DOMAIN_TITLE,
+        **_poster("domain", landscape),
+        "description": f"{DOMAIN_DETAIL.format(host=host)}\n\n{configure}",
+        "links": [{"name": REINSTALL_SETTINGS, "category": REINSTALL_CATEGORY, "url": configure}],
+        "videos": [],
     }
+
+
+def notice_metas(access: InstallAccess, *, landscape: bool = False) -> list[dict]:
+    """The notices this install should show, most urgent first."""
+    metas = []
+    if access.legacy:
+        metas.append(reinstall_meta(notice_only=access.notice_only, landscape=landscape))
+    if access.old_domain:
+        metas.append(domain_meta(landscape=landscape))
+    return metas
+
+
+def is_notice_id(meta_id: str) -> bool:
+    return meta_id in (NOTICE_ID, DOMAIN_NOTICE_ID) or meta_id in _OLD_NOTICE_IDS
+
+
+def notice_meta(access: InstallAccess, meta_id: str) -> dict | None:
+    wanted = _OLD_NOTICE_IDS.get(meta_id, meta_id)
+    meta = next((meta for meta in notice_metas(access) if meta["id"] == wanted), None)
+    return {**meta, "id": meta_id} if meta else None
+
+
+def add_notices(manifest: dict, access: InstallAccess) -> dict:
+    """Mention the notice in the description; the poster itself leads the top rows.
+
+    Only a cut-off old link, which has nothing else to show, gets a notice row of its own.
+    """
+    if not access.has_notice:
+        return manifest
+    if access.legacy:
+        summary = REINSTALL_CUTOFF_SUMMARY if access.notice_only else REINSTALL_SUMMARY
+    else:
+        summary = DOMAIN_SUMMARY.format(host=Config.REDIRECT_URL)
+    if access.notice_only:
+        catalog = {**NOTICE_CATALOG, "name": REINSTALL_TITLE if access.legacy else DOMAIN_TITLE}
+        return {
+            **manifest, "description": summary, "catalogs": [catalog],
+            "resources": ["catalog", "meta"], "idPrefixes": [NOTICE_ID_PREFIX, NOTICE_PREFIX],
+        }
+    description = summary + (f"\n{manifest['description']}" if manifest["description"] else "")
+    prefixes = [*manifest["idPrefixes"], *(p for p in (NOTICE_ID_PREFIX,) if p not in manifest["idPrefixes"])]
+    return {
+        **manifest, "description": description,
+        "resources": [*manifest["resources"], *(name for name in ("meta",) if name not in manifest["resources"])],
+        "idPrefixes": prefixes,
+    }
+
+
+def add_reinstall_notice(manifest: dict, *, notice_only: bool) -> dict:
+    """Old-link notice only; kept for callers without a request."""
+    return add_notices(manifest, InstallAccess({}, legacy=True, notice_only=notice_only))
