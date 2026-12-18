@@ -1,4 +1,4 @@
-"""Nuvio's Supabase-compatible public API and the isolated addon insert."""
+"""Nuvio profile, playback and addon operations."""
 import asyncio
 import json
 from base64 import urlsafe_b64decode
@@ -215,18 +215,29 @@ def select_profile(profiles: list[Profile], index: int, record_id: str | None = 
 
 async def addon_rows(token: str, account_id: str, profile_index: int) -> list[dict]:
     rows = await _request("GET", "/rest/v1/addons", token=token, params={
-        "select": "id,url,sort_order", "user_id": f"eq.{account_id}", "profile_id": f"eq.{profile_index}",
+        "select": "id,url,sort_order,name,enabled", "user_id": f"eq.{account_id}", "profile_id": f"eq.{profile_index}",
     })
     if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
         raise NuvioError()
     return rows
 
 
-async def insert_addon(token: str, account_id: str, profile_index: int, manifest: str, sort_order: int) -> None:
-    # Unverified and outside Nuvio's documented API: direct insert policy, duplicate handling and native sync retention.
+async def remove_addon(token: str, account_id: str, profile_index: int, row: dict) -> None:
+    # Scope the delete to the previously verified row and profile. Require proof
+    # of deletion because a policy-filtered request can succeed with no changes.
+    deleted = await _request("DELETE", "/rest/v1/addons", token=token, params={
+        "select": "id", "user_id": f"eq.{account_id}", "profile_id": f"eq.{profile_index}",
+        "id": f"eq.{row['id']}", "sort_order": f"eq.{row['sort_order']}",
+    }, headers={"Prefer": "return=representation"})
+    if deleted != [{"id": row["id"]}]:
+        raise NuvioError()
+
+
+async def insert_addon(token: str, account_id: str, profile_index: int, manifest: str, sort_order: int,
+                       *, name: str = "AniSync", enabled: bool = True) -> None:
     await _request("POST", "/rest/v1/addons", token=token, headers={"Prefer": "return=minimal"}, body={
         "user_id": account_id, "profile_id": profile_index, "url": manifest,
-        "name": "AniSync", "enabled": True, "sort_order": sort_order,
+        "name": name, "enabled": enabled, "sort_order": sort_order,
     })
 
 

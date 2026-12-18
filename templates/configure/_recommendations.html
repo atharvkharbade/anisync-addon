@@ -48,7 +48,7 @@
                 <div class="as-row as-field-row" id="rec-refresh-row">
                     <div class="as-field-label">
                         <strong>Refresh my rows</strong>
-                        <span class="as-row-help d-block">Get new shows for "Because you watched" and new themes for theme rows now.</span>
+                        <span class="as-row-help d-block">Get new shows and themes. When row names change, AniSync automatically reinstalls itself in linked profiles it can manage.</span>
                         <span class="as-row-help as-field-note d-block" id="rec-refresh-status" role="status" aria-live="polite"></span>
                     </div>
                     <div class="as-field-control">
@@ -95,9 +95,9 @@
                             <div id="gemini-provider-container" class="as-key-field {% if cur_ai_provider != 'gemini' %}d-none{% endif %}">
                                 <div class="gemini-input-wrapper position-relative">
                                     <label class="visually-hidden" for="gemini_api_key">Gemini API key</label>
-                                    <input type="password" id="gemini_api_key" name="gemini_api_key" class="gemini-input"
+                                    <input type="text" id="gemini_api_key" name="gemini_api_key" class="gemini-input as-secret-key"
                                         value="{{ user.get('gemini_api_key', '') }}"
-                                        placeholder="Gemini API key here" autocomplete="new-password">
+                                        placeholder="Gemini API key here" autocomplete="off" spellcheck="false" autocapitalize="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
                                     <button type="button" class="gemini-btn" id="toggle-gemini-visibility" aria-label="Toggle Gemini key visibility">
                                         <i class="fa-regular fa-eye" id="gemini-eye-icon"></i>
                                     </button>
@@ -133,9 +133,9 @@
                             <div id="deepseek-provider-container" class="as-key-field {% if cur_ai_provider != 'deepseek' %}d-none{% endif %}">
                                 <div class="gemini-input-wrapper position-relative">
                                     <label class="visually-hidden" for="deepseek_api_key">DeepSeek API key</label>
-                                    <input type="password" id="deepseek_api_key" name="deepseek_api_key" class="gemini-input"
+                                    <input type="text" id="deepseek_api_key" name="deepseek_api_key" class="gemini-input as-secret-key"
                                         value="{{ user.get('deepseek_api_key', '') }}"
-                                        placeholder="DeepSeek API key here" autocomplete="new-password">
+                                        placeholder="DeepSeek API key here" autocomplete="off" spellcheck="false" autocapitalize="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
                                     <button type="button" class="gemini-btn" id="toggle-deepseek-visibility" aria-label="Toggle DeepSeek key visibility">
                                         <i class="fa-regular fa-eye" id="deepseek-eye-icon"></i>
                                     </button>

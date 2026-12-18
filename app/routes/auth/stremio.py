@@ -9,7 +9,7 @@ from app.lib.log import get_logger
 from app.services.db.playback_grants import LinkConflict, account_lock, bind, db, exact_user, grants, identity_digest, private_hint, unlink
 from app.services.db.install_links import mark_install_delivered
 from app.services.db.write_leases import claim_write_lease, release_write_lease
-from app.services.stremio_catalog_push import install_to_collection, request_push, set_push_enabled
+from app.services.stremio_catalog_push import install_to_collection, request_push
 
 from .blueprint import auth_bp
 from .playback import (
@@ -284,27 +284,6 @@ async def disconnect_stremio():
         return connect_error(error)
 
 
-@auth_bp.post("/stremio/push-preference")
-async def stremio_push_preference():
-    try:
-        data = await payload()
-        uid = target_uid()
-        enabled = data.get("enabled")
-        if not uid or type(enabled) is not bool:
-            return response(400)
-        with account_lock(uid):
-            if target_uid() != uid:
-                return response(403)
-            grant = grants(PROVIDER).find_one({"_id": uid}, {"link_id": 1})
-            if not grant or not set_push_enabled(uid, enabled, grant["link_id"]):
-                return response(409)
-        if enabled:
-            request_push(uid)
-        return response(ok=True)
-    except Exception as error:
-        return connect_error(error)
-
-
 @auth_bp.post("/stremio/install")
 async def install_stremio():
     try:
@@ -321,10 +300,10 @@ async def install_stremio():
         if not grant.get("can_manage_addons"):
             return response(ok=False, result="no_permission", profile=grant.get("profile_name") or "Stremio")
         outcome = await install_to_collection(uid, user, grant)
-        if outcome in ("installed", "updated", "already_installed"):
+        if outcome in ("installed", "reinstalled"):
             mark_install_delivered(uid, PROVIDER)
         return response(
-            ok=outcome in ("installed", "updated", "already_installed"),
+            ok=outcome in ("installed", "reinstalled"),
             result=outcome,
             profile=grant.get("profile_name") or "Stremio",
         )

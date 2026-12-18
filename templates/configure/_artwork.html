@@ -37,9 +37,9 @@
                             <label for="rpdb_api_key" class="rec-label mb-2 small text-secondary">RPDB API Key</label>
                             <div class="gemini-input-wrapper position-relative">
                                 <i class="fa-solid fa-key gemini-icon"></i>
-                                <input type="password" id="rpdb_api_key" name="rpdb_api_key" class="gemini-input"
+                                <input type="text" id="rpdb_api_key" name="rpdb_api_key" class="gemini-input as-secret-key"
                                     value="{{ user.get('rpdb_api_key', '') }}"
-                                    placeholder="RPDB API key here" autocomplete="new-password">
+                                    placeholder="RPDB API key here" autocomplete="off" spellcheck="false" autocapitalize="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
                                 <button type="button" class="gemini-btn" id="toggle-rpdb-visibility" aria-label="Toggle RPDB key visibility">
                                     <i class="fa-regular fa-eye"></i>
                                 </button>
@@ -76,9 +76,9 @@
                             <label for="top_poster_key" class="rec-label mb-2 small text-secondary">TOP Posters API Key</label>
                             <div class="gemini-input-wrapper position-relative">
                                 <i class="fa-solid fa-key gemini-icon"></i>
-                                <input type="password" id="top_poster_key" name="top_poster_key" class="gemini-input"
+                                <input type="text" id="top_poster_key" name="top_poster_key" class="gemini-input as-secret-key"
                                     value="{{ user.get('top_poster_key', '') }}"
-                                    placeholder="TOP Posters API key here" autocomplete="new-password">
+                                    placeholder="TOP Posters API key here" autocomplete="off" spellcheck="false" autocapitalize="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
                                 <button type="button" class="gemini-btn" id="toggle-top-visibility" aria-label="Toggle TOP Posters key visibility">
                                     <i class="fa-regular fa-eye"></i>
                                 </button>
@@ -306,9 +306,9 @@
                     </label>
                     <div class="gemini-input-wrapper position-relative">
                         <i class="fa-solid fa-key gemini-icon"></i>
-                        <input type="password" id="fanart_personal_key" name="fanart_personal_key" class="gemini-input"
+                        <input type="text" id="fanart_personal_key" name="fanart_personal_key" class="gemini-input as-secret-key"
                             value="{{ user.get('fanart_personal_key', '') }}"
-                            placeholder="Fanart API key here" autocomplete="new-password">
+                            placeholder="Fanart API key here" autocomplete="off" spellcheck="false" autocapitalize="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
                         <button type="button" class="gemini-btn" id="toggle-fanart-visibility" aria-label="Toggle Fanart.tv key visibility">
                             <i class="fa-regular fa-eye"></i>
                         </button>

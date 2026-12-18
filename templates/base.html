@@ -291,6 +291,8 @@
                 okBtn.className = danger ? 'as-btn as-btn--danger' : 'as-btn as-btn--primary';
             }
             const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+            // Opened from inside another dialog (e.g. Manage Stremio): sit above it, not under it.
+            const parentModal = document.querySelector('.modal.show:not(#asConfirmModal)');
             return new Promise(resolve => {
                 let done = false;
                 let confirmed = false;
@@ -311,6 +313,12 @@
                     modal.hide();
                 };
                 const onHidden = () => {
+                    modalEl.style.zIndex = '';
+                    if (parentModal && parentModal.classList.contains('show')) {
+                        // Bootstrap unlocks page scrolling when any dialog closes; the parent is still open.
+                        document.body.classList.add('modal-open');
+                        document.body.style.overflow = 'hidden';
+                    }
                     finish(confirmed);
                     if (trigger && trigger.isConnected && typeof trigger.focus === 'function') {
                         trigger.focus({preventScroll: true});
@@ -320,7 +328,12 @@
                 modalEl.addEventListener('shown.bs.modal', onShown);
                 modalEl.addEventListener('hidden.bs.modal', onHidden);
                 okBtn?.addEventListener('click', onOk);
+                if (parentModal) modalEl.style.zIndex = '1075';
                 modal.show();
+                if (parentModal) {
+                    const backdrops = document.querySelectorAll('.modal-backdrop');
+                    if (backdrops.length > 1) backdrops[backdrops.length - 1].style.zIndex = '1070';
+                }
             });
         };
 

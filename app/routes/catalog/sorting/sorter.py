@@ -64,7 +64,8 @@ def sort_watchlist_items(items, sort_by, sort_order, tracker_type, bulk_details=
     Sorts watchlist items according to the specified field and direction.
     Supports score, last_updated, airing_date, year/release_date, episodes,
     progress, popularity, added_date/created_date, and title.
-    Missing/zero values always sink to the end, with title as a secondary tie-breaker.
+    Missing/zero values always sink to the end in the default order (recently updated first, then title);
+    equal values fall back to title.
     """
     if not items or sort_by == "default":
         return items
@@ -116,7 +117,11 @@ def sort_watchlist_items(items, sort_by, sort_order, tracker_type, bulk_details=
 
         def kitsu_key(item):
             value = extract_item_metadata_fields(item, "kitsu").get(field) or 0
-            return (value == 0, value * direction, title(item))
+            if not value:
+                # Items without a value go last in the default order: most recently updated first.
+                updated = extract_item_metadata_fields(item, "kitsu").get("updated_at") or 0
+                return (True, 0, -updated, title(item))
+            return (False, value * direction, 0, title(item))
 
         return sorted(items, key=kitsu_key)
 
@@ -539,12 +544,17 @@ def sort_watchlist_items(items, sort_by, sort_order, tracker_type, bulk_details=
         a_missing = (val_a is None or val_a <= 0)
         b_missing = (val_b is None or val_b <= 0)
 
-        # Missing/zero values ALWAYS go to the very end regardless of Asc or Desc
+        # Missing/zero values ALWAYS go to the very end regardless of Asc or Desc, in the default order
+        # (most recently updated first, then A-Z). Sorting them by title in the chosen direction made
+        # e.g. "Next airing" on a list with nothing airing look like a reversed A-Z list.
         if a_missing and b_missing:
+            upd_a = extract_item_metadata_fields(a, tracker_type, bulk_details).get("updated_at") or 0
+            upd_b = extract_item_metadata_fields(b, tracker_type, bulk_details).get("updated_at") or 0
+            if upd_a != upd_b:
+                return -1 if upd_a > upd_b else 1
             title_a = extract_title(a).lower()
             title_b = extract_title(b).lower()
-            diff_title = (title_a > title_b) - (title_a < title_b)
-            return -diff_title if reverse else diff_title
+            return (title_a > title_b) - (title_a < title_b)
         if a_missing:
             return 1
         if b_missing:

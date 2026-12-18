@@ -80,6 +80,15 @@ def rotation_signature(user: dict) -> str:
     return sha256(dumps(preferences, sort_keys=True, default=str).encode()).hexdigest()
 
 
+def rotation_due(existing: dict, rotation: str, now: datetime) -> bool:
+    """Use the full recommendation refresh window, even on early retries."""
+    previous = existing.get("rotation_signature")
+    if existing.get("rotate_pending") or (previous and previous != rotation):
+        return True
+    anchor = existing.get("last_rotated_at") or existing.get("rotate_requested_at") or existing.get("last_updated")
+    return bool(anchor and now - anchor.replace(tzinfo=UTC) >= FRESH_FOR)
+
+
 def request_row_refresh(user: dict, now: datetime | None = None) -> tuple[str, int]:
     """Ask for new "Because you watched" shows at the next rebuild, and start that rebuild.
 
@@ -449,7 +458,7 @@ async def update_recommendations_cache(user_id: str, force: bool = False):
     if outcome == "published":
         from app.services.stremio_catalog_push import request_push
 
-        request_push(uid)
+        request_push(uid, recommendations=True)
 
 
 async def _update_after_jitter(uid: str) -> None:

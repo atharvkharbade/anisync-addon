@@ -130,7 +130,7 @@ async def handle_kitsu_catalog(user, user_id, catalog_type, catalog_id, filters,
         return await respond([])
     favourites = catalog_id == "kitsu_favourites"
     if favourites and (
-        user.get("is_guest") or user.get("combine_watchlists")
+        user.get("is_guest")
         or (not request.args.get("preview") and catalog_id not in (user.get("catalogs") or []))
     ):
         return await respond([])

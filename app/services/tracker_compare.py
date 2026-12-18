@@ -28,7 +28,7 @@ TRACKER_LABELS = {
 }
 COMPARE_SHORT_LABELS = {
     "mal": "MAL",
-    "anilist": "AniList",
+    "anilist": "AL",
     "simkl": "Simkl",
     "kitsu": "Kitsu",
 }

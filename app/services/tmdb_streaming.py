@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from datetime import UTC, datetime, timedelta
 
@@ -11,6 +12,7 @@ from app.api import anilist as anilist_api
 from app.lib.log import get_logger
 from app.routes.catalog.sorting.content_filters import anilist_start_date, anilist_tags
 from app.services.db import db
+from app.services.db.write_leases import claim_write_lease, release_write_lease
 from app.services.http import get_client
 from app.services.recommendations.shared_cache import AniListBudget
 from app.services.tmdb import normalize_content_region
@@ -19,6 +21,7 @@ from config import Config
 logger = get_logger("catalog")
 
 PROVIDER_CACHE_TTL_HOURS = 24
+PROVIDER_AVAILABILITY_TTL_DAYS = 30
 DISCOVER_CACHE_TTL_HOURS = 12
 ENRICH_FRESH_HOURS = 12
 ENRICH_PURGE_DAYS = 7
@@ -27,6 +30,8 @@ DISCOVER_MAX_TITLES = 100
 ANILIST_BATCH_SIZE = 50
 _YEAR_RE = re.compile(r"^([0-9]{4})")
 _TAG_RE = re.compile(r"<[^>]+>")
+_AVAILABILITY_SEM = asyncio.Semaphore(3)
+_availability_inflight: dict[tuple[str, str], asyncio.Task] = {}
 
 _ENRICHMENT_QUERY = """
 query ($ids: [Int], $malIds: [Int]) {
@@ -109,12 +114,32 @@ def _sort_providers(raw_results: list, region: str) -> list[dict]:
     return items
 
 
+def _merge_provider_lists(series_p: list[dict], movie_p: list[dict]) -> list[dict]:
+    merged: dict[int, dict] = {}
+    for item in (*series_p, *movie_p):
+        pid = item.get("provider_id")
+        if type(pid) is not int:
+            continue
+        existing = merged.get(pid)
+        if existing is None or item.get("display_priority", 9999) < existing.get("display_priority", 9999):
+            merged[pid] = dict(item)
+    items = list(merged.values())
+    items.sort(key=lambda item: (item["display_priority"], item["provider_name"].lower(), item["provider_id"]))
+    return items
+
+
 async def get_tmdb_watch_providers(media: str, region: str | None) -> list[dict]:
-    """Fetch TMDB watch providers for media ('series'|'movie') and region, cached 24h."""
-    if media not in ("series", "movie"):
-        raise ValueError("Media type must be series or movie.")
+    """Fetch TMDB watch providers for media ('series'|'movie'|'both') and region, cached 24h."""
+    if media not in ("series", "movie", "both"):
+        raise ValueError("Media type must be series, movie, or both.")
     if not has_tmdb_credentials():
         return []
+    if media == "both":
+        series_p, movie_p = await asyncio.gather(
+            get_tmdb_watch_providers("series", region),
+            get_tmdb_watch_providers("movie", region),
+        )
+        return _merge_provider_lists(series_p, movie_p)
 
     norm_region = normalize_content_region(region)
     now = _now_naive_utc()
@@ -174,10 +199,168 @@ def _adapt_discover_row(row: dict, media: str) -> dict | None:
     }
 
 
+def _discover_params(provider_id: int, media: str, norm_region: str) -> tuple[str, dict]:
+    endpoint = "/discover/tv" if media == "series" else "/discover/movie"
+    params = {
+        "with_watch_providers": str(provider_id),
+        "watch_region": norm_region,
+        "with_watch_monetization_types": "flatrate|free|ads",
+        "with_genres": "16",
+        "sort_by": "popularity.desc",
+    }
+    if media == "series":
+        params["with_origin_country"] = "JP"
+    else:
+        params["with_original_language"] = "ja"
+    return endpoint, params
+
+
+async def _probe_provider_empty(provider_id: int, media: str, norm_region: str) -> bool | None:
+    """Return True if TMDB confirms 0 Japanese animation titles, False if >=1, None on error."""
+    now = _now_naive_utc()
+    try:
+        disc_col = db.get_collection("tmdb_discover_cache")
+        cached = disc_col.find_one({"provider_id": provider_id, "media": media, "region": norm_region})
+        expiry = _as_naive_utc(cached.get("expires_at")) if cached else None
+        if cached and expiry and expiry > now and isinstance(cached.get("items"), list):
+            return len(cached["items"]) == 0
+    except Exception:
+        pass
+
+    endpoint, base_params = _discover_params(provider_id, media, norm_region)
+    try:
+        async with _AVAILABILITY_SEM:
+            data = await _tmdb_get_json(endpoint, {**base_params, "page": 1})
+    except Exception:
+        return None
+
+    results = data.get("results")
+    total_results = data.get("total_results")
+    if isinstance(results, list) and len(results) > 0:
+        return False
+    if isinstance(results, list) and len(results) == 0 and type(total_results) is int and total_results == 0:
+        return True
+    if type(total_results) is int and total_results > 0:
+        return False
+    return None
+
+
+async def _scan_empty_providers(media: str, norm_region: str, providers: list[dict]) -> set[int]:
+    pids = [p["provider_id"] for p in providers if type(p.get("provider_id")) is int]
+    if not pids:
+        return set()
+    lease_key = f"tmdb-avail:{media}:{norm_region}"
+    try:
+        owner = claim_write_lease(lease_key, duration=60, database=db)
+    except Exception:
+        owner = None
+    if owner is None:
+        return set()
+    try:
+        outcomes = await asyncio.gather(*(_probe_provider_empty(pid, media, norm_region) for pid in pids))
+        empty_ids = {pid for pid, outcome in zip(pids, outcomes) if outcome is True}
+        error_count = sum(1 for outcome in outcomes if outcome is None)
+
+        # Skip caching if >20% (or any in small <5 sets) failed so temporary TMDB errors retry later.
+        if error_count * 5 <= len(pids) and error_count < len(pids):
+            now = _now_naive_utc()
+            try:
+                col = db.get_collection("tmdb_provider_availability_cache")
+                col.update_one(
+                    {"media": media, "region": norm_region},
+                    {
+                        "$set": {
+                            "media": media,
+                            "region": norm_region,
+                            "empty_provider_ids": sorted(empty_ids),
+                            "checked_at": now,
+                            "expires_at": now + timedelta(days=PROVIDER_AVAILABILITY_TTL_DAYS),
+                        }
+                    },
+                    upsert=True,
+                )
+            except Exception as exc:
+                logger.warning("Failed to write tmdb_provider_availability_cache: %s", type(exc).__name__)
+        return empty_ids
+    finally:
+        try:
+            release_write_lease(lease_key, owner, database=db)
+        except Exception:
+            pass
+
+
+async def get_nonempty_tmdb_watch_providers(
+    media: str,
+    region: str | None,
+    *,
+    wait_seconds: float = 2.5,
+) -> list[dict]:
+    """Return TMDB watch providers excluding those confirmed to have 0 anime (cached 30d)."""
+    if media not in ("series", "movie", "both"):
+        raise ValueError("Media type must be series, movie, or both.")
+    if not has_tmdb_credentials():
+        return []
+    if media == "both":
+        series_p, movie_p = await asyncio.gather(
+            get_nonempty_tmdb_watch_providers("series", region, wait_seconds=wait_seconds),
+            get_nonempty_tmdb_watch_providers("movie", region, wait_seconds=wait_seconds),
+        )
+        return _merge_provider_lists(series_p, movie_p)
+
+    norm_region = normalize_content_region(region)
+    providers = await get_tmdb_watch_providers(media, norm_region)
+    if not providers:
+        return []
+
+    now = _now_naive_utc()
+    col = db.get_collection("tmdb_provider_availability_cache")
+    try:
+        cached = col.find_one({"media": media, "region": norm_region})
+        expiry = _as_naive_utc(cached.get("expires_at")) if cached else None
+        if cached and expiry and expiry > now and isinstance(cached.get("empty_provider_ids"), list):
+            empty_set = {pid for pid in cached["empty_provider_ids"] if type(pid) is int}
+            return [p for p in providers if p.get("provider_id") not in empty_set]
+    except Exception as exc:
+        logger.warning("Failed to read tmdb_provider_availability_cache: %s", type(exc).__name__)
+
+    key = (media, norm_region)
+    task = _availability_inflight.get(key)
+    if task is None or task.done():
+        task = asyncio.create_task(_scan_empty_providers(media, norm_region, providers))
+        _availability_inflight[key] = task
+
+        def _cleanup(done_task: asyncio.Task, _key: tuple[str, str] = key) -> None:
+            if _availability_inflight.get(_key) is done_task:
+                _availability_inflight.pop(_key, None)
+            if not done_task.cancelled():
+                done_task.exception()
+
+        task.add_done_callback(_cleanup)
+
+    done, _ = await asyncio.wait({task}, timeout=wait_seconds)
+    if task in done and not task.cancelled() and task.exception() is None:
+        empty_set = task.result()
+        return [p for p in providers if p.get("provider_id") not in empty_set]
+    return providers
+
+
 async def discover_tmdb_streaming_titles(provider_id: int, media: str, region: str | None) -> list[dict]:
     """Discover up to 5 pages of Japanese animation on a provider in a region, cached 12h."""
-    if media not in ("series", "movie") or not has_tmdb_credentials():
+    if media not in ("series", "movie", "both") or not has_tmdb_credentials():
         return []
+    if media == "both":
+        series_items, movie_items = await asyncio.gather(
+            discover_tmdb_streaming_titles(provider_id, "series", region),
+            discover_tmdb_streaming_titles(provider_id, "movie", region),
+        )
+        combined: list[dict] = []
+        max_len = max(len(series_items), len(movie_items))
+        for idx in range(max_len):
+            if idx < len(series_items):
+                combined.append(series_items[idx])
+            if idx < len(movie_items):
+                combined.append(movie_items[idx])
+        return combined
     norm_region = normalize_content_region(region)
     now = _now_naive_utc()
     col = db.get_collection("tmdb_discover_cache")

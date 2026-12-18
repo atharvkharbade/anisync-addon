@@ -6,6 +6,11 @@ from app.services.recommendations.themes import LEGACY_THEME_ID, LEGACY_THEME_NA
 
 CATALOG_EDITOR_ROWS = (
     ('anisync_search', 'Search', 'search'),
+    ('comb_watching', 'Watching', 'combined'),
+    ('comb_plan_to_watch', 'Plan to Watch', 'combined'),
+    ('comb_completed', 'Completed', 'combined'),
+    ('comb_paused_on_hold', 'On Hold', 'combined'),
+    ('comb_dropped', 'Dropped', 'combined'),
     ('mal_watching', 'MAL: Watching', 'mal'),
     ('mal_plan_to_watch', 'MAL: Plan to Watch', 'mal'),
     ('mal_completed', 'MAL: Completed', 'mal'),
@@ -29,11 +34,6 @@ CATALOG_EDITOR_ROWS = (
     ('kitsu_on_hold', 'Kitsu: On Hold', 'kitsu'),
     ('kitsu_dropped', 'Kitsu: Dropped', 'kitsu'),
     ('kitsu_favourites', 'Kitsu: Favourites', 'kitsu'),
-    ('comb_watching', 'Watching', 'combined'),
-    ('comb_plan_to_watch', 'Plan to Watch', 'combined'),
-    ('comb_completed', 'Completed', 'combined'),
-    ('comb_paused_on_hold', 'On Hold', 'combined'),
-    ('comb_dropped', 'Dropped', 'combined'),
     ('anisync_rec', 'Top Picks', 'rec'),
     ('anisync_loved', 'Inspired by your Favorites', 'rec'),
     ('anisync_item_1', 'Because you watched', 'rec'),

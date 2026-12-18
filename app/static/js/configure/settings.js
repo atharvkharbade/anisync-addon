@@ -721,6 +721,19 @@
         const catalogItemsCache = {};
         const catalogFetchPromises = {};
 
+        function findPendingCustomCatalog(catId) {
+            if (!catId || !catId.startsWith('pending_')) return null;
+            const input = document.getElementById('custom_catalogs_json');
+            if (!input || !input.value) return null;
+            try {
+                const list = JSON.parse(input.value);
+                if (!Array.isArray(list)) return null;
+                return list.find(entry => entry && entry.id === catId) || null;
+            } catch {
+                return null;
+            }
+        }
+
         function fetchCatalogItems(catId, isDubbed = false, dubLang = 'english') {
             if (catId === 'anisync_search') {
                 const searchInput = document.getElementById('modalSearchPreviewInput');
@@ -728,7 +741,12 @@
                 return fetchSearchCatalogItems(query, isDubbed, dubLang);
             }
             const normLang = (dubLang || 'english').toLowerCase();
-            const cacheKey = `${catId}_${isDubbed ? 'dub_' + normLang : 'all'}`;
+            const pendingEntry = findPendingCustomCatalog(catId);
+            const regionVal = pendingEntry && pendingEntry.kind === 'tmdb_streaming'
+                ? (document.getElementById('content_region')?.value || 'US')
+                : '';
+            const pendingKeySuffix = pendingEntry ? `_${regionVal}_${JSON.stringify(pendingEntry.params || {})}` : '';
+            const cacheKey = `${catId}_${isDubbed ? 'dub_' + normLang : 'all'}${pendingKeySuffix}`;
             if (catalogItemsCache[cacheKey]) {
                 return Promise.resolve(catalogItemsCache[cacheKey]);
             }
@@ -739,13 +757,37 @@
                 return Promise.resolve(PREVIEW_ANIME_ITEMS);
             }
 
-            let fetchUrl = `/${window.currentUserId}/catalog/anime/${catId}.json?limit=50&preview=1&_ts=${Date.now()}`;
-            if (isDubbed) {
-                fetchUrl += `&audio=dubbed&dub_language=${encodeURIComponent(normLang)}`;
+            let requestPromise;
+            if (pendingEntry) {
+                const payload = {
+                    kind: pendingEntry.kind,
+                    params: pendingEntry.params || {},
+                    include_metas: true,
+                    audio: isDubbed ? 'dubbed' : 'all',
+                    dub_language: normLang,
+                };
+                if (pendingEntry.kind === 'tmdb_streaming' && regionVal) {
+                    payload.content_region = regionVal;
+                }
+                if (pendingEntry.kind === 'mdblist') {
+                    const keyEl = document.getElementById('mdblist_api_key');
+                    if (keyEl && keyEl.value.trim()) payload.mdblist_api_key = keyEl.value.trim();
+                }
+                requestPromise = fetch('/custom-catalog/preview', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
+                    body: JSON.stringify(payload),
+                });
             } else {
-                fetchUrl += `&audio=all`;
+                let fetchUrl = `/${window.currentUserId}/catalog/anime/${catId}.json?limit=50&preview=1&_ts=${Date.now()}`;
+                if (isDubbed) {
+                    fetchUrl += `&audio=dubbed&dub_language=${encodeURIComponent(normLang)}`;
+                } else {
+                    fetchUrl += `&audio=all`;
+                }
+                requestPromise = fetch(fetchUrl);
             }
-            catalogFetchPromises[cacheKey] = fetch(fetchUrl)
+            catalogFetchPromises[cacheKey] = requestPromise
                 .then(res => {
                     if (!res.ok) throw new Error(`HTTP ${res.status}`);
                     return res.json();
@@ -1112,7 +1154,7 @@
                 if (countEl) {
                     if (items.length > 0 && items[0].is_sample_fallback) {
                         const isWatchlist = catId.startsWith('comb_') || catId.startsWith('mal_') || catId.startsWith('anilist_') || catId.startsWith('simkl_') || catId.startsWith('kitsu_');
-                        const emptyDesc = isWatchlist ? 'Sample preview (0 in watchlist)' : 'Sample preview';
+                        const emptyDesc = isWatchlist ? 'Sample (0 in watchlist)' : 'Sample preview';
                         countEl.innerHTML = `<span class="badge bg-secondary text-light fw-normal py-1 px-2" style="font-size: 0.72rem;"><i class="fa-solid fa-circle-info me-1"></i>${emptyDesc}</span>`;
                     } else {
                         const countText = items.length >= 50
@@ -1137,7 +1179,7 @@
                 if (countEl) {
                     if (items.length > 0 && items[0].is_sample_fallback) {
                         const isWatchlist = catId.startsWith('comb_') || catId.startsWith('mal_') || catId.startsWith('anilist_') || catId.startsWith('simkl_') || catId.startsWith('kitsu_');
-                        const emptyDesc = isWatchlist ? 'Sample preview (0 in watchlist)' : 'Sample preview';
+                        const emptyDesc = isWatchlist ? 'Sample (0 in watchlist)' : 'Sample preview';
                         countEl.innerHTML = `<span class="badge bg-secondary text-light fw-normal py-1 px-2" style="font-size: 0.72rem;"><i class="fa-solid fa-circle-info me-1"></i>${emptyDesc}</span>`;
                     } else {
                         const countText = items.length >= 50
@@ -1620,75 +1662,25 @@
             if (optionsDiv) {
                 optionsDiv.style.display = enableRecs ? "block" : "none";
             }
-            const malItems = document.querySelectorAll('.catalog-order-item[data-source="mal"]');
-            const alItems = document.querySelectorAll('.catalog-order-item[data-source="anilist"]');
-            const simklItems = document.querySelectorAll('.catalog-order-item[data-source="simkl"]');
-            const combItems = document.querySelectorAll('.catalog-order-item[data-source="combined"]');
-
-
-            malItems.forEach(item => {
-                const cb = item.querySelector('.catalog-checkbox');
-                if (!enableCatalogs || combineEnabled || !malToken || document.getElementById("mal_enabled")?.checked === false) {
-                    item.classList.add("d-none");
-                    if (cb && (combineEnabled || !enableCatalogs)) cb.checked = false;
-                } else {
-                    const wasHidden = item.classList.contains("d-none");
-                    item.classList.remove("d-none");
-                    if (!isInitialLoad && cb && wasHidden) cb.checked = true;
-                }
+            // The manifest filters inactive groups. Keep their checkboxes in the
+            // form so a save while hidden preserves even an all-unchecked group.
+            const trackers = {
+                mal: malToken && document.getElementById("mal_enabled")?.checked !== false,
+                anilist: alToken && document.getElementById("anilist_enabled")?.checked !== false,
+                simkl: simklToken && document.getElementById("simkl_enabled")?.checked !== false,
+                kitsu: kitsuActive && kitsuEnabledCheckbox?.checked,
+            };
+            for (const [source, active] of Object.entries(trackers)) {
+                document.querySelectorAll(`.catalog-order-item[data-source="${source}"]`).forEach(item => {
+                    const extra = item.hasAttribute('data-extra-list');
+                    const hidden = extra ? configureInit.trackerExpired?.[source] : combineEnabled;
+                    item.classList.toggle('d-none', !enableCatalogs || !active || !!hidden);
+                });
+            }
+            const showCombined = enableCatalogs && combineEnabled && Object.values(trackers).some(Boolean);
+            document.querySelectorAll('.catalog-order-item[data-source="combined"]').forEach(item => {
+                item.classList.toggle('d-none', !showCombined);
             });
-
-            alItems.forEach(item => {
-                const cb = item.querySelector('.catalog-checkbox');
-                const extra = item.dataset.id === 'anilist_favourites' || item.dataset.id.startsWith('anilist_custom_');
-                const expired = extra && configureInit.trackerExpired?.anilist;
-                if (!enableCatalogs || combineEnabled || !alToken || expired || document.getElementById("anilist_enabled")?.checked === false) {
-                    item.classList.add("d-none");
-                    if (!extra && cb && (combineEnabled || !enableCatalogs)) cb.checked = false;
-                } else {
-                    const wasHidden = item.classList.contains("d-none");
-                    item.classList.remove("d-none");
-                    if (!extra && !isInitialLoad && cb && wasHidden) cb.checked = true;
-                }
-            });
-
-            simklItems.forEach(item => {
-                const cb = item.querySelector('.catalog-checkbox');
-                if (!enableCatalogs || combineEnabled || !simklToken || document.getElementById("simkl_enabled")?.checked === false) {
-                    item.classList.add("d-none");
-                    if (cb && (combineEnabled || !enableCatalogs)) cb.checked = false;
-                } else {
-                    const wasHidden = item.classList.contains("d-none");
-                    item.classList.remove("d-none");
-                    if (!isInitialLoad && cb && wasHidden) cb.checked = true;
-                }
-            });
-
-            document.querySelectorAll('.catalog-order-item[data-source="kitsu"]').forEach(item => {
-                const cb = item.querySelector('.catalog-checkbox');
-                if (!enableCatalogs || combineEnabled || !kitsuActive || !kitsuEnabledCheckbox?.checked) {
-                    item.classList.add("d-none");
-                    if (cb && (combineEnabled || !enableCatalogs)) cb.checked = false;
-                } else {
-                    const wasHidden = item.classList.contains("d-none");
-                    item.classList.remove("d-none");
-                    if (!isInitialLoad && cb && wasHidden) cb.checked = true;
-                }
-            });
-
-            combItems.forEach(item => {
-                const cb = item.querySelector('.catalog-checkbox');
-                const hasAnyToken = malToken || alToken || simklToken || (kitsuActive && kitsuEnabledCheckbox?.checked);
-                if (!enableCatalogs || !combineEnabled || !hasAnyToken) {
-                    item.classList.add("d-none");
-                    if (cb && (!combineEnabled || !enableCatalogs)) cb.checked = false;
-                } else {
-                    const wasHidden = item.classList.contains("d-none");
-                    item.classList.remove("d-none");
-                    if (!isInitialLoad && cb && wasHidden) cb.checked = true;
-                }
-            });
-
 
             const recItems = document.querySelectorAll('.catalog-order-item[data-source="rec"]');
             recItems.forEach(item => {
@@ -1837,7 +1829,6 @@
                     combineCheckbox.disabled = false;
                     if (warningText) warningText.classList.add("d-none");
                 } else {
-                    // Only a forced switch-off reveals rows the user never chose to hide, so only then check them.
                     const wasCombined = combineCheckbox.checked;
                     combineCheckbox.disabled = true;
                     combineCheckbox.checked = false;
@@ -1964,11 +1955,11 @@
         const toggleBtn = document.getElementById("toggle-gemini-visibility");
         if (toggleBtn && keyInput) {
             toggleBtn.addEventListener("click", function () {
-                if (keyInput.type === "password") {
-                    keyInput.type = "text";
+                if (!keyInput.classList.contains("is-revealed")) {
+                    keyInput.classList.add("is-revealed");
                     toggleBtn.innerHTML = '<i class="fa-regular fa-eye-slash"></i>';
                 } else {
-                    keyInput.type = "password";
+                    keyInput.classList.remove("is-revealed");
                     toggleBtn.innerHTML = '<i class="fa-regular fa-eye"></i>';
                 }
             });
@@ -2030,11 +2021,11 @@
         const toggleDeepseekBtn = document.getElementById("toggle-deepseek-visibility");
         if (toggleDeepseekBtn && deepseekKeyInput) {
             toggleDeepseekBtn.addEventListener("click", function () {
-                if (deepseekKeyInput.type === "password") {
-                    deepseekKeyInput.type = "text";
+                if (!deepseekKeyInput.classList.contains("is-revealed")) {
+                    deepseekKeyInput.classList.add("is-revealed");
                     toggleDeepseekBtn.innerHTML = '<i class="fa-regular fa-eye-slash"></i>';
                 } else {
-                    deepseekKeyInput.type = "password";
+                    deepseekKeyInput.classList.remove("is-revealed");
                     toggleDeepseekBtn.innerHTML = '<i class="fa-regular fa-eye"></i>';
                 }
             });
@@ -2097,11 +2088,11 @@
         const toggleRpdbBtn = document.getElementById("toggle-rpdb-visibility");
         if (toggleRpdbBtn && rpdbKeyInput) {
             toggleRpdbBtn.addEventListener("click", function () {
-                if (rpdbKeyInput.type === "password") {
-                    rpdbKeyInput.type = "text";
+                if (!rpdbKeyInput.classList.contains("is-revealed")) {
+                    rpdbKeyInput.classList.add("is-revealed");
                     toggleRpdbBtn.innerHTML = '<i class="fa-regular fa-eye-slash"></i>';
                 } else {
-                    rpdbKeyInput.type = "password";
+                    rpdbKeyInput.classList.remove("is-revealed");
                     toggleRpdbBtn.innerHTML = '<i class="fa-regular fa-eye"></i>';
                 }
             });
@@ -2155,11 +2146,11 @@
         const toggleTopBtn = document.getElementById("toggle-top-visibility");
         if (topKeyInput && toggleTopBtn) {
             toggleTopBtn.addEventListener("click", function () {
-                if (topKeyInput.type === "password") {
-                    topKeyInput.type = "text";
+                if (!topKeyInput.classList.contains("is-revealed")) {
+                    topKeyInput.classList.add("is-revealed");
                     toggleTopBtn.innerHTML = '<i class="fa-regular fa-eye-slash"></i>';
                 } else {
-                    topKeyInput.type = "password";
+                    topKeyInput.classList.remove("is-revealed");
                     toggleTopBtn.innerHTML = '<i class="fa-regular fa-eye"></i>';
                 }
             });
@@ -2213,11 +2204,11 @@
         const toggleFanartBtn = document.getElementById("toggle-fanart-visibility");
         if (fanartKeyInput && toggleFanartBtn) {
             toggleFanartBtn.addEventListener("click", function () {
-                if (fanartKeyInput.type === "password") {
-                    fanartKeyInput.type = "text";
+                if (!fanartKeyInput.classList.contains("is-revealed")) {
+                    fanartKeyInput.classList.add("is-revealed");
                     toggleFanartBtn.innerHTML = '<i class="fa-regular fa-eye-slash"></i>';
                 } else {
-                    fanartKeyInput.type = "password";
+                    fanartKeyInput.classList.remove("is-revealed");
                     toggleFanartBtn.innerHTML = '<i class="fa-regular fa-eye"></i>';
                 }
             });

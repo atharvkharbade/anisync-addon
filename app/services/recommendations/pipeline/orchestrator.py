@@ -11,6 +11,7 @@ from app.services.recommendations.cache import (
     is_fresh,
     recommendation_signature,
     recommendations_cache_collection,
+    rotation_due,
     rotation_signature,
 )
 from app.services.recommendations.history import fetch_user_watchlist_history
@@ -131,14 +132,20 @@ async def _update_recommendations_cache_impl(user_id: str, force: bool = False, 
         "degraded": degraded_reasons(),
         "rotation_signature": rotation,
     }
-    previous_rotation = existing.get("rotation_signature")
-    rotating = bool(existing.get("rotate_pending") or (previous_rotation and previous_rotation != rotation))
+    now = datetime.now(UTC)
+    complete = getattr(history, "complete", True)
+    rotating = complete and rotation_due(existing, rotation, now)
     if rotating:
-        # "Refresh my rows" or a change to what rows are picked by: "Because you watched" rows get
-        # new shows from this rebuild's candidates the next time the manifest is read (the push
-        # after the rebuild reads it); theme rows get new themes below.
+        # Publish the rotation request with the new candidates. A failed or
+        # incomplete-history rebuild leaves the old rows and rotation clock intact.
         fields["rotate_pending"] = False
-        fields["rotate_requested_at"] = datetime.now(UTC)
+        fields["rotate_requested_at"] = now
+        fields["last_rotated_at"] = now
+    elif not existing.get("last_rotated_at"):
+        fields["last_rotated_at"] = existing.get("rotate_requested_at") or existing.get("last_updated") or now
+    from app.services.nuvio_catalog_push import seed_names
+
+    seed_names(user, existing.get("slot_map") or {})
     published = publish_slot_snapshot(
         user_id, lease_owner, fields, history, prepared.slot_candidates, prepared.assigned_rows
     )

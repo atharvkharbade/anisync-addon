@@ -93,7 +93,13 @@
             {% set _ = active_user_order.append(('anisync_search', 'Search', 'search')) %}
             {% endif %}
 
-            <!-- 3. Render the orderable items -->
+            {# Older forms cleared hidden watchlists, so only those groups need defaults once. #}
+        <input type="hidden" name="preserve_watchlist_rows" value="1">
+        {% set legacy_rows = not user.get('preserve_watchlist_rows') %}
+        {% set lists_off = not user.get('enable_catalogs', true) %}
+        {% set combined = user.get('combine_watchlists', false) %}
+        {% set trackers = ['mal', 'anilist', 'simkl', 'kitsu'] %}
+        <!-- 3. Render the orderable items -->
             {% for item_id, item_name, item_source in active_user_order %}
             {% set cur_cfg = user.get('catalog_configs', {}).get(item_id, {}) %}
             {% set item_slot = item_id.startswith('anisync_item_') or item_id == 'anisync_liked' %}
@@ -104,16 +110,20 @@
             {% set theme_above_count = (theme_number > user.get('rec_theme_rows', 1)) or (theme_legacy and user.get('rec_theme_rows', 1) <= 0) %}
             {% set cur_title = '' if item_slot or theme_number or theme_legacy else cur_cfg.get('title', user.get('catalog_titles', {}).get(item_id, '')) %}
             {% set item_extra_default_off = item_id in ['anilist_favourites', 'kitsu_favourites'] or item_id.startswith('anilist_custom_') %}
-            <div class="catalog-order-item as-list-row d-flex align-items-center justify-content-between p-2 mb-2 rounded {% if slot_above_count or theme_above_count or (item_source == 'rec' and not user.get('enable_recommendations', False)) %}d-none{% elif item_source == 'discovery' and not user.get('enable_discovery_catalogs', True if user.get('is_guest') else False) %}d-none{% elif item_source == 'combined' and not user.get('combine_watchlists', False) %}d-none{% elif item_source in ['mal', 'anilist', 'simkl', 'kitsu'] and user.get('combine_watchlists', False) %}d-none{% elif item_extra_default_off and item_source == 'anilist' and (not user.get('anilist_enabled', True) or user.get('anilist_token_expired')) %}d-none{% elif item_extra_default_off and item_source == 'kitsu' and (not user.get('kitsu_enabled', True) or kitsu_expired) %}d-none{% elif item_source == 'search' and not user.get('enable_search', True) %}d-none{% endif %}"
-                data-id="{{ item_id }}" data-source="{{ item_source }}" data-default-name="{{ item_name }}"{% if slot_number %} data-slot-number="{{ slot_number }}"{% endif %}{% if theme_number %} data-theme-number="{{ theme_number }}"{% endif %}>
+            <div class="catalog-order-item as-list-row d-flex align-items-center justify-content-between p-2 mb-2 rounded {% if slot_above_count or theme_above_count or (item_source == 'rec' and not user.get('enable_recommendations', False)) %}d-none{% elif item_source == 'discovery' and not user.get('enable_discovery_catalogs', True if user.get('is_guest') else False) %}d-none{% elif item_source == 'combined' and not user.get('combine_watchlists', False) %}d-none{% elif item_source in trackers and combined and not item_extra_default_off %}d-none{% elif item_extra_default_off and item_source == 'anilist' and (not user.get('anilist_enabled', True) or user.get('anilist_token_expired')) %}d-none{% elif item_extra_default_off and item_source == 'kitsu' and (not user.get('kitsu_enabled', True) or kitsu_expired) %}d-none{% elif item_source == 'search' and not user.get('enable_search', True) %}d-none{% endif %}"
+                data-id="{{ item_id }}" data-source="{{ item_source }}"{% if item_extra_default_off %} data-extra-list{% endif %} data-default-name="{{ item_name }}"{% if slot_number %} data-slot-number="{{ slot_number }}"{% endif %}{% if theme_number %} data-theme-number="{{ theme_number }}"{% endif %}>
                 <div class="d-flex align-items-center flex-grow-1 min-w-0 me-2 as-catalog-row-main">
                     <button type="button" class="grip-handle text-secondary" tabindex="-1" aria-label="Drag to reorder {{ cur_title or item_name }}">
                         <i class="fa-solid fa-grip-vertical" aria-hidden="true"></i>
                     </button>
                     <input class="form-check-input catalog-checkbox flex-shrink-0" type="checkbox"
                         id="cat_{{ item_id }}" name="cat_{{ item_id }}"
-                        {% if user.get('catalogs') is none %}
-                            {% if item_extra_default_off %}{% elif item_source == 'custom' %}checked{% elif item_source == 'combined' and user.get('combine_watchlists', False) %}checked{% elif item_source in ['mal', 'anilist', 'simkl'] and not user.get('combine_watchlists', False) %}checked{% elif item_source == 'kitsu' %}checked{% elif item_source == 'discovery' and user.get('enable_discovery_catalogs', True if user.get('is_guest') else False) %}checked{% elif (item_id == 'anisync_liked') or (slot_number and not slot_above_count) or ((theme_number or theme_legacy) and not theme_above_count) or (not item_slot and not theme_number and not theme_legacy and item_source == 'rec' and user.get('enable_recommendations', False)) %}checked{% elif item_source == 'search' and user.get('enable_search', True) %}checked{% endif %}
+                        {% if item_source in trackers or item_source == 'combined' %}
+                            {% set was_hidden = lists_off or (combined != (item_source == 'combined')) %}
+                            {% if item_id in (user.get('catalogs') or []) or
+                                (not item_extra_default_off and (user.get('catalogs') is none or (legacy_rows and was_hidden))) %}checked{% endif %}
+                        {% elif user.get('catalogs') is none %}
+                            {% if item_source == 'custom' %}checked{% elif item_source == 'discovery' and user.get('enable_discovery_catalogs', True if user.get('is_guest') else False) %}checked{% elif (item_id == 'anisync_liked') or (slot_number and not slot_above_count) or ((theme_number or theme_legacy) and not theme_above_count) or (not item_slot and not theme_number and not theme_legacy and item_source == 'rec' and user.get('enable_recommendations', False)) %}checked{% elif item_source == 'search' and user.get('enable_search', True) %}checked{% endif %}
                         {% else %}
                             {% if item_id in (user.get('catalogs') or []) %}checked{% endif %}
                         {% endif %}>
@@ -148,7 +158,7 @@
         <h2>Your lists</h2>
         {{ preference_switch('enable_catalogs', 'Show my watchlists', 'Show your tracker lists as rows in the app.', user.get('enable_catalogs', true)) }}
         <div id="watchlist-options-container"{% if not user.get('enable_catalogs', true) %} style="display: none"{% endif %}>
-            {{ preference_switch('combine_watchlists', 'Combine watchlists', 'Group your trackers into one set of lists and show each title once.', user.get('combine_watchlists', false)) }}
+            {{ preference_switch('combine_watchlists', 'Combine watchlists', 'Show each title once across your trackers. Favourites and custom lists stay separate.', user.get('combine_watchlists', false)) }}
             <p class="as-row-help text-warning d-none" id="combine-warning-text">Enable two trackers to combine their lists.</p>
         </div>
         <details class="as-advanced mt-2">

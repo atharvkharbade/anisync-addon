@@ -46,6 +46,7 @@ from app.routes.utils import respond_with
 from app.services.db import db
 from app.services.tmdb import normalize_content_region
 from app.services.tmdb_streaming import (
+    DISCOVER_MAX_TITLES,
     discover_tmdb_streaming_titles,
     enrich_tmdb_metas_with_anilist,
     get_tmdb_watch_providers,
@@ -210,8 +211,8 @@ def canonicalize_custom_params(kind: str, params: dict) -> dict:
         if provider_id <= 0:
             raise ValueError("Choose a streaming service available in your region.")
         media = _text(params.get("media"), "series").lower()
-        if media not in ("series", "movie"):
-            raise ValueError("Media type must be series or movie.")
+        if media not in ("series", "movie", "both"):
+            raise ValueError("Media type must be series, movie, or both.")
         return {"media": media, "provider_id": provider_id}
 
     # mdblist
@@ -532,7 +533,18 @@ async def _fetch_tmdb_streaming_items(
 
     raw_items = await discover_tmdb_streaming_titles(provider_id, media, region)
     mapped, _, total = map_mdblist_items_via_fribb(raw_items)
-    kitsu_only = [m for m in mapped if isinstance(m, dict) and m.get("kitsu_id")]
+    seen_kitsu: set[str] = set()
+    kitsu_only = []
+    for m in mapped:
+        if not isinstance(m, dict) or not m.get("kitsu_id"):
+            continue
+        kid = str(m["kitsu_id"])
+        if kid in seen_kitsu:
+            continue
+        seen_kitsu.add(kid)
+        kitsu_only.append(m)
+        if len(kitsu_only) >= DISCOVER_MAX_TITLES:
+            break
     enriched, used_stale, fatal_incomplete = await enrich_tmdb_metas_with_anilist(kitsu_only)
     if enrichment_state is not None and (used_stale or fatal_incomplete):
         enrichment_state["no_store"] = True
@@ -834,7 +846,13 @@ async def preview_custom_catalog(user: dict, payload: dict) -> tuple[dict, int]:
     else:
         visible = list(metas)
     catalog_id = payload.get("catalog_id")
-    if any(entry["id"] == catalog_id for entry in preview_user.get("custom_catalogs") or []):
+    include_metas = bool(payload.get("include_metas"))
+    if include_metas and _text(payload.get("audio")).lower() == "dubbed":
+        from app.services.dub_service import filter_dubbed
+
+        dub_lang = _text(payload.get("dub_language") or preview_user.get("dub_language") or "english").lower() or "english"
+        visible = await filter_dubbed(visible, language=dub_lang)
+    elif any(entry["id"] == catalog_id for entry in preview_user.get("custom_catalogs") or []):
         visible = await apply_catalog_dub_filter(visible, preview_user, catalog_id)
     visible = await apply_content_filters(visible, preview_user, catalog_id, context="catalog")
 
@@ -864,7 +882,7 @@ async def preview_custom_catalog(user: dict, payload: dict) -> tuple[dict, int]:
         # The strip is only a sample; say so, or "100 titles" next to a sample strip reads like a bug.
         message = f"{base_message.rstrip('.')}. Here are the first {len(posters)}."
 
-    return {
+    response_body = {
         "ok": True,
         "posters": posters,
         "count": len(visible),
@@ -873,4 +891,10 @@ async def preview_custom_catalog(user: dict, payload: dict) -> tuple[dict, int]:
         "base_message": base_message,
         "message": message,
         "params": canonical,
-    }, 200
+    }
+    if include_metas:
+        localized = _localize_meta_titles(visible[:50], resolve_title_lang(preview_user))
+        response_body["metas"] = await format_catalog_metas_async(
+            localized, preview_user, "anime", str(catalog_id or "pending_preview")
+        )
+    return response_body, 200

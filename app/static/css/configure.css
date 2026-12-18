@@ -2535,6 +2535,7 @@ body:has(> .navbar) .as-signin {
 }
 
 .as-signin-card {
+    --signin-gap: .5rem;
     text-align: center;
     margin-block: auto;
     padding: clamp(1.5rem, 4vw, 2rem);
@@ -2554,7 +2555,7 @@ body:has(> .navbar) .as-signin {
     padding: 0;
     margin: 1.25rem 0 0;
     display: grid;
-    gap: .5rem;
+    gap: var(--signin-gap);
 }
 
 body .as-signin-method,
@@ -2598,7 +2599,7 @@ body .as-signin-card #playback-accounts .as-playback-trigger:hover {
     border-radius: 0;
     overflow: visible;
     display: grid;
-    gap: .5rem;
+    gap: var(--signin-gap);
     margin-bottom: 0 !important;
 }
 
@@ -2606,8 +2607,9 @@ body .as-signin-card #playback-accounts .as-playback-trigger:hover {
     border-top: 1px solid var(--as-hairline);
 }
 
-.as-signin-methods + #playback-accounts {
-    margin-top: .5rem;
+/* The hidden Kitsu dialog can sit between the two groups. */
+.as-signin-methods ~ #playback-accounts {
+    margin-top: var(--signin-gap);
 }
 
 .as-signin-card .as-playback-accounts,
@@ -3312,7 +3314,6 @@ body .form-check-input[type="checkbox"]:not([role="switch"]):not(:checked) {
     display: flex;
     flex-wrap: wrap;
     gap: .55rem;
-    margin-top: auto;
 }
 
 .as-install-sublinks {

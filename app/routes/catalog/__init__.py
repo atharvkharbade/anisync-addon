@@ -220,19 +220,19 @@ async def handle_custom_catalog_tmdb_providers():
 
     from app.routes.auth.access import owning_user
     from app.services.tmdb import normalize_content_region
-    from app.services.tmdb_streaming import get_tmdb_watch_providers
+    from app.services.tmdb_streaming import get_nonempty_tmdb_watch_providers
 
     user = owning_user(session)
     if not user:
         return {"ok": False, "error": "Sign in to load streaming providers."}, 401, {"Cache-Control": "no-store"}
 
     media = (request.args.get("media") or "series").strip().lower()
-    if media not in ("series", "movie"):
-        return {"ok": False, "error": "Media type must be series or movie."}, 400, {"Cache-Control": "no-store"}
+    if media not in ("series", "movie", "both"):
+        return {"ok": False, "error": "Media type must be series, movie, or both."}, 400, {"Cache-Control": "no-store"}
 
     region = normalize_content_region(request.args.get("region") or user.get("content_region"))
     try:
-        providers = await get_tmdb_watch_providers(media, region)
+        providers = await get_nonempty_tmdb_watch_providers(media, region)
     except Exception:
         return {"ok": False, "error": "Could not load streaming providers right now."}, 502, {"Cache-Control": "no-store"}
     return {"ok": True, "region": region, "media": media, "providers": providers}, 200, {"Cache-Control": "no-store"}

@@ -74,7 +74,6 @@
         {{ preference_switch('skip_filler_episodes', 'Hide filler episodes', 'Leave filler episodes out of the episode list.', user.get('skip_filler_episodes', false)) }}
         {{ preference_switch('skip_mixed_episodes', 'Hide mixed episodes', 'Leave out episodes that mix canon and filler.', user.get('skip_mixed_episodes', false)) }}
         {{ preference_switch('skip_recap_episodes', 'Hide recap episodes', 'Leave recap episodes out of the episode list.', user.get('skip_recap_episodes', false)) }}
-        <p class="as-row-help">An episode whose type isn't known yet stays in the list until its data loads, usually within a few minutes.</p>
         <p class="as-row-help"><strong>Stremio:</strong> turning these on or off can move watched checkmarks on shows you've already started. Choose your settings before starting a show. Nuvio isn't affected.</p>
         {{ select_row('spoiler_protection', 'Spoiler protection', "Blurs thumbnails and hides descriptions of episodes you haven't watched yet, based on your tracker progress.", spoiler_protection|default('off'), [
             ('off', 'Off'),

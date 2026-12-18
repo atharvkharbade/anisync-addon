@@ -9,6 +9,7 @@ from app.api import nuvio
 from app.lib.addon_url import manifest_url, owns_manifest_url
 from app.lib.log import get_logger
 from app.services import nuvio_user_auth
+from app.services.nuvio_catalog_push import reinstall as _reinstall, remember_names
 from app.services.addon_order import nuvio_make_room_at_top
 from app.services.db.playback_grants import (
     LinkConflict,
@@ -182,22 +183,29 @@ async def _install(token: str, grant: dict, user: dict, confirmation: str):
                 user = exact_user(uid)
                 if not user or not grants(PROVIDER).find_one({**selector(grant), "expired": {"$ne": True}}, {"_id": 1}):
                     raise LinkConflict()
-                if _installed(rows, user):
-                    mark_install_delivered(uid, PROVIDER)
-                    return response(ok=True, result="already_installed", profile=profile.name)
                 if any(type(row.get("sort_order")) is not int or not isinstance(row.get("id"), str) for row in rows):
                     raise nuvio.NuvioError()
-                # First in the list, so no addon above it replaces AniSync's details.
-                position = await nuvio_make_room_at_top(token, rows)
-                try:
-                    await nuvio.insert_addon(token, account_id, profile.index, manifest_url(user), position)
-                except nuvio.InvalidSession:
-                    raise
-                except nuvio.NuvioError:
-                    if not _installed(await nuvio.addon_rows(token, account_id, profile.index), user):
+                matches = [row for row in rows if owns_manifest_url(row.get("url"), user)]
+                if len(matches) > 1:
+                    return response(ok=False, result="duplicates", profile=profile.name)
+                if matches:
+                    outcome = await _reinstall(token, account_id, profile.index, user, matches[0])
+                    if outcome != "reinstalled":
+                        return response(ok=False, result=outcome, profile=profile.name)
+                else:
+                    # First in the list, so no addon above it replaces AniSync's details.
+                    position = await nuvio_make_room_at_top(token, rows)
+                    try:
+                        await nuvio.insert_addon(token, account_id, profile.index, manifest_url(user), position)
+                    except nuvio.InvalidSession:
                         raise
+                    except nuvio.NuvioError:
+                        if not _installed(await nuvio.addon_rows(token, account_id, profile.index), user):
+                            raise
+                    outcome = "installed"
+            remember_names(grant, user)
             mark_install_delivered(uid, PROVIDER)
-            return response(ok=True, result="installed", profile=profile.name)
+            return response(ok=True, result=outcome, profile=profile.name)
     finally:
         try:
             release_write_lease(lease_key, owner)

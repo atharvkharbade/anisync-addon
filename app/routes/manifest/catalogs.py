@@ -34,6 +34,36 @@ CATALOGS = [
     },
     {
         "type": "anime",
+        "id": "comb_watching",
+        "name": "Watching",
+        "extra": [{"name": "skip"}],
+    },
+    {
+        "type": "anime",
+        "id": "comb_plan_to_watch",
+        "name": "Plan to Watch",
+        "extra": [{"name": "skip"}],
+    },
+    {
+        "type": "anime",
+        "id": "comb_completed",
+        "name": "Completed",
+        "extra": [{"name": "skip"}],
+    },
+    {
+        "type": "anime",
+        "id": "comb_paused_on_hold",
+        "name": "On Hold",
+        "extra": [{"name": "skip"}],
+    },
+    {
+        "type": "anime",
+        "id": "comb_dropped",
+        "name": "Dropped",
+        "extra": [{"name": "skip"}],
+    },
+    {
+        "type": "anime",
         "id": "mal_watching",
         "name": "MAL: Watching",
         "extra": [{"name": "skip"}],
@@ -138,36 +168,6 @@ CATALOGS = [
         {"type": "anime", "id": catalog_id, "name": f"Kitsu: {name}", "extra": [{"name": "skip"}]}
         for catalog_id, name in KITSU_CATALOGS.items()
     ),
-    {
-        "type": "anime",
-        "id": "comb_watching",
-        "name": "Watching",
-        "extra": [{"name": "skip"}],
-    },
-    {
-        "type": "anime",
-        "id": "comb_plan_to_watch",
-        "name": "Plan to Watch",
-        "extra": [{"name": "skip"}],
-    },
-    {
-        "type": "anime",
-        "id": "comb_completed",
-        "name": "Completed",
-        "extra": [{"name": "skip"}],
-    },
-    {
-        "type": "anime",
-        "id": "comb_paused_on_hold",
-        "name": "On Hold",
-        "extra": [{"name": "skip"}],
-    },
-    {
-        "type": "anime",
-        "id": "comb_dropped",
-        "name": "Dropped",
-        "extra": [{"name": "skip"}],
-    },
     {
         "type": "anime",
         "id": "anisync_rec",
@@ -410,7 +410,13 @@ def _user_imported_catalogs(user: dict) -> list[dict]:
     return items
 
 
-def filter_user_catalogs(user: dict) -> list[dict]:
+def recommendation_names(catalogs: list[dict]) -> dict[str, str]:
+    """Only the generated headings, independent of order, artwork and contents."""
+    return {c["id"]: c.get("name", "") for c in catalogs
+            if isinstance(c, dict) and c.get("id") in (*SLOT_IDS, *THEME_IDS)}
+
+
+def filter_user_catalogs(user: dict, *, previous_slots: dict | None = None) -> list[dict]:
     """Filter catalogs and apply shapes, custom titles, and placements based on active integrations and settings."""
     if user.get("is_guest"):
         enable_catalogs = False
@@ -439,7 +445,7 @@ def filter_user_catalogs(user: dict) -> list[dict]:
         user = normalize_slot_settings(user)
         user = normalize_theme_settings(user)
         active_slots = visible_slot_ids(user)
-        slot_map = read_or_assign_slots(user)
+        slot_map = read_or_assign_slots(user) if previous_slots is None else previous_slots
         live_names = live_row_names(user.get("uid") or user.get("user_id"))
     active_themes = visible_theme_ids(user)
     theme_map = read_theme_map(user.get("uid") or user.get("user_id")) if active_themes and live_names else {}
@@ -495,7 +501,26 @@ def filter_user_catalogs(user: dict) -> list[dict]:
     imported_catalogs = _user_imported_catalogs(user)
     imported_ids = {c["id"] for c in imported_catalogs}
     all_catalogs = [*CATALOGS, *_user_anilist_custom_catalogs(user), *imported_catalogs]
-    anilist_extra_ok = bool(anilist_enabled and not user.get("anilist_token_expired"))
+
+    def _watchlist_visible(cat_id):
+        if not enable_catalogs:
+            return False
+        # Combine replaces status rows only. Extra lists belong to their tracker.
+        if cat_id == "anilist_favourites" or cat_id.startswith("anilist_custom_"):
+            return anilist_enabled and not user.get("anilist_token_expired")
+        if cat_id == "kitsu_favourites":
+            return kitsu_enabled
+        if cat_id.startswith("comb_"):
+            return combine_enabled and any((mal_enabled, anilist_enabled, simkl_enabled, kitsu_enabled))
+        if cat_id.startswith("mal_"):
+            return not combine_enabled and mal_enabled
+        if cat_id.startswith("anilist_"):
+            return not combine_enabled and anilist_enabled
+        if cat_id.startswith("simkl_"):
+            return not combine_enabled and simkl_enabled
+        if cat_id in KITSU_CATALOGS:
+            return not combine_enabled and kitsu_enabled
+        return True
 
     # 1. Add custom sorted catalogs first (if user has saved preferences)
     if user_catalogs is not None:
@@ -515,23 +540,7 @@ def filter_user_catalogs(user: dict) -> list[dict]:
                     elif cat_id in imported_ids:
                         pass
                     else:
-                        if not enable_catalogs:
-                            continue
-                        if cat_id.startswith("mal_") and (combine_enabled or not mal_enabled):
-                            continue
-                        if (cat_id == "anilist_favourites" or cat_id.startswith("anilist_custom_")) and (
-                            combine_enabled or not anilist_extra_ok
-                        ):
-                            continue
-                        if cat_id.startswith("anilist_") and (combine_enabled or not anilist_enabled):
-                            continue
-                        if cat_id.startswith("simkl_") and (combine_enabled or not simkl_enabled):
-                            continue
-                        if cat_id in KITSU_CATALOGS and (combine_enabled or not kitsu_enabled):
-                            continue
-                        if cat_id.startswith("comb_") and (
-                            not combine_enabled or not (mal_enabled or anilist_enabled or simkl_enabled or kitsu_enabled)
-                        ):
+                        if not _watchlist_visible(cat_id):
                             continue
 
                     configured_cat = _configure(cat)
@@ -558,23 +567,7 @@ def filter_user_catalogs(user: dict) -> list[dict]:
                 if cat_id not in user_catalogs:
                     continue
             else:
-                if not enable_catalogs:
-                    continue
-                if cat_id.startswith("mal_") and (combine_enabled or not mal_enabled):
-                    continue
-                if (cat_id == "anilist_favourites" or cat_id.startswith("anilist_custom_")) and (
-                    combine_enabled or not anilist_extra_ok
-                ):
-                    continue
-                if cat_id.startswith("anilist_") and (combine_enabled or not anilist_enabled):
-                    continue
-                if cat_id.startswith("simkl_") and (combine_enabled or not simkl_enabled):
-                    continue
-                if cat_id in KITSU_CATALOGS and (combine_enabled or not kitsu_enabled):
-                    continue
-                if cat_id.startswith("comb_") and (
-                    not combine_enabled or not (mal_enabled or anilist_enabled or simkl_enabled or kitsu_enabled)
-                ):
+                if not _watchlist_visible(cat_id):
                     continue
                 # Omit if the user explicitly unchecked it
                 if cat_id not in user_catalogs:
@@ -601,19 +594,7 @@ def filter_user_catalogs(user: dict) -> list[dict]:
             elif cat_id in imported_ids:
                 pass
             else:
-                if not enable_catalogs:
-                    continue
-                if cat_id.startswith("mal_") and (combine_enabled or not mal_enabled):
-                    continue
-                if cat_id.startswith("anilist_") and (combine_enabled or not anilist_enabled):
-                    continue
-                if cat_id.startswith("simkl_") and (combine_enabled or not simkl_enabled):
-                    continue
-                if cat_id in KITSU_CATALOGS and (combine_enabled or not kitsu_enabled):
-                    continue
-                if cat_id.startswith("comb_") and (
-                    not combine_enabled or not (mal_enabled or anilist_enabled or simkl_enabled or kitsu_enabled)
-                ):
+                if not _watchlist_visible(cat_id):
                     continue
 
             configured_cat = _configure(cat)

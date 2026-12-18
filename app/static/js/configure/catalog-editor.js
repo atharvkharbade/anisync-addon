@@ -16,7 +16,12 @@ function applyCatalogLineup(list, lineup) {
         gates.forEach(gate => { gate.checked = gateIds.has(gate.id); });
         list.dispatchEvent(new Event('configure:lineup-gates'));
         ordered.forEach(row => {
-            row.querySelector('.catalog-checkbox').checked = checked.has(row.dataset.id);
+            // Presets only describe the currently available watchlists.
+            const hiddenList = row.classList.contains('d-none') &&
+                ['mal', 'anilist', 'simkl', 'kitsu', 'combined'].includes(row.dataset.source);
+            if (!hiddenList || checked === beforeRows) {
+                row.querySelector('.catalog-checkbox').checked = checked.has(row.dataset.id);
+            }
             list.append(row);
         });
         document.dispatchEvent(new Event('configure:changed'));

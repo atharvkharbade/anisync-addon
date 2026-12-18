@@ -267,15 +267,7 @@
                         {% if grant.login_enabled and not playback_owner %}
                         <p class="as-row-help">Sign out and sign in through a linked provider to manage this login.</p>
                         {% endif %}
-                        {% if provider == 'stremio' %}
-                        <div class="as-row form-check form-switch as-auth-option">
-                            <label class="form-check-label" for="stremio-push">
-                                <strong>Keep catalogs updated</strong>
-                                <span class="as-row-help d-block">Updates catalog names and order automatically without reinstalling.</span>
-                            </label>
-                            <input class="form-check-input as-switch" role="switch" type="checkbox" id="stremio-push"{% if grant.push_enabled is not sameas false %} checked{% endif %}>
-                        </div>
-                        {% elif not grant.expired and nuvio_config %}
+                        {% if provider == 'nuvio' and not grant.expired and nuvio_config %}
                         <div class="as-row as-auth-option">
                             <div class="as-auth-option-copy">
                                 <strong>Install addon</strong>
@@ -404,6 +396,12 @@
     const index = {{ url_for('ui.index')|tojson }};
     const get = (id) => document.getElementById(id);
     const failed = 'Sign-in or connection failed. Check your credentials and try again.';
+    const reinstallErrors = {
+        restored: 'Reinstall failed. Your previous AniSync installation was restored.',
+        reinstall_failed: 'Could not confirm the reinstall. Check AniSync in your addon list.',
+        recovery_failed: 'Could not verify recovery. Check your addon list and install AniSync again if missing.',
+        duplicates: 'Multiple AniSync entries found for this account. Remove duplicates before reinstalling.',
+    };
     const manualInstall = 'Copy the manifest URL from Install and add it in Nuvio under Settings → Content & Discovery → Addons.';
 
     function busyLabelFor(button) {
@@ -479,7 +477,7 @@
             headers: {'Content-Type': 'application/json'},
             credentials: 'same-origin',
             redirect: 'error',
-            signal: AbortSignal.timeout?.(30000),
+            signal: AbortSignal.timeout?.(path.endsWith('/install') ? 50000 : 30000),
             body: JSON.stringify(signinIntent ? {...data, intent: signinIntent} : data)
         });
         if (!response.ok) {
@@ -1194,19 +1192,6 @@
         });
 
         if (provider === 'stremio') {
-            get('stremio-push')?.addEventListener('change', async (event) => {
-                const control = event.currentTarget;
-                control.disabled = true;
-                try {
-                    await aniSync('/stremio/push-preference', {enabled: control.checked});
-                    report('Preference saved.', 'success');
-                } catch (error) {
-                    control.checked = !control.checked;
-                    report('Could not save the preference.');
-                } finally {
-                    control.disabled = false;
-                }
-            });
             get('stremio-install-btn')?.addEventListener('click', async (event) => {
                 const button = event.currentTarget;
                 const statusEl = get('stremio-install-status');
@@ -1221,9 +1206,10 @@
                     if (result.ok) {
                         document.dispatchEvent(new Event('configure:stremio-installed'));
                         const who = result.profile || 'Stremio';
-                        if (result.result === 'already_installed') setStatus('Already up to date in ' + who + '.', 'info');
-                        else if (result.result === 'updated') setStatus('Updated in ' + who + '. Reload Stremio if it stays open.', 'success');
+                        if (result.result === 'reinstalled') setStatus('Reinstalled in ' + who + '. Reload Stremio if it stays open.', 'success');
                         else setStatus('Installed in ' + who + '. Open or reload Stremio to see it.', 'success');
+                    } else if (reinstallErrors[result.result]) {
+                        setStatus(reinstallErrors[result.result]);
                     } else if (result.result === 'expired') {
                         setStatus('Stremio session expired. Reconnect in Accounts or use Open in Stremio below.');
                     } else if (result.result === 'no_permission') {
@@ -1257,11 +1243,10 @@
                     }
                     if (result.ok) {
                         document.dispatchEvent(new Event('configure:nuvio-installed'));
-                        reportInstall(
-                            result.result === 'already_installed' ? 'Already installed in ' + result.profile + '.'
-                                : 'Installed in ' + result.profile + '. It will appear after Nuvio syncs.',
-                            result.result === 'already_installed' ? 'info' : 'success',
-                        );
+                        const action = result.result === 'reinstalled' ? 'Reinstalled' : 'Installed';
+                        reportInstall(action + ' in ' + result.profile + '. It will appear after Nuvio syncs.', 'success');
+                    } else if (reinstallErrors[result.result]) {
+                        reportInstall(reinstallErrors[result.result], 'error');
                     } else {
                         reportInstall('The shared primary profile is unavailable. ' + manualInstall, 'error');
                     }

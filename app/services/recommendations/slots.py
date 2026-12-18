@@ -1,6 +1,6 @@
 """Slot settings, manifest assignment, and the catalog's cached slot reader."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 from pymongo import ReturnDocument
 
@@ -18,9 +18,6 @@ LEGACY_LIKED_ID = "anisync_liked"
 STATIC_REC_IDS = ("anisync_rec", "anisync_loved")
 REC_ROUTE_IDS = (*STATIC_REC_IDS, *SLOT_IDS, LEGACY_LIKED_ID, LEGACY_THEME_ID, *THEME_IDS)
 LEGACY_LIKED_NAME = "More from your Watchlist"
-# Named rows rotate about once a day. A little under 24 hours, so the daily rebuild's
-# catalog push always lands on a row that is due for a new show.
-SLOT_LIFETIME = timedelta(hours=20)
 OBSOLETE_CACHE_FIELDS = (
     "item_items",
     "item_seed_title",
@@ -67,9 +64,9 @@ def live_row_apps(uid) -> list[str]:
 def live_row_names(uid) -> bool:
     """Whether the user's app re-reads AniSync's row names after install.
 
-    Stremio only learns new names when AniSync pushes them to a linked account; Nuvio
-    re-reads the manifest URL on its own. Everyone else keeps the names from install day,
-    so they get one row with a fixed name instead of rows named after a show.
+    Stremio stores headings in the installed manifest. Nuvio reads them from the
+    addon URL. Both can refresh linked installations when headings change. Other
+    apps keep the names from install day, so they get one fixed-name row.
     """
     if not uid:
         return False
@@ -182,15 +179,15 @@ def choose_slot_map(user: dict, cache: dict, now: datetime) -> dict:
     incomplete = cache.get("history_complete") is False
     protected = []
     assignable = []
-    # Set by "Refresh my rows" or a change to the settings rows are picked by: rows assigned
-    # before it are due now rather than when their lifetime ends.
+    # Only a published rebuild requests rotation. A manifest read while the
+    # next rebuild is pending must not pick a show from yesterday's candidates.
     requested = cache.get("rotate_requested_at")
     for slot in slots:
         row = previous.get(slot)
         unsafe = row and user.get("hide_nsfw", True) and row.get("is_adult")
         if row and not unsafe:
             assigned = _utc(row["assigned_at"])
-            fresh = now - assigned < SLOT_LIFETIME and not (requested and assigned < _utc(requested))
+            fresh = not requested or assigned >= _utc(requested)
             if incomplete or (not row.get("invalid") and fresh):
                 protected.append(row)
                 continue

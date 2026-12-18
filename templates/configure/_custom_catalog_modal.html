@@ -280,7 +280,7 @@
                         </div>
                         <div class="mb-3">
                             <label class="form-label small fw-semibold" for="cc-mdb-apikey">MDBList API key</label>
-                            <input type="password" class="form-control as-input" id="cc-mdb-apikey" autocomplete="new-password"
+                            <input type="text" class="form-control as-input as-secret-key" id="cc-mdb-apikey" autocomplete="off" spellcheck="false" autocapitalize="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"
                                    maxlength="256" placeholder="Paste your MDBList API key">
                             <p class="as-row-help mt-1 mb-0">Stored securely on your account when you save.</p>
                             <div id="cc-mdb-saved" class="mt-2" {% if not user.get('mdblist_api_key') %}hidden{% endif %}>
@@ -314,6 +314,7 @@
                             <div class="col-12 col-sm-3">
                                 <label class="form-label small fw-semibold" for="cc-tmdb-media">Type</label>
                                 <select class="form-select as-select as-field-control" id="cc-tmdb-media">
+                                    <option value="both" selected>Both</option>
                                     <option value="series">Series</option>
                                     <option value="movie">Movies</option>
                                 </select>

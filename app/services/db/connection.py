@@ -99,10 +99,10 @@ def init_indexes():
             grants = db.get_collection(f"{provider}_user_grants")
             grants.create_index("identity", unique=True)
             grants.create_index("watched_due_at", sparse=True)
+            grants.create_index("push_due_at", sparse=True)
             grants.create_index("watched_poll_at", sparse=True)
             db.get_collection(f"{provider}_signin_attempts").create_index("binding")
             db.get_collection(f"{provider}_signin_attempts").create_index("target_uid")
-        db.get_collection("stremio_user_grants").create_index("push_due_at", sparse=True)
         db.get_collection("kitsu_user_grants").create_index("refresh_token_sha256")
         db.get_collection("kitsu_user_leases").create_index("expires_at", expireAfterSeconds=0)
         db.get_collection("sessions").create_index("expiry", expireAfterSeconds=0)
@@ -197,6 +197,10 @@ def init_indexes():
         tmdb_prov_col = db.get_collection("tmdb_providers_cache")
         tmdb_prov_col.create_index([("media", 1), ("region", 1)], unique=True)
         tmdb_prov_col.create_index("expires_at", expireAfterSeconds=0)
+
+        tmdb_avail_col = db.get_collection("tmdb_provider_availability_cache")
+        tmdb_avail_col.create_index([("media", 1), ("region", 1)], unique=True)
+        tmdb_avail_col.create_index("expires_at", expireAfterSeconds=0)
 
         tmdb_disc_col = db.get_collection("tmdb_discover_cache")
         tmdb_disc_col.create_index([("provider_id", 1), ("media", 1), ("region", 1)], unique=True)

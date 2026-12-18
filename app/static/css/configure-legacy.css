@@ -465,13 +465,20 @@
         flex-direction: column;
     }
     .preview-header {
+        flex-wrap: wrap;
+        gap: 4px 8px;
         display: flex;
         align-items: center;
         justify-content: space-between;
         margin-bottom: 10px;
         flex-shrink: 0;
     }
+    .preview-item-count .badge {
+        white-space: normal;
+        line-height: 1.3;
+    }
     .preview-title {
+        white-space: nowrap;
         font-size: 0.88rem;
         font-weight: 600;
         color: #f1f5f9;
@@ -841,3 +848,9 @@
         z-index: 5;
         transition: opacity 0.15s ease;
     }
+
+/* API keys: shown as dots without being password fields, so password managers don't offer to save them. */
+.as-secret-key:not(.is-revealed) {
+    -webkit-text-security: disc;
+    text-security: disc;
+}

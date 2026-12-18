@@ -9,7 +9,8 @@ from app.api import stremio
 from app.lib.addon_url import addon_url_key, manifest_url, owns_manifest_url
 from app.lib.log import get_logger
 from app.routes.manifest.builder import MANIFEST, build_user_manifest, filter_user_catalogs
-from app.routes.manifest.catalogs import SHOW_PAGE_CATALOG_IDS
+from app.routes.manifest.catalogs import SHOW_PAGE_CATALOG_IDS, recommendation_names
+from app.services import nuvio_catalog_push
 from app.services.db.connection import users_collection
 from app.services.db.install_links import (
     GENERATION,
@@ -84,13 +85,38 @@ async def _push(grant: dict, user: dict, catalogs: list[dict]) -> tuple[str, str
     if isinstance(installed, list) and _digest(installed) == digest and updated_resources is None:
         return "unchanged", None
 
+    # A rebuild can finish seconds after a manual install. Only a change to
+    # generated headings should bypass the ordinary one-hour write limit.
+    reinstall = (
+        grant.get("push_recommendations") and user.get("enable_recommendations")
+        and isinstance(installed, list) and recommendation_names(installed) != recommendation_names(catalogs)
+    )
+    if reinstall:
+        if not owns_manifest_url(addon.get("transportUrl"), user, stremio_scheme=True):
+            return "superseded", None
+        if (addon.get("flags") or {}).get("protected") or addon.get("enabled") is False:
+            return "protected", None
+    elif _cooldown_until(grant, datetime.now(UTC)):
+        return "deferred", None
+
     latest, latest_modified = await stremio.addon_collection_get(key)
     if latest_modified != last_modified or _digest(latest) != _digest(addons):
         return "collection_changed", None
-    if not grants("stremio").find_one({
-        **selector(grant), "push_enabled": {"$ne": False}, "expired": {"$ne": True},
-    }, {"_id": 1}):
+    active = {**selector(grant), "push_enabled": {"$ne": False}, "expired": {"$ne": True}}
+    if reinstall:
+        active.update(can_manage_addons=True, push_request=grant["push_request"])
+    if not grants("stremio").find_one(active, {"_id": 1}):
         return "superseded", None
+
+    if reinstall:
+        current = exact_user(grant["_id"])
+        if not current or current.get("is_guest") or not current.get("enable_recommendations") or manifest_url(current) != manifest_url(user):
+            return "superseded", None
+        desired = build_user_manifest(grant["_id"], current, schedule_recommendations=False)
+        if recommendation_names(desired["catalogs"]) != recommendation_names(catalogs):
+            return "collection_changed", None
+        outcome = await _reinstall(key, current, latest, matches, desired)
+        return outcome, _digest(desired["catalogs"]) if outcome == "reinstalled" else None
 
     new_manifest = {**addon["manifest"], "catalogs": catalogs}
     if updated_resources is not None:
@@ -227,6 +253,12 @@ async def run_push(uid: str) -> None:
                 logger.warning("Stremio push lease release failed: %s", type(error).__name__)
 
 
+def _cooldown_until(grant, now):
+    last = grant.get("pushed_at")
+    due = last.replace(tzinfo=UTC) + INTERVAL if last else None
+    return due if due and due > now else None
+
+
 async def _run_claimed(uid: str) -> None:
     collection = grants("stremio")
     now = datetime.now(UTC)
@@ -239,9 +271,9 @@ async def _run_claimed(uid: str) -> None:
     scope = selector(grant)
     requested = {**scope, "push_request": grant["push_request"]}
     # The hourly limit counts writes only: a skipped attempt (not installed yet, unchanged) costs nothing.
-    last = grant.get("pushed_at")
-    if last and last.replace(tzinfo=UTC) + INTERVAL > now:
-        collection.update_one(requested, {"$set": {"push_due_at": last.replace(tzinfo=UTC) + INTERVAL}})
+    due = _cooldown_until(grant, now)
+    if due and not grant.get("push_recommendations"):
+        collection.update_one(requested, {"$set": {"push_due_at": due}})
         return
     if not collection.update_one(requested, {"$set": {"push_attempted_at": now}}).matched_count:
         return
@@ -283,10 +315,63 @@ async def _run_claimed(uid: str) -> None:
         fields.update(push_digest=digest, pushed_at=datetime.now(UTC))
     collection.update_one(scope, {"$set": fields})
     # A request that arrived during the write has its own due time.
-    if outcome == "collection_changed":
+    if outcome == "deferred":
+        collection.update_one(requested, {"$set": {"push_due_at": due}, "$unset": {"push_recommendations": ""}})
+    elif outcome == "collection_changed":
         collection.update_one(requested, {"$set": {"push_due_at": now + INTERVAL}})
     else:
-        collection.update_one(requested, {"$unset": {"push_due_at": "", "push_request": ""}})
+        collection.update_one(requested, {"$unset": {"push_due_at": "", "push_request": "", "push_recommendations": ""}})
+
+
+async def _reinstall(key: str, user: dict, addons: list[dict], matches: list[int], desired: dict) -> str:
+    # Shared by explicit installs and changed recommendation headings.
+    position = matches[0]
+    original = addons[position]
+    fresh = {**original, "transportUrl": manifest_url(user), "manifest": desired}
+    remaining = [addon for i, addon in enumerate(addons) if i not in matches]
+
+    async def read():
+        current, _ = await stremio.addon_collection_get(key)
+        return current, [row for row in current if _matches(row, user)]
+
+    def confirmed(rows):
+        return (len(rows) == 1 and rows[0].get("transportUrl") == fresh["transportUrl"]
+                and rows[0].get("manifest", {}).get("catalogs") == desired["catalogs"]
+                and rows[0].get("manifest", {}).get("resources") == desired["resources"])
+
+    removed = False
+    try:
+        await stremio.addon_collection_set(key, remaining)
+        current, mine = await read()
+        if mine:
+            return "reinstall_failed"
+        removed = True
+        current.insert(position, fresh)
+        await stremio.addon_collection_set(key, current)
+        _, mine = await read()
+        if confirmed(mine):
+            return "reinstalled"
+        raise stremio.StremioError()
+    except (Exception, asyncio.CancelledError) as error:
+        # A timed-out write may already have landed. Never replay a stale collection.
+        try:
+            async with asyncio.timeout(10):
+                current, mine = await read()
+                if removed and confirmed(mine):
+                    outcome = "reinstalled"
+                elif mine:
+                    outcome = "reinstall_failed"
+                else:
+                    current.insert(position, original)
+                    await stremio.addon_collection_set(key, current)
+                    _, mine = await read()
+                    outcome = "restored" if mine else "recovery_failed"
+        except Exception as recovery_error:
+            logger.warning("Stremio reinstall recovery failed: %s", type(recovery_error).__name__)
+            outcome = "recovery_failed"
+        if isinstance(error, (asyncio.CancelledError, stremio.InvalidKey)):
+            raise
+        return outcome
 
 
 async def _install_once(key: str, grant: dict, uid: str, user: dict) -> str:
@@ -295,38 +380,26 @@ async def _install_once(key: str, grant: dict, uid: str, user: dict) -> str:
     desired = build_user_manifest(uid, user, schedule_recommendations=False)
     digest = _digest(desired["catalogs"])
     matches = [i for i, addon in enumerate(addons) if _matches(addon, user)]
-    if len(matches) == 1:
-        current = addons[matches[0]]
-        current_manifest = current.get("manifest") or {}
-        if (
-            current.get("transportUrl") == destination
-            and isinstance(current_manifest.get("catalogs"), list)
-            and _digest(current_manifest["catalogs"]) == digest
-            and current_manifest.get("resources") == desired["resources"]
-        ):
-            return "already_installed"
-
     latest, latest_modified = await stremio.addon_collection_get(key)
     if latest_modified != last_modified or _digest(latest) != _digest(addons):
         raise LinkConflict()
-    if not exact_user(uid) or not grants("stremio").find_one(
+    current_user = exact_user(uid)
+    if not current_user or manifest_url(current_user) != destination or not grants("stremio").find_one(
         {**selector(grant), "expired": {"$ne": True}}, {"_id": 1}
     ):
         raise LinkConflict()
 
     if matches:
-        first = matches[0]
-        latest[first] = {**latest[first], "transportUrl": destination, "manifest": desired}
-        for dup in reversed(matches[1:]):
-            latest.pop(dup)
-        outcome = "updated"
+        outcome = await _reinstall(key, user, latest, matches, desired)
+        if outcome != "reinstalled":
+            return outcome
     else:
         # Just above the first addon that would take over AniSync's shows (else last), so the
         # app shows AniSync's seasons and episodes and the user's other rows keep their order.
         from app.services.addon_order import stremio_install_index
         latest.insert(stremio_install_index(latest), {"transportUrl": destination, "manifest": desired})
         outcome = "installed"
-    await stremio.addon_collection_set(key, latest)
+        await stremio.addon_collection_set(key, latest)
     grants("stremio").update_one(
         selector(grant),
         {"$set": {"push_digest": digest, "pushed_at": datetime.now(UTC), "push_outcome": "pushed"}},
@@ -363,29 +436,27 @@ async def install_to_collection(uid: str, user: dict, grant: dict) -> str:
             logger.warning("Stremio install lease release failed: %s", type(error).__name__)
 
 
-def start_push(uid: str) -> None:
-    task = asyncio.create_task(run_push(uid))
+def start_push(uid: str, *, nuvio: bool = False) -> None:
+    task = asyncio.create_task(nuvio_catalog_push.run_push(uid) if nuvio else run_push(uid))
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
 
 
-def request_push(uid: str) -> None:
+def request_push(uid: str, *, recommendations: bool = False) -> None:
+    fields = {"push_due_at": datetime.now(UTC), "push_request": token_hex(12)}
+    if recommendations:
+        fields["push_recommendations"] = True
+        if nuvio_catalog_push.schedule(uid):
+            start_push(uid, nuvio=True)
     try:
         result = grants("stremio").update_one(
             {"_id": uid, "push_enabled": {"$ne": False}, "expired": {"$ne": True}},
-            {"$set": {"push_due_at": datetime.now(UTC), "push_request": token_hex(12)}},
+            {"$set": fields},
         )
         if result.matched_count:
             start_push(uid)
     except Exception as error:
         logger.warning("Stremio catalog push could not be scheduled: %s", type(error).__name__)
-
-
-def set_push_enabled(uid: str, enabled: bool, link_id: str) -> bool:
-    update = {"$set": {"push_enabled": enabled}}
-    if not enabled:
-        update["$unset"] = {"push_due_at": "", "push_request": ""}
-    return bool(grants("stremio").update_one({"_id": uid, "link_id": link_id}, update).matched_count)
 
 
 async def sweep_pushes() -> None:
@@ -405,7 +476,11 @@ async def sweep_pushes() -> None:
                 uids.update(row["uid"] for row in replacements)
             # Existing grants may never schedule another catalog push on their own.
             uids.update(legacy_migration_candidates())
-            await asyncio.gather(*(run_push(uid) for uid in uids))
+            nuvio_due = grants("nuvio").find({
+                "push_due_at": {"$lte": datetime.now(UTC)}, "expired": {"$ne": True},
+            }, {"_id": 1}).sort("push_due_at", 1).limit(40)
+            await asyncio.gather(*(run_push(uid) for uid in uids),
+                                 *(nuvio_catalog_push.run_push(row["_id"]) for row in nuvio_due))
         except Exception as error:
             logger.warning("Stremio push sweep failed: %s", type(error).__name__)
 

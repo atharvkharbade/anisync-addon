@@ -122,10 +122,11 @@ document.addEventListener('DOMContentLoaded', () => {
     async function loadTmdbProviders() {
         if (!tmdbProviderSelect || !tmdbMediaSelect) return;
         const reqId = ++tmdbLoadCounter;
-        const media = tmdbMediaSelect.value || 'series';
+        const media = tmdbMediaSelect.value || 'both';
         const region = contentRegionSelect?.value || 'US';
         tmdbProviderSelect.replaceChildren();
         tmdbProviderSelect.disabled = true;
+        let hasProviders = false;
         try {
             const url = `/custom-catalog/tmdb-providers?media=${encodeURIComponent(media)}&region=${encodeURIComponent(region)}`;
             const resp = await fetch(url, {headers: {'Accept': 'application/json'}});
@@ -135,6 +136,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 showError((data && data.error) || 'Could not load streaming providers.');
                 return;
             }
+            if (data.providers.length === 0) {
+                const emptyOpt = document.createElement('option');
+                emptyOpt.value = '';
+                emptyOpt.textContent = 'No streaming services with anime in this region';
+                tmdbProviderSelect.replaceChildren(emptyOpt);
+                showError('No streaming services with anime were found in this region.');
+                return;
+            }
+            hasProviders = true;
             const opts = data.providers.map(provider => {
                 const opt = document.createElement('option');
                 opt.value = String(provider.provider_id);
@@ -149,7 +159,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 showError('Network error while loading streaming providers.');
             }
         } finally {
-            if (reqId === tmdbLoadCounter) tmdbProviderSelect.disabled = false;
+            if (reqId === tmdbLoadCounter) tmdbProviderSelect.disabled = !hasProviders;
         }
     }
 
@@ -469,7 +479,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (selectedKind === 'tmdb_streaming') {
             return {
                 provider_id: Number(tmdbProviderSelect?.value || 0),
-                media: tmdbMediaSelect?.value || 'series',
+                media: tmdbMediaSelect?.value || 'both',
             };
         }
         return {list_url: (document.getElementById('cc-mdb-target')?.value || '').trim()};

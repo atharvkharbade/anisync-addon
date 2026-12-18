@@ -312,6 +312,7 @@ def _pick_sequel_backdrop(
 
     meta = item["meta"]
     original_background = meta.get("background")
+    kitsu_banner = None
     for banner in (
         meta.get("_kitsu_banner"),
         meta.get("kitsu_cover"),
@@ -319,7 +320,13 @@ def _pick_sequel_backdrop(
         _cached_kitsu_cover(kitsu.get(kitsu_id, {})),
     ):
         if isinstance(banner, str) and banner.strip() and banner.strip() not in disallow:
-            return banner.strip()
+            kitsu_banner = banner.strip()
+            break
+
+    # Respect an explicit Kitsu backdrop preference; otherwise prefer native 16:9 sources first
+    # because Kitsu cover banners are ultra-wide (~3:1) and crop heavily on landscape cards.
+    if backdrop_pref == "kitsu" and kitsu_banner:
+        return kitsu_banner
 
     if backdrop_pref == "fanarttv":
         ranked = rank_fanart_series_backgrounds(fanart_data)
@@ -337,6 +344,9 @@ def _pick_sequel_backdrop(
         unused = [url for url in ranked_tmdb if url not in disallow]
         if unused:
             return unused[(season - 1) % len(unused)]
+
+    if kitsu_banner:
+        return kitsu_banner
 
     for entry in anizp_entries:
         episodes = entry.get("episodes") if isinstance(entry, dict) else None

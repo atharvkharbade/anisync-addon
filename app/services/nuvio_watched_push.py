@@ -44,9 +44,9 @@ def _snapshot_key(grant: dict, profile_index: int) -> str:
     return f"{grant['_id']}:{grant['account_id']}:{profile_index}"
 
 
-def _load_snapshot(grant: dict) -> dict | None:
+def _load_snapshot(grant: dict, profile_index: int) -> dict | None:
     try:
-        return _snapshots().find_one({"uid": grant["_id"], "account_id": grant["account_id"]})
+        return _snapshots().find_one({"_id": _snapshot_key(grant, profile_index)})
     except Exception as error:
         logger.debug("Nuvio watched snapshot unreadable: %s", type(error).__name__)
         return None
@@ -175,7 +175,7 @@ async def _read_watched(
     profiles = await nuvio.profiles(token, grant["account_id"])
     profile = nuvio_user_auth.linked_profile(profiles, grant)
     read = None
-    saved = None if full_read else _load_snapshot(grant)
+    saved = None if full_read else _load_snapshot(grant, profile.index)
     if saved:
         try:
             read = await _read_delta(token, profile, saved)

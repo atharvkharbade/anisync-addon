@@ -46,6 +46,11 @@ logger = get_logger("http")
 
 POSSIBLE_CATS = [
     "anisync_search",
+    "comb_watching",
+    "comb_plan_to_watch",
+    "comb_completed",
+    "comb_paused_on_hold",
+    "comb_dropped",
     "mal_watching",
     "mal_plan_to_watch",
     "mal_completed",
@@ -64,11 +69,6 @@ POSSIBLE_CATS = [
     "simkl_hold",
     "simkl_dropped",
     *KITSU_CATALOGS,
-    "comb_watching",
-    "comb_plan_to_watch",
-    "comb_completed",
-    "comb_paused_on_hold",
-    "comb_dropped",
     "anisync_rec",
     "anisync_loved",
     *SLOT_IDS,
@@ -132,6 +132,7 @@ _KEY_VALIDITY_FIELDS = {
 }
 _CLEARABLE_FIELDS = (*_KEY_VALIDITY_FIELDS, "custom_poster_pattern", *ART_PATTERN_FIELDS, "mdblist_api_key")
 _CATALOG_FIELDS = (
+    "preserve_watchlist_rows",
     "catalogs", "catalogs_order", "catalog_configs", "rec_slots_migrated", "rec_item_slots", "rec_theme_rows", "enable_search",
 )
 
@@ -235,6 +236,8 @@ def _catalog_form_changes(user, form, edit_kitsu, *, new_themes=()):
         "rec_slots_migrated": True,
         "rec_item_slots": normalized["rec_item_slots"],
     }
+    if form.get("preserve_watchlist_rows") == "1":
+        change["preserve_watchlist_rows"] = True
     if "cat_anisync_search" in form:
         change["enable_search"] = "anisync_search" in enabled
     return _prune_imported_catalog_settings(change, user)
