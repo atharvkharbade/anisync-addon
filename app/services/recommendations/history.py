@@ -270,11 +270,29 @@ def _merge_show(target: dict, show: dict) -> None:
         target[field] = _latest(target[field], show[field])
 
 
+def _owners_agree(clashing: dict, own: dict, rows: list) -> bool:
+    """True when each clashing ID has one owning tracker's value and those owners' entries point at each other.
+
+    Simkl files every season under one show, so its MAL/AniList IDs can name another season. When MAL's own
+    entry and AniList's own entry agree, that's noise, not two different shows merged together.
+    """
+    if not clashing or any(len(own.get(field, ())) != 1 for field in clashing):
+        return False
+    resolved = {field: next(iter(own[field])) for field in clashing}
+    for _tracker, row_own, direct in rows:
+        if not any(field in clashing for field in row_own):
+            continue
+        if any(direct.get(field) not in (None, value) for field, value in resolved.items()):
+            return False
+    return True
+
+
 def _merge_rows(rows: list[dict], merged: HistoryShows, *, tracker_totals: bool = False) -> None:
     mapping = _mapping_index(rows, strict=True) if tracker_totals else _mapping_index(rows)
     groups = {}
     tracker_entries = {}
     group_sources = {}
+    group_rows = {}
     indexed = {}
     for row in rows:
         if tracker_totals:
@@ -297,6 +315,7 @@ def _merge_rows(rows: list[dict], merged: HistoryShows, *, tracker_totals: bool 
                     "own": {f: {v} for f, v in row_own.items()},
                     "direct": {f: {v} for f, v in row_direct.items()},
                 }
+                group_rows[group] = [(row["_tracker"], row_own, row_direct)]
         else:
             group, *duplicates = matches
             target, group_aliases = groups[group]
@@ -307,6 +326,7 @@ def _merge_rows(rows: list[dict], merged: HistoryShows, *, tracker_totals: bool 
                     sources["own"].setdefault(f, set()).add(v)
                 for f, v in row_direct.items():
                     sources["direct"].setdefault(f, set()).add(v)
+                group_rows[group].append((row["_tracker"], row_own, row_direct))
         if tracker_totals:
             tracker_entries[group].append({
                 "tracker": row["_tracker"], "total_episodes": row["episodes"],
@@ -324,6 +344,7 @@ def _merge_rows(rows: list[dict], merged: HistoryShows, *, tracker_totals: bool 
                     for bucket_name in ("own", "direct"):
                         for f, vals in dup_sources[bucket_name].items():
                             group_sources[group][bucket_name].setdefault(f, set()).update(vals)
+                    group_rows[group].extend(group_rows.pop(duplicate))
             aliases = group_aliases
         indexed.update(dict.fromkeys(aliases, group))
 
@@ -337,10 +358,11 @@ def _merge_rows(rows: list[dict], merged: HistoryShows, *, tracker_totals: bool 
                     if len({val for f, val in aliases if f == field}) > 1
                 }
                 unresolved = {}
+                owners_agree = _owners_agree(clashing, sources["own"], group_rows[group])
                 for field, vals in clashing.items():
                     own = sources["own"].get(field, set())
                     direct = sources["direct"].get(field, set())
-                    if len(own) == 1 and (direct == own or len(clashing) == 1):
+                    if len(own) == 1 and (direct == own or len(clashing) == 1 or owners_agree):
                         # A tracker's ID for its own entry beats the mapping table and other trackers' guesses
                         # (e.g. Simkl listing an older Kitsu ID). Several clashing fields mean two shows were merged.
                         row[field] = next(iter(own))
@@ -356,8 +378,16 @@ def _merge_rows(rows: list[dict], merged: HistoryShows, *, tracker_totals: bool 
                         "ids_text": ids_text,
                     })
                     continue
+            # A tracker that pointed this show at another entry (Simkl's one-show-for-all-seasons IDs)
+            # doesn't get a say in its progress.
+            outliers = {
+                tracker for tracker, _own, direct in group_rows[group]
+                if any(field in direct and direct[field] != row.get(field) for field in clashing)
+            } if len(aliases) != len({field for field, _ in aliases}) else set()
             latest = {}
             for entry in sorted(tracker_entries[group], key=lambda entry: entry["date"]):
+                if entry["tracker"] in outliers:
+                    continue
                 latest[entry["tracker"]] = entry
             canonical = _resolve_canonical_tracker_data(list(latest.values()))
             row["canonical_episodes"] = canonical["total_episodes"]

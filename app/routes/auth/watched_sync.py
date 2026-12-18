@@ -59,7 +59,7 @@ async def _configure(*, resync: bool):
                 if grant.get("watched_sync_enabled") is not True:
                     raise LinkConflict()
                 if not watched_push.request_full(provider, grant):
-                    return {"ok": False, "error": "Wait 10 minutes between re-sync requests."}, 429, {
+                    return {"ok": False, "error": "Wait 10 minutes between full syncs."}, 429, {
                         "Cache-Control": "no-store",
                     }
                 queued = True

@@ -39,6 +39,10 @@ query ($id: Int, $idMal: Int) {
         airingAt
       }
     }
+    nextAiringEpisode {
+      episode
+      airingAt
+    }
     trailer {
       id
       site
@@ -243,15 +247,16 @@ def _parse_anilist_media(media: dict) -> dict:
         "cover": best_cover(media.get("coverImage")),
         "banner": (media.get("bannerImage") or "").strip(),
         # Episode number -> unix air time; dates airing episodes that ani.zip and Kitsu haven't caught up on.
-        "aired": _airing_times(media.get("airingSchedule")),
+        "aired": _airing_times(media.get("airingSchedule"), media.get("nextAiringEpisode")),
         "english_title": ((media.get("title") or {}).get("english") or "").strip(),
     }
 
 
-def _airing_times(schedule) -> dict:
+def _airing_times(schedule, next_airing=None) -> dict:
     out = {}
     nodes = schedule.get("nodes") if isinstance(schedule, dict) else None
-    for node in nodes or []:
+    # The schedule page holds the first 50 episodes only; long runners (One Piece) need the next one added.
+    for node in [*(nodes or []), next_airing]:
         if not isinstance(node, dict):
             continue
         episode, at = node.get("episode"), node.get("airingAt")

@@ -4,7 +4,7 @@
 {%- set written = counts.get('written', 0) or 0 -%}
 {%- set updated = counts.get('titles_updated') if counts.get('titles_updated') is not none else written -%}
 {%- set skipped_list = (sync_items.get('skipped') if sync_items is mapping else []) or [] -%}
-{%- if status == 'failed' -%}Watch sync failed. Check your connection or try re-syncing.
+{%- if status == 'failed' -%}Watch sync failed. Check your connection or try Sync everything.
 {%- elif status == 'partial' and skipped_list -%}
 {%- if skipped_list|length == 1 -%}Skipped: {{ skipped_list[0].get('title', 'Unknown') }}{% if skipped_list[0].get('detail') %} ({{ skipped_list[0].get('detail') }}){% endif %}.
 {%- elif skipped_list|length == 2 -%}Skipped: {{ skipped_list[0].get('title', 'Unknown') }}, {{ skipped_list[1].get('title', 'Unknown') }}. Tap Skipped above for reasons.
@@ -67,7 +67,7 @@
     <button class="as-btn as-watched-resync" type="button" id="{{ provider }}-watched-resync"
             {% if grant.expired or not watched_available or grant.watched_sync_enabled is not sameas true or is_running %}disabled{% endif %}>
         <i class="fa-solid fa-rotate{% if is_running %} fa-spin{% endif %}" aria-hidden="true"></i>
-        <span>Re-sync</span>
+        <span>Sync everything</span>
     </button>
     {% endif %}
 </div>
@@ -504,7 +504,7 @@
                 : (response.status === 503 || response.status === 403) && payload?.error && payload.error !== failed
                     ? payload.error
                 : response.status === 429 && path === '/watched-sync/resync'
-                    ? 'Wait 10 minutes between re-sync requests.'
+                    ? 'Wait 10 minutes between full syncs.'
                     : response.status === 429 ? 'Too many attempts. Try again in a minute.' : failed;
             throw new Error(message);
         }
@@ -842,7 +842,7 @@
             const written = counts?.written || 0;
             const updated = counts?.titles_updated ?? written;
             const skippedList = Array.isArray(items?.skipped) ? items.skipped : [];
-            if (status === 'failed') return 'Watch sync failed. Check your connection or try re-syncing.';
+            if (status === 'failed') return 'Watch sync failed. Check your connection or try Sync everything.';
             if (status === 'partial' && skippedList.length) {
                 if (skippedList.length === 1) {
                     const first = skippedList[0];
@@ -908,7 +908,7 @@
             if (!currentItems || !Array.isArray(currentItems[bucket])) {
                 drawerListEl.hidden = true;
                 drawerEmptyEl.hidden = false;
-                drawerEmptyEl.textContent = 'Show names are saved on your next sync. Tap Re-sync to view this list.';
+                drawerEmptyEl.textContent = 'Show names are saved on your next sync. Tap Sync everything to view this list.';
                 return;
             }
 
@@ -919,7 +919,7 @@
                 drawerEmptyEl.textContent = bucket === 'skipped'
                     ? 'No shows were skipped in this sync.'
                     : (bucket === 'updated'
-                        ? 'No new marks were needed; everything was already synced.'
+                        ? 'Nothing needed marking; everything was already up to date.'
                         : 'No titles were checked in this sync.');
                 return;
             }
@@ -1172,9 +1172,9 @@
         resync?.addEventListener('click', async () => {
             const label = provider === 'stremio' ? 'Stremio' : 'Nuvio';
             const ok = await window.asConfirm({
-                title: `Re-sync to ${label}?`,
-                message: 'This can restore marks you removed there.',
-                confirmLabel: 'Re-sync',
+                title: `Sync everything to ${label}?`,
+                message: `Anything your trackers show as watched will be marked again, including episodes you unmarked in ${label}.`,
+                confirmLabel: 'Sync',
             });
             if (!ok) return;
             resync.disabled = true;
@@ -1186,7 +1186,7 @@
                 reportWatched('');
                 pollTimer = setTimeout(pollWatchedStatus, 800);
             } catch (error) {
-                reportWatched(error.message === failed ? 'Could not queue watch re-sync.' : error.message);
+                reportWatched(error.message === failed ? 'Could not start the full sync.' : error.message);
             } finally {
                 watched.disabled = false;
                 resync.disabled = !watched.checked || syncingNow;

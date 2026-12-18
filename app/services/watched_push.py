@@ -311,6 +311,9 @@ async def _sync(
     if on_progress:
         on_progress("pushing", 0, result.titles, result)
     engine_options = {"completed_marked": completed_marked}
+    if provider == "nuvio":
+        # Re-sync and first connect read Nuvio's whole history; other runs read only what changed.
+        engine_options["full_read"] = mode == "full"
     guard = before_write
     if provider == "stremio":
         options = skip_options(user)
@@ -538,6 +541,10 @@ async def run(uid: str, provider: str) -> None:
         owner = claim_write_lease(key, duration=LEASE_SECONDS)
         if owner:
             await _run_claimed(uid, provider, key, owner)
+    except LinkConflict:
+        # Stremio's and Nuvio's runs for one account can start together; the one that misses the account
+        # lock stays due and the next sweep (30 s) runs it.
+        logger.info("Watched sync provider=%s busy with another update; retrying shortly", provider)
     except Exception as error:
         logger.warning("Watched sync worker failed: %s", type(error).__name__)
     finally:

@@ -94,7 +94,9 @@ async def handle_root_meta(meta_type: str, meta_id: str):
 
 
 @meta_bp.route("/<user_id>/meta/<string:meta_type>/<string:meta_id>.json")
-@rate_limit(limit=120, period_seconds=60)
+# Nuvio fetches the page of every watched series (2 at a time, per device) to draw its "fully watched"
+# badges, so a big history on two devices passes a few hundred pages a minute. Pages come from cache.
+@rate_limit(limit=600, period_seconds=60)
 async def handle_meta(user_id: str, meta_type: str, meta_id: str):
     meta_id = urllib.parse.unquote(meta_id)
     if meta_type not in ["anime", "series", "movie"]:

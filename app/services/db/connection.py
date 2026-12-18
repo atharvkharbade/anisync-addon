@@ -211,6 +211,8 @@ def init_indexes():
         db.get_collection("english_title_cache").create_index("expires_at", expireAfterSeconds=0)
 
         db.get_collection("recommendations_cache").create_index("uid", unique=True)
+        # Account deletion and transfers also clear rows keyed by the legacy ``user_id`` field.
+        db.get_collection("recommendations_cache").create_index("user_id", sparse=True)
         db.get_collection("recommendations_cache").create_index("expires_at", expireAfterSeconds=0)
         for name in ("anime_features", "anime_recs", "anime_rec_discovery"):
             db.get_collection(name).create_index("expires_at", expireAfterSeconds=0)

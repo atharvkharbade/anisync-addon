@@ -244,6 +244,16 @@ async def watched_page(token: str, profile_index: int, page: int) -> list[dict]:
     })
 
 
+DELTA_LIMIT = 1000
+
+
+async def watched_delta(token: str, profile_index: int, since_event_id: int) -> list[dict]:
+    """Watched-history upsert/delete events after ``since_event_id``, oldest first (at most DELTA_LIMIT)."""
+    return await _rpc("sync_pull_watched_items_delta", token, {
+        "p_profile_id": profile_index, "p_since_event_id": since_event_id, "p_limit": DELTA_LIMIT,
+    })
+
+
 async def watched_cursor(token: str, profile_index: int) -> int:
     cursor = await _request("POST", "/rest/v1/rpc/sync_get_watched_items_delta_cursor", token=token, body={
         "p_profile_id": profile_index,
