@@ -72,6 +72,9 @@ Watch an episode in Stremio or Nuvio and AniSync updates your progress on every 
 * **Add Shows as You Watch**: Starting a show that isn't on your list adds it to your list.
 * **Rewatches**: Playing episode 1 of a completed show starts a rewatch. You can turn this off.
 * **Per-Tracker Control**: Choose which trackers receive progress updates.
+* **Sign in with Stremio or Nuvio (optional)**: AniSync keeps your rows and their names up to date by itself, and episodes you've watched on your trackers show as watched in the app.
+* **Continue Watching Sync**: Use both Stremio and Nuvio? Your resume points follow you between them.
+* **Tracker Compare**: A read-only, side-by-side view of where your trackers disagree on status, progress, or score.
 
 ---
 
@@ -153,7 +156,8 @@ Choose where you want your anime summaries, ratings, and artwork to come from:
 * **Kitsu (Default)**: Fast metadata with reliable stream matching.
 * **MyAnimeList (MAL)**: Official MAL descriptions and community scores.
 * **AniList**: AniList summaries, average ratings, and clean textless posters.
-* **Custom**: Total freedom to independently choose your preferred source for **Series Synopsis**, **Episode Summaries** (AniZip / Kitsu / MAL), **Cover Posters**, **Backdrop Wallpaper** (TheTVDB / Fanart.tv / Cinemeta / Kitsu / AniList / Simkl), and **Airing Countdowns**.
+* **TheTVDB**: Episode titles, summaries, and thumbnails, with translations in many languages.
+* **Custom**: Total freedom to independently choose your preferred source for **Series Synopsis**, **Episode Summaries** (AniZip / Kitsu / MAL / TheTVDB), **Cover Posters**, **Backdrop Wallpaper** (TheTVDB / Fanart.tv / Cinemeta / Kitsu / AniList / Simkl), and **Airing Countdowns**.
 
 ---
 
@@ -162,6 +166,8 @@ Switch anime and episode titles across the whole addon with one click:
 * **English** (e.g. *Attack on Titan*, *Case Closed*)
 * **Romaji** (e.g. *Shingeki no Kyojin*, *Meitantei Conan*)
 * **Japanese / Native** (e.g. *進撃の巨人*, *名探偵コナン*)
+
+Show pages can also use a different language for titles, synopses, and episode summaries: English, French, Spanish, German, Italian, Portuguese (Brazil and Portugal), Russian, Korean, Chinese, or Japanese. Missing translations fall back to English.
 
 ---
 
