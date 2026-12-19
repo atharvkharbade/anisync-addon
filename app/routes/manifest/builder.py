@@ -8,7 +8,7 @@ MANIFEST = {
     "name": "AniSync",
     "logo": f"{Config.PROTOCOL}://{Config.REDIRECT_URL}/logo.png",
     "icon": f"{Config.PROTOCOL}://{Config.REDIRECT_URL}/logo.png",
-    "description": "Sync your anime with MyAnimeList, AniList, Simkl and Kitsu. Your watchlists, personal recommendations and rich show pages, right in Stremio and Nuvio.",
+    "description": "Sync your anime with MyAnimeList, AniList, Simkl and Kitsu, with your watchlists, personal recommendations and rich show pages.",
     "types": ["anime", "series", "movie"],
     "resources": ["subtitles", "catalog", "meta"],
     "idPrefixes": ["kitsu", "mal", "anilist", "simkl"],
