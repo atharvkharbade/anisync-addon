@@ -79,7 +79,7 @@ async def _tmdb_get_json(path: str, params: dict) -> dict:
     headers, auth_params = _tmdb_auth()
     merged = {**params, **auth_params}
     resp = await get_client().get(
-        f"https://api.themoviedb.org/3{path}",
+        f"{Config.TMDB_API_BASE}{path}",
         headers=headers,
         params=merged,
         timeout=10,

@@ -82,7 +82,7 @@ async def _fetch(ref: str) -> dict[str, int]:
     token, key = Config.TMDB_READ_TOKEN, Config.TMDB_API_KEY
     async with _slots:
         response = await get_client().get(
-            f"https://api.themoviedb.org/3{path}",
+            f"{Config.TMDB_API_BASE}{path}",
             headers={"Authorization": f"Bearer {token}"} if token else {},
             params=None if token else {"api_key": key},
             timeout=10,
@@ -211,7 +211,7 @@ async def _search_person(target_key: str, query_name: str) -> list[dict]:
         params["api_key"] = key
     async with _slots:
         response = await get_client().get(
-            "https://api.themoviedb.org/3/search/person",
+            f"{Config.TMDB_API_BASE}/search/person",
             headers={"Authorization": f"Bearer {token}"} if token else {},
             params=params,
             timeout=10,

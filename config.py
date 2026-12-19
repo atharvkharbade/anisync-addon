@@ -89,6 +89,8 @@ class Config:
     TMDB_API_KEY = os.getenv("TMDB_API_KEY", "").strip()
     ANIMESCHEDULE_TOKEN = os.getenv("ANIMESCHEDULE_TOKEN", "").strip()
     TMDB_READ_TOKEN = os.getenv("TMDB_READ_TOKEN", "").strip()
+    # TMDB's official alternate API host; some networks reset connections to api.themoviedb.org.
+    TMDB_API_BASE = (os.getenv("TMDB_API_BASE", "").strip() or "https://api.tmdb.org/3").rstrip("/")
     PROXY_TVDB = os.getenv("PROXY_TVDB", "")
     TVDB_API_KEY = os.getenv("TVDB_API_KEY", "")
     # DeepSeek model used for AI recommendations (overridable without a code change).
