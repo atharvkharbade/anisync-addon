@@ -8,6 +8,51 @@ from app.services.simkl_auth import call_with_simkl_token
 logger = get_logger("auth")
 
 
+async def _refresh_playback_profile_names(uid: str) -> bool:
+    """Update the stored Stremio/Nuvio profile names, read-only on the provider side. Returns True if any were checked."""
+    import asyncio
+
+    from app.api import nuvio, stremio
+    from app.services import nuvio_user_auth
+    from app.services.db.playback_grants import grants, selector
+
+    checked = False
+    stremio_grant = grants("stremio").find_one({"_id": uid, "expired": {"$ne": True}})
+    if stremio_grant and stremio_grant.get("auth_key") and stremio_grant.get("link_id"):
+        try:
+            async with asyncio.timeout(10):
+                profiles = stremio.profiles(await stremio.get_user(stremio_grant["auth_key"]))
+            wanted = stremio_grant.get("profile_id")
+            match = next((p for p in profiles if (p.id == wanted if wanted else p.primary)), None)
+            checked = True
+            if match and match.name != stremio_grant.get("profile_name"):
+                grants("stremio").update_one(
+                    {**selector(stremio_grant), "auth_key": stremio_grant["auth_key"]},
+                    {"$set": {"profile_name": match.name}},
+                )
+        except Exception as error:
+            logger.debug("Stremio profile name refresh skipped: %s", type(error).__name__)
+
+    nuvio_grant = grants("nuvio").find_one({"_id": uid, "expired": {"$ne": True}})
+    if nuvio_grant and nuvio_grant.get("account_id") and nuvio_grant.get("link_id"):
+        try:
+            async with asyncio.timeout(24):
+                profiles = await nuvio_user_auth.with_access(
+                    nuvio_grant, lambda token: nuvio.profiles(token, nuvio_grant["account_id"]),
+                )
+            index, wanted = nuvio_grant.get("profile_index"), nuvio_grant.get("profile_id")
+            match = next((p for p in profiles if p.index == index
+                          and (p.id == wanted or wanted == nuvio.DEFAULT_PROFILE_ID)), None)
+            checked = True
+            if match and match.name != nuvio_grant.get("profile_name"):
+                grants("nuvio").update_one(
+                    {**selector(nuvio_grant), "profile_index": index}, {"$set": {"profile_name": match.name}},
+                )
+        except Exception as error:
+            logger.debug("Nuvio profile name refresh skipped: %s", type(error).__name__)
+    return checked
+
+
 async def sync_user_profiles_task(user_id: str):
     from app.api import anilist as al_api
     from app.api import mal as mal_api
@@ -95,6 +140,11 @@ async def sync_user_profiles_task(user_id: str):
         except Exception as error:
             logger.debug("Kitsu profile sync skipped: %s", type(error).__name__)
 
+    playback_checked = await _refresh_playback_profile_names(str(user.get("uid") or user_id))
+
+    if not credentials and playback_checked:
+        # Accounts with only Stremio/Nuvio linked still need the weekly gate, or every configure load re-checks.
+        update_user_fields(user.get("uid") or user_id, {"last_profile_sync": now})
     if credentials:
         profile_fields["last_profile_sync"] = now
         if "picture" in profile_fields:

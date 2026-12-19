@@ -1063,7 +1063,7 @@
                 currentItems = last.items || null;
                 if (statTitles) statTitles.textContent = String(counts.titles ?? 0);
                 if (statWritten) statWritten.textContent = updatedDisplay(counts);
-                if (statSkipped) statSkipped.textContent = String(bucketCount('skipped'));
+                if (statSkipped) statSkipped.textContent = String(bucketTotal('skipped'));
                 if (noteEl) {
                     const noteText = formatNote(status, counts, currentItems);
                     noteEl.textContent = noteText;

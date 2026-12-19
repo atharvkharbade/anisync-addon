@@ -22,7 +22,7 @@
 
 ## 🌟 Features
 
-### ✨ New in 2.0
+### New in 2.0
 * **Kitsu tracker**: Connect Kitsu alongside MyAnimeList, AniList, and Simkl.
 * **Sign in with Stremio or Nuvio**: Link your app account to keep AniSync's rows and names up to date automatically, without reinstalling.
 * **Two-way sync**: What you watch in Stremio or Nuvio is sent to your trackers, and episodes you mark on your trackers show as watched in the app.
@@ -33,11 +33,11 @@
 * **Episode tools**: `[Recap]` and `[Mixed]` tags, an option to skip filler and recap episodes, exact release times, and spoiler protection for unwatched episodes.
 * **Catalog filters**: Hide unreleased shows, exclude genres, tags or words, and only show movies once they are out digitally.
 * **Tracker compare**: See side by side where your trackers disagree (status, progress, score), so you can fix them.
-* **New configuration page**: A redesigned setup with a two-step wizard, sections, and mobile support.
+* **New configuration page**: A redesigned setup with a two-step wizard, presets, search, and organized sections.
 
 ---
 
-### 📺 Multi-Tracker Poster Badges & `NEW EPISODE` Overlays
+### Multi-Tracker Poster Badges & `NEW EPISODE` Overlays
 When a new episode releases for a show you're watching, AniSync adds a `NEW EPISODE` indicator right on the poster. If you use multiple tracking services, it shows their logos side-by-side (MAL, AniList, Simkl, Kitsu) so you know where it's tracked.
 
 You can choose between two clean styles in your settings:
@@ -63,7 +63,7 @@ Both styles work on portrait and landscape posters:
 
 ---
 
-### 🗂️ Synchronized Watchlist Catalogs
+### Synchronized Watchlist Catalogs
 Connect MyAnimeList, AniList, Simkl, and Kitsu at the same time. AniSync organizes your anime into unified rows on your home screen:
 * **Combined Watchlists**: Merges your *Watching*, *Plan to Watch*, *Completed*, *On Hold*, and *Dropped* lists across all connected accounts.
 * **Multi-Account Auto-Merge**: Automatically merges progress across trackers so everything stays up to date.
@@ -72,10 +72,10 @@ Connect MyAnimeList, AniList, Simkl, and Kitsu at the same time. AniSync organiz
 
 ---
 
-### 🔍 Universal Anime Search
+### Universal Anime Search
 Search for any anime directly inside Stremio or Nuvio:
 * **Rich Metadata & Localized Titles**: Instant results with your selected language (English, Romaji, or Japanese).
-* **Full Stream Compatibility**: Outputs native Kitsu IDs to ensure seamless stream matching across scraper addons.
+* **Full Stream Compatibility**: Outputs native Kitsu IDs for reliable stream matching across scraper addons.
 * **Custom Placement & Sorting**: Reorder the Search catalog or sort results chronologically by Release Date.
 * **Works for Guest Users**: Search works without connecting a tracking account.
 
@@ -83,7 +83,7 @@ Search for any anime directly inside Stremio or Nuvio:
 
 ---
 
-### 🤖 Personalized Anime Recommendations
+### Personalized Anime Recommendations
 Discover new anime right on your home screen based on what you enjoy:
 * **Clear Reasons**: Every suggested anime explains why it's there (e.g. *"Inspired by your favorites: Hunter x Hunter"* or *"Popular Dark Fantasy based on your taste"*).
 * **AI-boosted (DeepSeek & Google Gemini)**: Optionally add your own DeepSeek or Gemini API key to let AI design and name your themed rows.
@@ -101,7 +101,7 @@ Discover new anime right on your home screen based on what you enjoy:
 
 ---
 
-### 🎬 Rich Show Pages
+### Rich Show Pages
 Everything about a show in one place:
 * **Clickable Genres, Studios, Cast and Staff**: Open any of them to browse related anime.
 * **Cast From Your Chosen Source**: AniList, MAL, Kitsu, or Cinemeta.
@@ -112,7 +112,7 @@ Everything about a show in one place:
 
 ---
 
-### 🚫 Filler, Recap & Mixed Episode Tags
+### Filler, Recap & Mixed Episode Tags
 Skip the non-canon episodes easily:
 * **Episode Tags**: Adds `[Filler]`, `[Recap]`, and `[Mixed]` (part canon, part filler) tags next to episode titles, as in the screenshot above.
 * **Filler Arc Warnings**: Shows a warning in the anime summary when you are in or approaching a filler arc (e.g. `[Current Filler Arc: Episodes 101–106]` or `[Upcoming Filler Arc: Episodes 101–106]`).
@@ -120,14 +120,14 @@ Skip the non-canon episodes easily:
 
 ---
 
-### ✅ Episode Watched Indicators (`[Watched]`)
+### Episode Watched Indicators (`[Watched]`)
 Shows a `[Watched]` tag next to episodes you have already finished based on your tracker progress, making it easy to see where you left off. If you sign in with Stremio or Nuvio, AniSync can also mark those episodes as watched in the app itself.
 
 ![Inline episode watched tag details](docs/images/Watched_Episode.png)
 
 ---
 
-### 📚 Multi-Provider Metadata Engine
+### Multi-Provider Metadata Engine
 Choose where you want your anime summaries, ratings, and artwork to come from:
 * **Kitsu (Default)**: Fast metadata with reliable stream matching.
 * **MyAnimeList (MAL)**: Official MAL descriptions and community scores.
@@ -136,7 +136,7 @@ Choose where you want your anime summaries, ratings, and artwork to come from:
 
 ---
 
-### 🌐 Universal Title Language Localization
+### Universal Title Language Localization
 Switch anime and episode titles across the whole addon with one click:
 * **English** (e.g. *Attack on Titan*, *Case Closed*)
 * **Romaji** (e.g. *Shingeki no Kyojin*, *Meitantei Conan*)
@@ -144,7 +144,7 @@ Switch anime and episode titles across the whole addon with one click:
 
 ---
 
-### 🧭 Rich Discovery Catalogs
+### Rich Discovery Catalogs
 Explore curated anime rows. Pick where they come from: a blend of sources, AniList only, or MAL only.
 * **Spotlight**: Featured highlights and top picks.
 * **Weekly Release Calendar**: What airs today or on any day of the week, with release times.
@@ -162,14 +162,14 @@ Explore curated anime rows. Pick where they come from: a blend of sources, AniLi
 
 ---
 
-### 📝 Progress Tracking & Airing Countdowns in Synopsis
+### Progress Tracking & Airing Countdowns in Synopsis
 Shows your watch progress and upcoming release countdowns directly in the anime synopsis:
 * **Tracking Status**: Prepends your current watch status, episode progress, and rating (e.g. `[Status: Watching • Progress: 9/12 Ep]`).
 * **Next Airing Countdown**: Prepends live release countdowns for upcoming episodes and movies (e.g. `[Next Airing: Episode 10 releases in 23h]`).
 
 ---
 
-### 🎨 Custom Poster Art & Shapes
+### Custom Poster Art & Shapes
 * **Poster Shapes**: Choose between standard portrait (3:4) and widescreen landscape (16:9) poster orientations.
 * **High-Res Artwork**: Crisp posters from AniList, MAL, and Kitsu.
 * **RPDB & TopPosters Integration**: Add your RPDB or TopPosters API key to overlay rating badges and poster art.
@@ -177,7 +177,7 @@ Shows your watch progress and upcoming release countdowns directly in the anime 
 
 ---
 
-### 🎛️ Catalog Customization & Sorting
+### Catalog Customization & Sorting
 * **Custom Catalog Names**: Rename any catalog to whatever title you prefer.
 * **Per-Catalog Sorting**: Configure sort rules independently for each catalog (Score, Release Date, Title, Progress, Date Added).
 * **Drag-and-Drop Reordering**: Organize your catalogs in any sequence.
@@ -185,12 +185,12 @@ Shows your watch progress and upcoming release countdowns directly in the anime 
 
 ---
 
-### 🔞 NSFW / Adult Content Filtering
+### NSFW / Adult Content Filtering
 An easy toggle in the dashboard to filter out 18+ and adult content across Discovery, Recommendations, Search, and Watchlists.
 
 ---
 
-### 👤 Guest Mode (No Account Required)
+### Guest Mode (No Account Required)
 You can install and use AniSync even without logging into any tracking account:
 * Get full access to Discovery Catalogs, Airing Countdowns, Episode Filler Tags, Custom Poster Art, Title Languages, and NSFW filtering out of the box.
 
@@ -326,12 +326,6 @@ Contributions are welcome. Please read **[CONTRIBUTING.md](CONTRIBUTING.md)** be
 ## ☕ Support the Project
 
 If you enjoy using AniSync and would like to support its ongoing development and server hosting costs, consider [buying me a coffee on Ko-fi](https://ko-fi.com/atharvkharbade)! Any support is greatly appreciated.
-
-### 💖 Supporters
-
-A huge thank you to everyone who supports AniSync:
-
-* **DnT**
 
 ---
 
