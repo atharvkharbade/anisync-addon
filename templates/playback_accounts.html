@@ -240,7 +240,8 @@
                     <div class="as-auth-management">
                         <div class="as-auth-account-card">
                             <div class="as-auth-account-meta">
-                                <div class="as-auth-account-badges">
+                                <div class="as-auth-account-row">
+                                    <span class="as-auth-account-name">{{ grant.profile_name or label }}</span>
                                     {% if grant.expired %}
                                     <span class="as-account-status as-account-status--warn">
                                         <i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>
@@ -256,9 +257,9 @@
                                     <span class="as-auth-chip">Integration only</span>
                                     {% endif %}
                                 </div>
-                                <p class="as-auth-account-identity">
-                                    {{ grant.profile_name or 'Connected' }}{% if grant.email_hint %} · {{ grant.email_hint }}{% endif %}
-                                </p>
+                                {% if grant.email_hint %}
+                                <p class="as-auth-account-email">{{ grant.email_hint }}</p>
+                                {% endif %}
                             </div>
                             {% if not grant.login_enabled or playback_owner %}
                             <button class="as-btn as-btn--danger as-auth-disconnect" type="button" id="{{ provider }}-disconnect">Disconnect</button>
@@ -266,15 +267,6 @@
                         </div>
                         {% if grant.login_enabled and not playback_owner %}
                         <p class="as-row-help">Sign out and sign in through a linked provider to manage this login.</p>
-                        {% endif %}
-                        {% if provider == 'nuvio' and not grant.expired and nuvio_config %}
-                        <div class="as-row as-auth-option">
-                            <div class="as-auth-option-copy">
-                                <strong>Install addon</strong>
-                                <span class="as-row-help d-block">Push AniSync directly to this Nuvio profile.</span>
-                            </div>
-                            <button class="as-btn as-auth-option-btn" type="button" id="nuvio-install">Install to this profile</button>
-                        </div>
                         {% endif %}
                         {% if not playback_split %}{{ watched_controls(provider, grant, label) }}{% endif %}
                     </div>
@@ -392,8 +384,17 @@
 (() => {
     const nuvioConfig = {{ nuvio_config|default(none)|tojson }};
     const signinIntent = {{ playback_signin_intent|default(none)|tojson }};
-    const configured = {{ url_for('ui.configure')|tojson }};
+    const configured = {{ url_for('ui.configure', _anchor='accounts')|tojson }};
     const index = {{ url_for('ui.index')|tojson }};
+    const reloadAtAccounts = () => {
+        const target = new URL(configured, window.location.origin);
+        if (window.location.pathname === target.pathname && window.location.search === target.search) {
+            if (window.location.hash !== target.hash) window.history.replaceState(null, '', target.href);
+            window.location.reload();
+        } else {
+            window.location.assign(target.href);
+        }
+    };
     const get = (id) => document.getElementById(id);
     const failed = 'Sign-in or connection failed. Check your credentials and try again.';
     const reinstallErrors = {
@@ -716,7 +717,7 @@
                     });
                     profile.replaceChildren();
                 }
-                window.location.assign(configured);
+                reloadAtAccounts();
             } catch (error) {
                 if (error.redirecting) return;
                 report(error instanceof TypeError ? failed : error.message || failed);
@@ -738,7 +739,8 @@
             button.disabled = true;
             try {
                 const result = await aniSync('/disconnect-' + provider);
-                window.location.assign(result.signed_in ? configured : index);
+                if (result.signed_in) reloadAtAccounts();
+                else window.location.assign(index);
             } catch (error) {
                 report(failed);
             } finally {
@@ -807,19 +809,19 @@
             if (kind === 'running') {
                 badgeEl.classList.add('as-watched-badge--running');
                 icon.className = 'fa-solid fa-rotate fa-spin';
-                badgeEl.append(icon, ' ');
+                badgeEl.append(icon);
             } else if (kind === 'ok') {
                 badgeEl.classList.add('as-account-status--ok');
                 icon.className = 'fa-solid fa-circle-check';
-                badgeEl.append(icon, ' ');
+                badgeEl.append(icon);
             } else if (kind === 'partial') {
                 badgeEl.classList.add('as-account-status--warn');
                 icon.className = 'fa-solid fa-circle-exclamation';
-                badgeEl.append(icon, ' ');
+                badgeEl.append(icon);
             } else if (kind === 'failed') {
                 badgeEl.classList.add('as-watched-badge--failed');
                 icon.className = 'fa-solid fa-circle-xmark';
-                badgeEl.append(icon, ' ');
+                badgeEl.append(icon);
             }
             badgeEl.append(text);
         }
@@ -1061,7 +1063,7 @@
                 currentItems = last.items || null;
                 if (statTitles) statTitles.textContent = String(counts.titles ?? 0);
                 if (statWritten) statWritten.textContent = updatedDisplay(counts);
-                if (statSkipped) statSkipped.textContent = String((counts.skipped_foreign || 0) + (counts.skipped_hidden_episodes || 0));
+                if (statSkipped) statSkipped.textContent = String(bucketCount('skipped'));
                 if (noteEl) {
                     const noteText = formatNote(status, counts, currentItems);
                     noteEl.textContent = noteText;
@@ -1192,9 +1194,9 @@
         });
 
         if (provider === 'stremio') {
-            get('stremio-install-btn')?.addEventListener('click', async (event) => {
+            async function installStremio(event) {
                 const button = event.currentTarget;
-                const statusEl = get('stremio-install-status');
+                const statusEl = button.id === 'stremio-install-btn' && get('stremio-install-status');
                 const setStatus = (message, tone = 'error') => {
                     if (statusEl) statusEl.textContent = message;
                     else report(message, tone);
@@ -1222,7 +1224,9 @@
                 } finally {
                     button.disabled = false;
                 }
-            });
+            }
+
+            get('stremio-install-btn')?.addEventListener('click', installStremio);
         } else {
             async function installNuvio(event) {
                 const button = event.currentTarget;
@@ -1257,7 +1261,6 @@
                 }
             }
 
-            get('nuvio-install')?.addEventListener('click', installNuvio);
             get('nuvio-install-dialog')?.addEventListener('click', installNuvio);
         }
     }
@@ -1281,7 +1284,7 @@
             kitsu.dispatchEvent(new Event('auth:reset-secrets', {bubbles: true}));
             try {
                 await aniSync(kitsu.action, data);
-                window.location.assign(configured);
+                reloadAtAccounts();
             } catch (error) {
                 if (error.redirecting) return;
                 const message = error.message === failed ? 'Check your Kitsu credentials and try again.'

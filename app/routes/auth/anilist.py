@@ -33,7 +33,7 @@ async def authorize_anilist():
         state = start_tracker_attempt(session, "anilist", request.args.get("intent", "signin"))
     except TrackerSignInRequired:
         await flash(SIGN_IN_TO_LINK, "warning")
-        return redirect(url_for("ui.configure"))
+        return redirect(url_for("ui.configure", _anchor="accounts"))
     anilist_url = (
         f"https://anilist.co/api/v2/oauth/authorize"
         f"?client_id={Config.ANILIST_CLIENT_ID}"
@@ -139,7 +139,7 @@ async def disconnect_anilist():
 
     if request.method == "GET":  # a link (e.g. from another site) must never disconnect a tracker
         await flash("Confirmation required to disconnect tracker.", "warning")
-        return redirect(url_for("ui.configure"))
+        return redirect(url_for("ui.configure", _anchor="accounts"))
 
     if user:
         original = user.copy()
@@ -158,12 +158,12 @@ async def disconnect_anilist():
 
         if not save_tracker_connection("anilist", original, user):
             await flash("Failed to disconnect from AniList.", "danger")
-            return redirect(url_for("ui.configure"))
+            return redirect(url_for("ui.configure", _anchor="accounts"))
         invalidate_user_watchlist_cache(user["uid"])
         if still_connected:
             refresh_proof_after_disconnect(session, user)
             await flash("Disconnected from AniList.", "info")
-            return redirect(url_for("ui.configure"))
+            return redirect(url_for("ui.configure", _anchor="accounts"))
         session.pop("user", None)
         session.pop("playback_auth", None)
         await flash("Disconnected from AniList and logged out.", "info")

@@ -115,7 +115,8 @@ body :is(.as-card, .card-dark, .auth-card, .welcome-hero-bar) {
     backdrop-filter: none;
 }
 
-body :is(.form-control, .form-select, .as-input, .as-select) {
+body :is(.form-control, .form-select, .as-input, .as-select),
+body :is(.form-control, .form-select, .as-input, .as-select):disabled {
     background-color: var(--as-muted);
     color: var(--as-fg);
     border-color: var(--as-hairline);
@@ -694,6 +695,40 @@ body .modal-content {
     -webkit-backdrop-filter: blur(4px);
 }
 
+@media (max-width: 767.98px), (pointer: coarse) {
+    .modal.show {
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+    }
+    body .modal-content {
+        box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+    }
+}
+
+/* Compact popup / mobile bottom sheet (used for Group visibility) */
+.as-sheet-dialog {
+    --bs-modal-width: 26rem;
+}
+
+@media (max-width: 600px) {
+    .modal.fade .as-sheet-dialog {
+        margin: 0;
+        max-width: 100%;
+        min-height: 100%;
+        align-items: flex-end;
+        transform: translateY(24px);
+        transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1), opacity 160ms ease;
+    }
+    .modal.show .as-sheet-dialog {
+        transform: none;
+    }
+    .as-sheet-dialog .modal-content {
+        border-radius: 18px 18px 0 0;
+        border-bottom: 0;
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+}
+
 .as-support-dialog {
     --bs-modal-width: 29rem;
 }
@@ -1231,6 +1266,16 @@ body .modal-content :is(.modal-header, .modal-footer) {
     text-overflow: ellipsis;
 }
 
+.as-account-status > i {
+    flex-shrink: 0;
+    line-height: 1;
+    margin-right: .35rem;
+}
+
+.as-account-status .as-status-word {
+    white-space: pre;
+}
+
 /* On phones the green check already says "connected": keep only the account name visible so the
    badge fits beside the title. Screen readers still hear "Connected". */
 @media (max-width: 600px) {
@@ -1246,9 +1291,11 @@ body .modal-content :is(.modal-header, .modal-footer) {
 
 .as-account-status--ok,
 .as-account-status--warn {
-    display: inline-block;
+    display: inline-flex;
+    align-items: center;
+    line-height: 1.25;
     border-radius: 999px;
-    padding: .15rem .55rem;
+    padding: .2rem .6rem;
 }
 
 .as-account-status--ok {
@@ -3245,6 +3292,8 @@ body .form-check-input[type="checkbox"]:not([role="switch"]):not(:checked) {
 
 .catalog-order-item {
     contain: layout style;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 68px;
 }
 
 .as-catalog-row-main { min-width: 0; }
@@ -3646,7 +3695,7 @@ body .as-card--danger {
 .as-auth-method {
     justify-content: space-between;
     width: 100%;
-    padding-inline: 0;
+    padding-inline: 1.15rem;
     background: transparent;
     border-color: transparent;
     font-weight: 600;
@@ -3657,7 +3706,7 @@ body .as-card--danger {
 .as-auth-method i {
     color: var(--as-muted-fg);
     font-size: var(--as-text-xs);
-    transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+    transition: transform 380ms cubic-bezier(0.25, 0.8, 0.25, 1);
 }
 .as-auth-method[aria-expanded="true"] i { transform: rotate(180deg); }
 
@@ -3666,10 +3715,11 @@ body .as-card--danger {
     grid-template-rows: 0fr;
     opacity: 0;
     visibility: hidden;
+    contain: layout paint;
     transition:
-        grid-template-rows 280ms cubic-bezier(0.16, 1, 0.3, 1),
-        opacity 200ms ease,
-        visibility 0s linear 280ms;
+        grid-template-rows 420ms cubic-bezier(0.25, 0.8, 0.25, 1),
+        opacity 300ms ease,
+        visibility 0s linear 420ms;
 }
 
 .as-auth-collapse[data-open="true"] {
@@ -3677,8 +3727,8 @@ body .as-card--danger {
     opacity: 1;
     visibility: visible;
     transition:
-        grid-template-rows 280ms cubic-bezier(0.16, 1, 0.3, 1),
-        opacity 220ms ease 40ms,
+        grid-template-rows 420ms cubic-bezier(0.25, 0.8, 0.25, 1),
+        opacity 340ms ease 60ms,
         visibility 0s linear 0s;
 }
 
@@ -3687,6 +3737,16 @@ body .as-card--danger {
     min-height: 0;
     margin: 0 -2px;
     padding: 0 2px;
+    transform: translateY(-6px);
+    transition: transform 420ms cubic-bezier(0.25, 0.8, 0.25, 1);
+}
+
+.as-auth-collapse[data-open="true"] .as-auth-collapse-inner {
+    transform: translateY(0);
+}
+
+.as-auth-collapse[data-open="false"] :is(.as-btn, .as-password-toggle):disabled {
+    opacity: 1;
 }
 
 .as-auth-dialog :is([id$="-profile-picker"], #stremio-pin-row):not([hidden]) {
@@ -3729,16 +3789,30 @@ body .as-card--danger {
 .as-auth-account-meta {
     display: flex;
     flex-direction: column;
-    gap: .35rem;
+    gap: .25rem;
     min-width: 0;
     flex: 1;
 }
 
-.as-auth-account-badges {
+.as-auth-account-row {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: .4rem;
+    gap: .35rem .55rem;
+}
+
+.as-auth-account-name {
+    color: var(--as-fg);
+    font-size: var(--as-text-md);
+    font-weight: 600;
+    line-height: 1.25;
+}
+
+.as-auth-account-email {
+    margin: 0;
+    color: var(--as-muted-fg);
+    font-size: var(--as-text-xs);
+    overflow-wrap: anywhere;
 }
 
 .as-auth-chip {
@@ -3819,15 +3893,16 @@ body .as-card--danger {
 
 .as-watched-head {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
     gap: .85rem;
 }
 
 .as-watched-head-copy {
     display: flex;
-    flex-direction: column;
-    gap: .4rem;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .4rem .65rem;
     min-width: 0;
     flex: 1;
 }
@@ -3882,6 +3957,18 @@ body .as-card--danger {
     padding: .42rem .85rem;
     font-size: var(--as-text-sm);
     font-weight: 600;
+}
+
+@media (max-width: 600px) {
+    .as-watched-head {
+        flex-direction: column;
+        align-items: stretch;
+        gap: .65rem;
+    }
+    .as-watched-resync {
+        width: 100%;
+        justify-content: center;
+    }
 }
 
 .as-watched-progress {
@@ -4217,6 +4304,9 @@ body button.as-watched-drawer-close::after {
     .as-row.form-switch.as-auth-option {
         padding: .9rem 1rem;
     }
+    .as-auth-method {
+        padding-inline: 1rem;
+    }
     .as-auth-option:has(.as-auth-option-btn) {
         flex-wrap: wrap;
         align-items: stretch;
@@ -4257,6 +4347,11 @@ body button.as-watched-drawer-close::after {
 
     .as-account-disconnected .as-account-blurb { display: none; }
     .as-account-disconnected :is(.as-account-head, .as-account-actions) { margin: 0; }
+    .as-account-disconnected .as-account-head > div {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: .1rem;
+    }
     .as-account-card:not(.as-account-disconnected) .as-account-actions {
         display: grid;
         grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
@@ -4365,7 +4460,7 @@ body .as-landing-about a:hover {
 .as-landing-trackers .as-btn {
     justify-content: flex-start;
     border-color: var(--as-hairline-strong);
-    transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease, transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .as-landing-trackers .as-btn:hover {
@@ -4429,7 +4524,7 @@ body .as-landing-about a:hover {
     margin-top: 1.25rem;
     color: var(--as-muted-fg);
     border-color: var(--as-hairline);
-    transition: all 150ms ease;
+    transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
 }
 
 .as-guest-link:hover {
@@ -4696,7 +4791,7 @@ body .as-landing-about a:hover {
         gap: 1rem;
         background: rgba(255, 255, 255, 0.04);
         border: 1px solid rgba(255, 255, 255, 0.1);
-        transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+        transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease, transform 180ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 180ms ease;
     }
 
     .as-landing-trackers .as-btn:hover {
@@ -4721,7 +4816,7 @@ body .as-landing-about a:hover {
         border-radius: 14px;
         background: rgba(255, 255, 255, 0.025);
         border: 1px solid rgba(255, 255, 255, 0.08);
-        transition: all 0.2s ease;
+        transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease;
     }
 
     .as-guest-link:hover {
@@ -5961,6 +6056,13 @@ body .as-exclusion-trigger {
     margin-bottom: .9rem;
 }
 
+.as-catalog-head-actions {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    flex: 0 0 auto;
+}
+
 .as-add-catalog-btn {
     display: inline-flex;
     align-items: center;
@@ -6108,6 +6210,15 @@ body .as-exclusion-trigger {
     .as-catalog-card-head {
         flex-direction: column;
         align-items: stretch;
+    }
+    .as-catalog-head-actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        width: 100%;
+    }
+    .as-catalog-head-actions .as-btn {
+        width: 100%;
+        justify-content: center;
     }
     .as-add-catalog-btn {
         width: 100%;

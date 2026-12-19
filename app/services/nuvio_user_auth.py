@@ -137,7 +137,10 @@ def _release(key: str, owner: str) -> None:
         logger.warning("Nuvio refresh lease release failed: %s", type(error).__name__)
 
 
-async def disconnect(uid: str, proof) -> dict | None:
+_BG_LOGOUT_TASKS: set[asyncio.Task] = set()
+
+
+async def _logout_nuvio_bg(uid: str, grant: dict, token: str | None) -> None:
     lease_key = f"nuvio-refresh:{uid}"
     owner = None
     try:
@@ -145,23 +148,29 @@ async def disconnect(uid: str, proof) -> dict | None:
             owner = await wait_for_write_lease(lease_key, wait=1)
         except Exception as error:
             logger.warning("Nuvio refresh lease unavailable on disconnect: %s", type(error).__name__)
-        grant = unlink(PROVIDER, uid, proof)
-        if not grant:
-            return None
-        token = _cached(grant["link_id"])
-        _access.pop(grant["link_id"], None)
-        config = nuvio.browser_config()
-        if not owner or not config or config["base"] != grant["issuer"]:
-            return grant
-        try:
-            async with asyncio.timeout(24):
-                if not token:
-                    token = (await nuvio.refresh(stored_refresh_token(grant))).access_token
-                if nuvio.verified_session_id(token) == grant["session_id"]:
-                    await nuvio.logout(token)
-        except Exception as error:
-            logger.warning("Nuvio logout failed: %s", type(error).__name__)
-        return grant
+        if not owner:
+            return
+        async with asyncio.timeout(24):
+            if not token:
+                token = (await nuvio.refresh(stored_refresh_token(grant))).access_token
+            if nuvio.verified_session_id(token) == grant["session_id"]:
+                await nuvio.logout(token)
+    except Exception as error:
+        logger.warning("Nuvio logout failed: %s", type(error).__name__)
     finally:
         if owner:
             _release(lease_key, owner)
+
+
+async def disconnect(uid: str, proof) -> dict | None:
+    grant = unlink(PROVIDER, uid, proof)
+    if not grant:
+        return None
+    token = _cached(grant["link_id"])
+    _access.pop(grant["link_id"], None)
+    config = nuvio.browser_config()
+    if config and config["base"] == grant["issuer"]:
+        task = asyncio.create_task(_logout_nuvio_bg(uid, grant, token))
+        _BG_LOGOUT_TASKS.add(task)
+        task.add_done_callback(_BG_LOGOUT_TASKS.discard)
+    return grant

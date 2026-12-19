@@ -37,7 +37,7 @@ async def authorize_mal():
         state = start_tracker_attempt(session, "mal", request.args.get("intent", "signin"), verifier=code_verifier)
     except TrackerSignInRequired:
         await flash(SIGN_IN_TO_LINK, "warning")
-        return redirect(url_for("ui.configure"))
+        return redirect(url_for("ui.configure", _anchor="accounts"))
 
     auth_url = mal_api.get_auth_url(code_challenge, state)
     resp = await make_response(await render_template("mal_connecting.html", redirect_url=auth_url))
@@ -73,17 +73,17 @@ async def mal_callback():
 
         invalidate_user_watchlist_cache(uid)
         await flash("Connected to MyAnimeList!", "success")
-        return redirect(url_for("ui.configure"))
+        return redirect(url_for("ui.configure", _anchor="accounts"))
 
     except TrackerSignInRequired:
         await flash(SIGN_IN_TO_LINK, "warning")
-        return redirect(url_for("ui.configure"))
+        return redirect(url_for("ui.configure", _anchor="accounts"))
     except TrackerLinkCollision as collision:
         store_tracker_claim(session, collision, "mal", mal_id, fields)
         return redirect(url_for("ui.configure", _anchor="accounts"), code=303)
     except TrackerAccountConflict:
         await flash(TRACKER_ACCOUNT_CONFLICT, "warning")
-        return redirect(url_for("ui.configure"))
+        return redirect(url_for("ui.configure", _anchor="accounts"))
     except Exception as e:
         logger.error("MAL callback failed: %s", type(e).__name__)
         await flash("Failed to connect to MyAnimeList.", "danger")
@@ -108,7 +108,7 @@ async def refresh_mal():
     else:
         await flash("Failed to refresh MAL session.", "danger")
 
-    return redirect(url_for("ui.configure"))
+    return redirect(url_for("ui.configure", _anchor="accounts"))
 
 
 @auth_bp.route("/disconnect-mal", methods=["GET", "POST"])
@@ -125,7 +125,7 @@ async def disconnect_mal():
 
     if request.method == "GET":  # a link (e.g. from another site) must never disconnect a tracker
         await flash("Confirmation required to disconnect tracker.", "warning")
-        return redirect(url_for("ui.configure"))
+        return redirect(url_for("ui.configure", _anchor="accounts"))
 
     if user:
         original = user.copy()
@@ -146,12 +146,12 @@ async def disconnect_mal():
 
         if not save_tracker_connection("mal", original, user):
             await flash("Failed to disconnect from MyAnimeList.", "danger")
-            return redirect(url_for("ui.configure"))
+            return redirect(url_for("ui.configure", _anchor="accounts"))
         invalidate_user_watchlist_cache(user["uid"])
         if still_connected:
             refresh_proof_after_disconnect(session, user)
             await flash("Disconnected from MyAnimeList.", "info")
-            return redirect(url_for("ui.configure"))
+            return redirect(url_for("ui.configure", _anchor="accounts"))
         session.pop("user", None)
         session.pop("playback_auth", None)
         await flash("Disconnected from MyAnimeList and logged out.", "info")

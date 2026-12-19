@@ -47,7 +47,7 @@ async def authorize_simkl():
         )
     except TrackerSignInRequired:
         await flash(SIGN_IN_TO_LINK, "warning")
-        return redirect(url_for("ui.configure"))
+        return redirect(url_for("ui.configure", _anchor="accounts"))
     params = {"client_id": creds.client_id, "redirect_uri": uri, "response_type": "code", "state": state}
     if verifier:
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest()).rstrip(b"=").decode("ascii")
@@ -122,17 +122,17 @@ async def simkl_callback():
             await flash("Simkl connected with read-only access. Reconnect to enable progress sync.", "warning")
         else:
             await flash("Connected to Simkl!", "success")
-        return redirect(url_for("ui.configure"))
+        return redirect(url_for("ui.configure", _anchor="accounts"))
 
     except TrackerSignInRequired:
         await flash(SIGN_IN_TO_LINK, "warning")
-        return redirect(url_for("ui.configure"))
+        return redirect(url_for("ui.configure", _anchor="accounts"))
     except TrackerLinkCollision as collision:
         store_tracker_claim(session, collision, "simkl", simkl_id, fields)
         return redirect(url_for("ui.configure", _anchor="accounts"), code=303)
     except TrackerAccountConflict:
         await flash(TRACKER_ACCOUNT_CONFLICT, "warning")
-        return redirect(url_for("ui.configure"))
+        return redirect(url_for("ui.configure", _anchor="accounts"))
     except Exception as e:
         logger.error("Simkl callback failed: %s", type(e).__name__)
         await flash("Failed to connect to Simkl.", "danger")
@@ -153,7 +153,7 @@ async def disconnect_simkl():
 
     if request.method == "GET":  # a link (e.g. from another site) must never disconnect a tracker
         await flash("Confirmation required to disconnect tracker.", "warning")
-        return redirect(url_for("ui.configure"))
+        return redirect(url_for("ui.configure", _anchor="accounts"))
 
     if user:
         original = user.copy()
@@ -173,7 +173,7 @@ async def disconnect_simkl():
 
         if not save_tracker_connection("simkl", original, user):
             await flash("Failed to disconnect from Simkl.", "danger")
-            return redirect(url_for("ui.configure"))
+            return redirect(url_for("ui.configure", _anchor="accounts"))
 
         schedule_simkl_revocation(refresh_token)
         clear_simkl_membership(str(user.get("uid") or user["uid"]))
@@ -181,7 +181,7 @@ async def disconnect_simkl():
         if still_connected:
             refresh_proof_after_disconnect(session, user)
             await flash("Disconnected from Simkl.", "info")
-            return redirect(url_for("ui.configure"))
+            return redirect(url_for("ui.configure", _anchor="accounts"))
         session.pop("user", None)
         session.pop("playback_auth", None)
         await flash("Disconnected from Simkl and logged out.", "info")

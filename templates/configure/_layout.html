@@ -147,5 +147,31 @@
 </div>
 
 {% include "configure/_catalog_modal.html" %}
-{% if not user.get('is_guest') %}{% include "configure/_custom_catalog_modal.html" %}{% endif %}
+{% if not user.get('is_guest') %}
+{% include "configure/_custom_catalog_modal.html" %}
+<div class="modal fade" id="groupVisibilityModal" tabindex="-1" aria-labelledby="groupVisibilityTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered as-sheet-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 class="modal-title fs-5" id="groupVisibilityTitle">Group visibility</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body pt-2">
+                <div class="as-group-visibility" id="catalog-visibility-groups">
+                    {% for key, label in [('discovery', 'Discover'), ('watchlists', 'Your lists'), ('rec', 'Recommendations'), ('custom', 'Custom')] %}
+                    <label class="as-group-visibility-row form-switch" data-visibility-group="{{ key }}">
+                        <span class="as-group-visibility-name">{{ label }}</span>
+                        <span class="as-group-visibility-count" aria-live="polite"></span>
+                        <input type="checkbox" class="form-check-input as-switch" role="switch" aria-label="Show all {{ label }} rows">
+                    </label>
+                    {% endfor %}
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="as-btn as-btn--primary" data-bs-dismiss="modal">Done</button>
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
 {% include "configure/_account_modals.html" %}

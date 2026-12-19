@@ -649,9 +649,8 @@
     window.enhanceSelect = enhanceSelect;
     window.initCustomSelects = initAll;
 
-    // Smooth open/close for <details> accordions without 60fps height reflow on mobile/touch devices.
-    const ACCORDION_EASING = 'cubic-bezier(0.16, 1, 0.3, 1)';
-    const MOBILE_ACCORDION_MQ = window.matchMedia('(max-width: 767.98px), (pointer: coarse)');
+    // Smooth open/close for <details> accordions on both desktop and mobile.
+    const ACCORDION_EASING = 'cubic-bezier(0.25, 0.8, 0.25, 1)';
     document.addEventListener('click', (e) => {
         const summary = e.target.closest('details > summary');
         if (!summary) return;
@@ -661,24 +660,6 @@
             return;
         }
         if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || typeof details.animate !== 'function') {
-            return;
-        }
-
-        // On smartphones/touch devices, animating `height` reflows the entire page below on every frame.
-        // Toggle layout cleanly in 1 frame and run a lightweight GPU-only fade on open instead.
-        if (MOBILE_ACCORDION_MQ.matches) {
-            if (!details.open) {
-                const contentEls = [...details.children].filter((el) => el !== summary);
-                requestAnimationFrame(() => {
-                    if (!details.open) return;
-                    contentEls.forEach((el) => {
-                        el.animate(
-                            [{ opacity: 0, transform: 'translateY(-4px)' }, { opacity: 1, transform: 'none' }],
-                            { duration: 150, easing: ACCORDION_EASING }
-                        );
-                    });
-                });
-            }
             return;
         }
 
@@ -699,12 +680,16 @@
             details.open = true;
             details.classList.add('is-closing');
             details.style.overflow = 'hidden';
+            details.style.willChange = 'height';
             contentEls.forEach((el) => {
-                el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150, easing: 'ease-out', fill: 'forwards' });
+                el.animate(
+                    [{ opacity: 1, transform: 'translateY(0)' }, { opacity: 0, transform: 'translateY(-6px)' }],
+                    { duration: 240, easing: 'ease-out', fill: 'forwards' }
+                );
             });
             const anim = details.animate(
                 [{ height: startHeight + 'px' }, { height: Math.max(0, endHeight) + 'px' }],
-                { duration: 220, easing: ACCORDION_EASING }
+                { duration: 340, easing: ACCORDION_EASING }
             );
             details._anim = anim;
             anim.onfinish = () => {
@@ -713,12 +698,14 @@
                 details._closing = false;
                 details._anim = null;
                 details.style.overflow = '';
+                details.style.willChange = '';
                 contentEls.forEach((el) => el.getAnimations().forEach((a) => a.cancel()));
             };
             anim.oncancel = () => {
                 details.classList.remove('is-closing');
                 details._closing = false;
                 details.style.overflow = '';
+                details.style.willChange = '';
                 contentEls.forEach((el) => el.getAnimations().forEach((a) => a.cancel()));
             };
         } else {
@@ -726,25 +713,28 @@
             details.classList.remove('is-closing');
             const startHeight = details.offsetHeight;
             details.style.overflow = 'hidden';
+            details.style.willChange = 'height';
             details.open = true;
             const endHeight = details.offsetHeight;
             contentEls.forEach((el) => {
                 el.animate(
-                    [{ opacity: 0, transform: 'translateY(-4px)' }, { opacity: 1, transform: 'none' }],
-                    { duration: 200, easing: ACCORDION_EASING }
+                    [{ opacity: 0, transform: 'translateY(-6px)' }, { opacity: 1, transform: 'translateY(0)' }],
+                    { duration: 340, easing: ACCORDION_EASING }
                 );
             });
             const anim = details.animate(
                 [{ height: startHeight + 'px' }, { height: endHeight + 'px' }],
-                { duration: 240, easing: ACCORDION_EASING }
+                { duration: 380, easing: ACCORDION_EASING }
             );
             details._anim = anim;
             anim.onfinish = () => {
                 details._anim = null;
                 details.style.overflow = '';
+                details.style.willChange = '';
             };
             anim.oncancel = () => {
                 details.style.overflow = '';
+                details.style.willChange = '';
             };
         }
     });

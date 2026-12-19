@@ -11,7 +11,7 @@ Thanks for wanting to help! AniSync is a small project run in spare time, so the
 ## Running it locally
 
 1. Copy `.env.example` to `.env` and fill in at least `SECRET_KEY`, `FLASK_RUN_HOST=localhost:5000`, and `MONGO_URI`. Tracker keys are only needed for the trackers you work on.
-2. Start MongoDB (for example `docker run -d -p 27017:27017 mongo:7`), install the dependencies with `pip install -r pyproject.toml` (or `uv pip install -r pyproject.toml`), and run `python run.py`. Or use the Docker Compose setup from the [README](README.md#-self-hosting).
+2. Start MongoDB (for example `docker run -d -p 27017:27017 mongo:7`), install the dependencies with `pip install .` (or `uv pip install -r pyproject.toml`), and run `python run.py`. Or use the Docker Compose setup from the [README](README.md#-self-hosting).
 3. Open `http://localhost:5000/configure`, set it up, and install the manifest in Stremio or Nuvio to try your change.
 
 ## Test what you submit

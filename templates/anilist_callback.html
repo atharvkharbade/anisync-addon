@@ -69,7 +69,7 @@
                 document.getElementById('title').textContent = 'Connected!';
                 document.getElementById('msg').textContent =
                     'Signed in as ' + data.username + '. Redirecting...';
-                setTimeout(() => { window.location.href = '/configure'; }, 1200);
+                setTimeout(() => { window.location.href = '/configure#accounts'; }, 1200);
             } else {
                 throw new Error(data.error || 'Unknown error');
             }

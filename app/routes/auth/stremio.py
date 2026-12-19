@@ -216,14 +216,14 @@ async def stremio_callback():
     started = session.pop(WEB_START, None)
     if not key:
         await flash("Stremio authentication was cancelled or returned no key.", "warning")
-        return redirect(url_for("ui.configure") if session.get("user") else "/")
+        return redirect(url_for("ui.configure", _anchor="accounts") if session.get("user") else "/")
     if (
         not isinstance(started, dict) or not isinstance(started.get("at"), (int, float))
         or not 0 <= datetime.now(UTC).timestamp() - started["at"] <= WEB_START_TTL
     ):
         # A callback this browser didn't start (or a stale one) must not bind a key to the session's account.
         await flash("Stremio sign-in expired. Start it again from AniSync.", "warning")
-        return redirect(url_for("ui.configure") if session.get("user") else "/")
+        return redirect(url_for("ui.configure", _anchor="accounts") if session.get("user") else "/")
 
     try:
         target, signin_uid = started.get("target"), started.get("signin_uid")
@@ -236,7 +236,7 @@ async def stremio_callback():
             if isinstance(res, tuple) and len(res) >= 2 and res[1] == 409 and isinstance(res[0], dict) and res[0].get("claim_url"):
                 return redirect(res[0]["claim_url"], code=303)
             await flash(f"Connected to Stremio ({profiles[0].name})", "success")
-            return redirect(url_for("ui.configure") if session.get("user") else "/")
+            return redirect(url_for("ui.configure", _anchor="accounts") if session.get("user") else "/")
 
         binding = session.get("stremio_attempt_binding") or token_urlsafe(24)
         session["stremio_attempt_binding"] = binding
@@ -252,12 +252,26 @@ async def stremio_callback():
             } for p in profiles],
             "expires_at": datetime.now(UTC) + timedelta(minutes=5),
         })
-        dest = url_for("ui.configure") if session.get("user") else "/"
-        return redirect(f"{dest}?stremio_attempt={attempt}")
+        if session.get("user"):
+            return redirect(f"{url_for('ui.configure')}?stremio_attempt={attempt}#accounts")
+        return redirect(f"/?stremio_attempt={attempt}")
     except Exception as error:
         logger.warning("Stremio callback failed: %s", type(error).__name__)
         await flash("Failed to connect Stremio account.", "danger")
-        return redirect(url_for("ui.configure") if session.get("user") else "/")
+        return redirect(url_for("ui.configure", _anchor="accounts") if session.get("user") else "/")
+
+
+_BG_LOGOUT_TASKS: set[asyncio.Task] = set()
+
+
+async def _logout_stremio_bg(uid: str, identity: str, auth_key: str) -> None:
+    try:
+        with account_lock(uid):
+            if not grants(PROVIDER).find_one({"identity": identity}, {"_id": 1}):
+                async with asyncio.timeout(5):
+                    await stremio.logout(auth_key)
+    except Exception as error:
+        logger.warning("Stremio logout failed: %s", type(error).__name__)
 
 
 @auth_bp.post("/disconnect-stremio")
@@ -270,15 +284,11 @@ async def disconnect_stremio():
         grant = unlink(PROVIDER, uid, session.get(PROOF))
         if grant:
             refresh_recommendations(uid)
-        # Pasted keys may still be in use by the user's client.
+        # Pasted keys may still be in use by the user's client; revoke generated keys in the background.
         if grant and grant.get("local_key"):
-            try:
-                with account_lock(uid):
-                    if not grants(PROVIDER).find_one({"identity": grant["identity"]}, {"_id": 1}):
-                        async with asyncio.timeout(5):
-                            await stremio.logout(grant["auth_key"])
-            except Exception as error:
-                logger.warning("Stremio logout failed: %s", type(error).__name__)
+            task = asyncio.create_task(_logout_stremio_bg(uid, grant["identity"], grant["auth_key"]))
+            _BG_LOGOUT_TASKS.add(task)
+            task.add_done_callback(_BG_LOGOUT_TASKS.discard)
         return response(ok=True, signed_in=after_disconnect(uid))
     except Exception as error:
         return connect_error(error)

@@ -93,7 +93,7 @@ async def _connect_response(ok: bool, status: int, error: str = SIGN_IN_FAILED):
         payload = {"ok": ok} if ok else {"ok": False, "error": error}
         return payload, status, {"Cache-Control": "no-store"}
     await flash("Connected to Kitsu." if ok else error, "success" if ok else "danger")
-    response = redirect(url_for("ui.configure"), code=303)
+    response = redirect(url_for("ui.configure", _anchor="accounts"), code=303)
     response.headers["Cache-Control"] = "no-store"
     return response
 
@@ -311,12 +311,12 @@ async def disconnect_kitsu():
 
     if not unlinked:
         await flash("Failed to disconnect from Kitsu. Please try again.", "danger")
-        return redirect(url_for("ui.configure"), code=303)
+        return redirect(url_for("ui.configure", _anchor="accounts"), code=303)
     await flash("Disconnected from Kitsu.", "info")
     if any(user.get(field) for field in ("mal_access_token", "anilist_token", "simkl_access_token")) or has_login(user["uid"]):
         remaining_user = {k: v for k, v in user.items() if k not in KITSU_USER_FIELDS}
         refresh_proof_after_disconnect(session, remaining_user)
-        return redirect(url_for("ui.configure"), code=303)
+        return redirect(url_for("ui.configure", _anchor="accounts"), code=303)
     session.pop(PROOF, None)
     session.pop("user", None)
     return redirect(url_for("ui.index"), code=303)

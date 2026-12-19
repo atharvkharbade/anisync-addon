@@ -10,25 +10,13 @@
                 <p class="as-row-help mb-0">Drag to reorder. To jump a row to the top or bottom, use its ⋯ menu.</p>
             </div>
             {% if not user.get('is_guest') %}
-            <button id="add-custom-catalog-btn" type="button" class="as-btn as-btn--primary as-add-catalog-btn">Add a catalog</button>
+            <div class="as-catalog-head-actions">
+                <button type="button" class="as-btn" id="group-visibility-btn" data-bs-toggle="modal" data-bs-target="#groupVisibilityModal">Group visibility</button>
+                <button id="add-custom-catalog-btn" type="button" class="as-btn as-btn--primary as-add-catalog-btn">Add a catalog</button>
+            </div>
             {% endif %}
         </div>
         <p id="catalog-reorder-status" class="visually-hidden" role="status"></p>
-
-        {% if not user.get('is_guest') %}
-        <details class="as-advanced">
-            <summary>Change a group’s visibility</summary>
-            <div class="as-group-visibility" id="catalog-visibility-groups">
-                {% for key, label in [('discovery', 'Discover'), ('watchlists', 'Your lists'), ('rec', 'Recommendations'), ('custom', 'Custom')] %}
-                <label class="as-group-visibility-row form-switch" data-visibility-group="{{ key }}">
-                    <span class="as-group-visibility-name">{{ label }}</span>
-                    <span class="as-group-visibility-count" aria-live="polite"></span>
-                    <input type="checkbox" class="form-check-input as-switch" role="switch" aria-label="Show all {{ label }} rows">
-                </label>
-                {% endfor %}
-            </div>
-        </details>
-        {% endif %}
 
         <!-- Hidden input to store ordered comma-separated IDs -->
         <input type="hidden" id="sorted_catalogs" name="sorted_catalogs" value="">
