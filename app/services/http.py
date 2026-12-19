@@ -65,6 +65,7 @@ def _service_name(host: str) -> str:
         ("MAL_API_URL", "MAL"),
         ("SIMKL_API_URL", "Simkl"),
         ("KITSU_API_BASE", "Kitsu"),
+        ("TMDB_API_BASE", "TMDB"),
     ):
         if norm_host and norm_host == _url_host(getattr(Config, url_attr, "")):
             return label
