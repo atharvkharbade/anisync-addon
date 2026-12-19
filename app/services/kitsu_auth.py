@@ -44,19 +44,6 @@ def _to_naive_utc(dt: datetime | None) -> datetime | None:
     return dt
 
 
-def invalidate_kitsu_token() -> None:
-    """Flushes the active token from memory and MongoDB."""
-    global _mem_token, _mem_exp, _mem_service_user_id, _mem_service_username
-    _mem_token = None
-    _mem_exp = None
-    _mem_service_user_id = None
-    _mem_service_username = None
-    try:
-        _get_auth_col().delete_one({"_id": "auth_token"})
-    except Exception as e:
-        logger.warning("Failed to delete kitsu_auth from Mongo: %s", type(e).__name__)
-
-
 async def get_service_kitsu_user_id() -> str | None:
     """Return the Kitsu user id of the server's service account, or None if unavailable."""
     global _mem_service_user_id, _mem_service_username

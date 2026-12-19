@@ -36,10 +36,6 @@ def _is_trusted_proxy(ip_str: str | None) -> bool:
         return False
 
 
-def log_error(label: str, message: str, hint: str = "", code: int = 0):
-    logger.error("%s [%s] %s | %s", label, code, message, hint)
-
-
 def get_remote_ip() -> str:
     """Extract client IP address, trusting reverse proxy headers only when request originates from a local/private network proxy."""
     peer_ip = request.remote_addr

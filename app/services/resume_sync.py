@@ -10,7 +10,7 @@ from app.lib.log import get_logger
 from app.services import nuvio_user_auth, stremio_watched_push
 from app.services.db import db
 from app.services.db import events as store
-from app.services.db.playback_grants import account_lock, grants
+from app.services.db.playback_grants import grants
 from app.services.db.write_leases import claim_write_lease, release_write_lease
 from app.services.progress_sync import DEFAULT_TRACKING_THRESHOLD, ParsedId, ResolvedIds, resolve_ids, tracking_threshold
 from app.services.stremio_renewal import RenewalUnavailable, renew_stremio_session
@@ -34,10 +34,6 @@ class _NonRetryableSkip(Exception):
     def __init__(self, reason: str):
         super().__init__(reason)
         self.reason = reason
-
-
-class _LeaseBusy(Exception):
-    pass
 
 
 def _log(provider: str, uid: str, video: str, action: str, reason: str) -> None:
@@ -593,6 +589,3 @@ async def clear_resume(job: dict) -> bool | None:
     return True if needs_retry else False
 
 
-def clear_user_resume_writes(uid: str) -> None:
-    with account_lock(uid):
-        store.resume_writes.delete_many({"uid": uid})

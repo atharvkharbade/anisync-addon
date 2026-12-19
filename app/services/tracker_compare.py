@@ -853,20 +853,6 @@ def _canonical_row_key(entry: TrackerEntry, maps: dict[str, dict[str, dict[str, 
     return f"title:{entry.title.lower()}"
 
 
-def _entries_disagree(a: TrackerEntry, b: TrackerEntry) -> bool:
-    if (a.score_10 is None) != (b.score_10 is None):
-        return True
-    if a.score_10 is not None and b.score_10 is not None and round(a.score_10, 1) != round(b.score_10, 1):
-        return True
-
-    if (a.tracker == "simkl" and b.is_rewatching) or (b.tracker == "simkl" and a.is_rewatching):
-        eff_a = "completed" if a.is_rewatching else a.canonical_status
-        eff_b = "completed" if b.is_rewatching else b.canonical_status
-        return eff_a != eff_b
-
-    return a.canonical_status != b.canonical_status or a.progress != b.progress
-
-
 def _row_diff_flags(row_entries: dict[str, TrackerEntry], complete_trackers: set[str]) -> dict[str, bool]:
     missing = any(t not in row_entries for t in complete_trackers)
     status_diff = False
@@ -898,16 +884,6 @@ def _row_diff_flags(row_entries: dict[str, TrackerEntry], complete_trackers: set
         "score": score_diff,
         "missing": missing,
     }
-
-
-def _row_has_difference(row_entries: dict[str, TrackerEntry], complete_trackers: set[str]) -> bool:
-    """Return True if 2+ present entries disagree on status, progress, or score."""
-    present = list(row_entries.values())
-    for idx in range(len(present)):
-        for jdx in range(idx + 1, len(present)):
-            if _entries_disagree(present[idx], present[jdx]):
-                return True
-    return False
 
 
 def _pick_row_title(row_entries: dict[str, TrackerEntry], title_lang: str) -> str:

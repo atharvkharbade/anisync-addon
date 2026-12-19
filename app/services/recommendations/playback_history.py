@@ -14,7 +14,6 @@ CACHE_TTL = timedelta(hours=6)
 MAX_ROWS = 20000
 # Bump to rebuild cached playback history after a change to how rows are read or mapped.
 PLAYBACK_HISTORY_VERSION = 3
-STREMIO_HISTORY_VERSION = PLAYBACK_HISTORY_VERSION
 ID_NAMES = ("mal_id", "anilist_id", "kitsu_id", "simkl_id")
 
 

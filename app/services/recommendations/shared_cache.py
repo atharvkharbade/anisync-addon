@@ -280,32 +280,6 @@ def clean_features(media: dict) -> dict:
     }
 
 
-async def get_discovery(key: str, query: str, variables: dict, pages: tuple[tuple[str, ...], ...]) -> list[dict]:
-    now = datetime.now(UTC)
-    cached = discovery.find_one({"_id": key, "expires_at": {"$gt": now}})
-    cache_stats(int(cached is not None), 1, cold_on_miss=False)
-    if cached is not None:
-        return cached["items"]
-    response = await anilist._gql(None, query, variables, timeout=DISCOVERY_TIMEOUT)
-    if response.get("errors") or not response.get("data"):
-        raise anilist.AnilistRecommendationDeferred("Incomplete AniList discovery response")
-    output = []
-    for path in pages:
-        page = response["data"]
-        for segment in path:
-            page = page.get(segment) if isinstance(page, dict) else None
-        if not isinstance(page, list):
-            raise anilist.AnilistRecommendationDeferred("Incomplete AniList discovery page")
-        output.extend(clean_features(item) for item in page if item and item.get("id"))
-    save_features(output)
-    discovery.update_one(
-        {"_id": key},
-        {"$set": {"items": output, "expires_at": now + timedelta(days=1)}},
-        upsert=True,
-    )
-    return output
-
-
 def _walk(data, path: tuple[str, ...]):
     for segment in path:
         data = data.get(segment) if isinstance(data, dict) else None

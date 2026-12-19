@@ -262,13 +262,6 @@ def _start(ref: str) -> asyncio.Task:
     return task
 
 
-async def fetch_tmdb_tv_images(tmdb_id: str) -> list[dict]:
-    if not has_credentials() or not tmdb_id:
-        return []
-    result = await _start(f"tv:{tmdb_id}")
-    return result.get("backdrops") or []
-
-
 async def bg_warm_tmdb_images(tmdb_refs: list[str]) -> None:
     if not has_credentials() or not tmdb_refs:
         return

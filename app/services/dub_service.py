@@ -177,15 +177,6 @@ async def _get_mydublist_ids(lang: str, force_refresh: bool) -> set[int]:
     return set()
 
 
-async def is_mal_id_dubbed(mal_id: int | str, language: str = "english") -> bool:
-    """Check if a specific MAL ID has a dub in the specified language."""
-    dubbed_ids = await get_dubbed_mal_ids(language)
-    try:
-        return int(mal_id) in dubbed_ids
-    except (ValueError, TypeError):
-        return False
-
-
 async def dub_sync_loop():
     """Background loop to ensure dub database is loaded and refreshed every 24 hours across all supported languages."""
     while True:
@@ -209,18 +200,6 @@ def trigger_dub_sync_background():
         asyncio.create_task(dub_sync_loop())
     except Exception as e:
         logger.warning("Could not launch background dub sync task: %s", type(e).__name__)
-
-
-async def is_anime_dubbed(mal_id: int | str | None, language: str = "english") -> bool:
-    """Check if a specific MyAnimeList ID is dubbed in the target language."""
-    if not mal_id:
-        return False
-    try:
-        mid = int(mal_id)
-        dubbed_set = await get_dubbed_mal_ids(language)
-        return mid in dubbed_set
-    except (ValueError, TypeError):
-        return False
 
 
 def _extract_mal_id(meta: dict, kitsu_to_mal: dict[int, int], anilist_to_mal: dict[int, int]) -> int | None:
@@ -312,4 +291,3 @@ async def filter_dubbed(metas: list, language: str = "english", key=None) -> lis
     return filtered
 
 
-filter_anime_list_by_dub = filter_dubbed

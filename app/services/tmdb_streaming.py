@@ -622,8 +622,3 @@ async def enrich_tmdb_metas_with_anilist(metas: list[dict]) -> tuple[list[dict],
     return enriched, used_stale, False
 
 
-def _ensure_enrichment_indexes() -> None:
-    """Explicit helper (mirrored in db.connection) for testing TTL index names."""
-    col = db.get_collection("tmdb_anilist_enrichment_cache")
-    col.create_index("key", unique=True)
-    col.create_index("purge_at", expireAfterSeconds=0)

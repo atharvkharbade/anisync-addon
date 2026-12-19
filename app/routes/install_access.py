@@ -184,6 +184,3 @@ def add_notices(manifest: dict, access: InstallAccess) -> dict:
     }
 
 
-def add_reinstall_notice(manifest: dict, *, notice_only: bool) -> dict:
-    """Old-link notice only; kept for callers without a request."""
-    return add_notices(manifest, InstallAccess({}, legacy=True, notice_only=notice_only))

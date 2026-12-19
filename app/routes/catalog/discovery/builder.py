@@ -16,7 +16,6 @@ from .fetchers import fetch_supplemental_discovery_data
 
 logger = get_logger("catalog")
 
-DISCOVER_SOURCES = ("blend", "anilist", "mal")
 SOURCE_SWITCHABLE_DISCOVERY_IDS = (
     "anisync_trending",
     "anisync_top_airing",

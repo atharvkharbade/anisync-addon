@@ -366,15 +366,6 @@ async def _resolve_tvdb_remote_id_with_status(
     )
 
 
-async def resolve_tvdb_remote_id(imdb_id: str, client, token: str) -> tuple[str | None, str | None]:
-    """
-    Resolves IMDb ID to a TheTVDB entity (movie or series) with 30-day hit and 24-hour miss caching.
-    Returns (entity_type, entity_id) where entity_type is 'movie' or 'series'.
-    """
-    entity_type, entity_id, _ = await _resolve_tvdb_remote_id_with_status(imdb_id, client, token)
-    return entity_type, entity_id
-
-
 def _trim_artworks(
     raw_arts: list[dict],
     allowed_types: set[int],
@@ -670,7 +661,7 @@ async def fetch_tvdb_translation(
     """
     Fetches localized title and synopsis via lightweight TheTVDB v4 translation endpoint (~1.4 KB).
     - Series: GET /v4/series/{id}/translations/{tvdb_lang}
-    - Movies: resolve_tvdb_remote_id(imdb_id) -> GET /v4/movies/{id}/translations/{tvdb_lang}
+    - Movies: _resolve_tvdb_remote_id_with_status(imdb_id) -> GET /v4/movies/{id}/translations/{tvdb_lang}
     - Returns {'name': str, 'overview': str, 'language': str} on hit, or {} on miss.
     """
     if not ext_id or str(ext_id).strip() == "":
@@ -894,7 +885,7 @@ async def fetch_tvdb_posters(kind: str, ext_id: str | int | None, is_releasing: 
     """
     Fetches and caches TheTVDB cover posters ONLY when the caller requests TVDB cover posters.
     - Series: /v4/series/{id}/artworks?type=2, ?type=7, and /extended?short=true
-    - Movies: resolve_tvdb_remote_id(imdb_id) -> /v4/movies/{id}/extended (type=14 + default image)
+    - Movies: _resolve_tvdb_remote_id_with_status(imdb_id) -> /v4/movies/{id}/extended (type=14 + default image)
     - Cached in tvdb_posters_cache under (kind, ext_id): 12h airing / 7d finished / 24h miss, +30d purge_at
     """
     if not ext_id or str(ext_id).strip() == "":

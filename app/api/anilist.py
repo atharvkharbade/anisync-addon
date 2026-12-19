@@ -310,30 +310,6 @@ query ($userId: Int, $status: MediaListStatus, $chunk: Int) {
 }
 """
 
-SEARCH_ANIME_QUERY = """
-query ($search: String, $limit: Int) {
-  Page(page: 1, perPage: $limit) {
-    media(search: $search, type: ANIME) {
-      id
-      episodes
-      format
-      description
-      title {
-        userPreferred
-        english
-      }
-      coverImage {
-        extraLarge
-        large
-        medium
-      }
-      bannerImage
-    }
-  }
-}
-"""
-
-
 # 500 entries per chunk; only a guard against a paging loop (50,000 entries).
 _MAX_LIST_CHUNKS = 100
 
@@ -662,6 +638,3 @@ async def search_anime_filtered(
     return results
 
 
-async def search_anime(token: str, query: str, limit: int = 20) -> list:
-    data = await _gql(token, SEARCH_ANIME_QUERY, {"search": query, "limit": limit})
-    return ((data.get("data") or {}).get("Page") or {}).get("media") or []

@@ -148,17 +148,6 @@ def apply_person_ids(meta: dict, people: dict[str, int] | None) -> None:
                     person["tmdbId"] = person_id
 
 
-async def add_person_ids(meta: dict, kitsu_id, is_movie: bool, wait: float) -> bool:
-    """Add tmdbId to the meta's app_extras people. Returns False when TMDB failed or timed out."""
-    extras = meta.get("app_extras")
-    if not has_credentials() or not isinstance(extras, dict) or not any(extras.get(field) for field in PEOPLE_FIELDS):
-        return True
-    people, ok = await fetch_person_ids(kitsu_id, is_movie, wait)
-    if people:
-        apply_person_ids(meta, people)
-    return ok
-
-
 def _has_anime_credit(person: dict) -> bool:
     for title in person.get("known_for") or []:
         if not isinstance(title, dict):
