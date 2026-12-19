@@ -2,7 +2,7 @@
   <img src="docs/images/logo.png" width="120" alt="AniSync Logo" />
 </p>
 
-# AniSync - MyAnimeList, AniList & Simkl Tracker for Stremio & Nuvio
+# AniSync - MyAnimeList, AniList, Simkl & Kitsu Tracker for Stremio & Nuvio
 
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Python Version](https://img.shields.io/badge/python-3.12+-blue.svg?logo=python&logoColor=white)](https://python.org)
@@ -14,33 +14,57 @@
 
 > An anime addon for Stremio and Nuvio offering tracking, rich metadata, recommendations, and much more!
 
-**AniSync** is an anime addon built for Stremio and Nuvio that connects your tracking accounts (**MyAnimeList**, **AniList**, and **Simkl**) in one place. It syncs your watchlists in real-time, overlays new episode indicators on posters, shows filler warnings and watched tags, and gives you personalized recommendations and discovery catalogs.
+**AniSync** is an anime addon built for Stremio and Nuvio that connects your tracking accounts (**MyAnimeList**, **AniList**, **Simkl**, and **Kitsu**) in one place. It syncs what you watch back to your trackers, keeps your watchlists as rows on your home screen, marks new, filler and watched episodes, and gives you personalized recommendations and discovery catalogs.
+
+> **Moving from `anisync.qzz.io`?** AniSync now lives at **[anisync.moe](https://anisync.moe)**. Open the configuration page there and install again. Your settings and trackers stay the same.
 
 ---
 
 ## 🌟 Features
 
+### ✨ New in 2.0
+* **Kitsu tracker**: Connect Kitsu alongside MyAnimeList, AniList, and Simkl.
+* **Sign in with Stremio or Nuvio**: Link your app account to keep AniSync's rows and names up to date automatically, without reinstalling.
+* **Two-way sync**: What you watch in Stremio or Nuvio is sent to your trackers, and episodes you mark on your trackers show as watched in the app.
+* **Continue Watching sync**: Your resume points follow you between Stremio and Nuvio.
+* **Smarter recommendations**: "Because you watched…" rows and themed rows built from your taste, with optional AI-designed themes.
+* **More catalog sources**: AniList custom lists and favourites, Kitsu favourites, any public AniList or MAL list, AniList filtered searches, MDBList lists, and anime on your streaming services (TMDB, per region).
+* **Better show pages**: Trailers, cast from the source you choose, clickable genres, studios and staff, and a "More like this" row.
+* **Episode tools**: `[Recap]` and `[Mixed]` tags, an option to skip filler and recap episodes, exact release times, and spoiler protection for unwatched episodes.
+* **Catalog filters**: Hide unreleased shows, exclude genres, tags or words, and only show movies once they are out digitally.
+* **Tracker compare**: See side by side where your trackers disagree (status, progress, score), so you can fix them.
+* **New configuration page**: A redesigned setup with a two-step wizard, sections, and mobile support.
+
+---
+
 ### 📺 Multi-Tracker Poster Badges & `NEW EPISODE` Overlays
-When a new episode releases for a show you're watching, AniSync adds a `NEW EPISODE` indicator right on the poster. If you use multiple tracking services, it shows their logos side-by-side (MAL, AniList, Simkl) so you know where it's tracked.
+When a new episode releases for a show you're watching, AniSync adds a `NEW EPISODE` indicator right on the poster. If you use multiple tracking services, it shows their logos side-by-side (MAL, AniList, Simkl, Kitsu) so you know where it's tracked.
 
 You can choose between two clean styles in your settings:
-* **Modern Design**: A top banner with floating badge boxes at the bottom.
-* **Classic Design**: A solid black bar across the bottom with tracker logos and text.
+* **Modern Design**: A `NEW EPISODE` pill at the top and the trackers in a pill at the bottom.
+* **Classic Design**: A solid black bar across the bottom with tracker logos and `NEW EPISODE`.
 
-<p align="center">
-  <b>Modern Design</b><br>
-  <img src="docs/images/New_Episode_Overlay_Modern.png" alt="Modern Poster Badges" width="95%" />
-</p>
+Both styles work on portrait and landscape posters:
 
-<p align="center">
-  <b>Classic Design</b><br>
-  <img src="docs/images/New_Episode_Overlay_Classic.png" alt="Classic Poster Badges" width="95%" />
-</p>
+<table>
+  <tr>
+    <th width="50%">Modern Design</th>
+    <th width="50%">Classic Design</th>
+  </tr>
+  <tr>
+    <td><img src="docs/images/New_Episode_Overlay_Modern.png" alt="Modern poster badges" /></td>
+    <td><img src="docs/images/New_Episode_Overlay_Classic.png" alt="Classic poster badges" /></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/New_Episode_Overlay_Modern_Landscape.png" alt="Modern landscape poster badges" /></td>
+    <td><img src="docs/images/New_Episode_Overlay_Classic_Landscape.png" alt="Classic landscape poster badges" /></td>
+  </tr>
+</table>
 
 ---
 
 ### 🗂️ Synchronized Watchlist Catalogs
-Connect MyAnimeList, AniList, and Simkl at the same time. AniSync organizes your anime into unified rows on your home screen:
+Connect MyAnimeList, AniList, Simkl, and Kitsu at the same time. AniSync organizes your anime into unified rows on your home screen:
 * **Combined Watchlists**: Merges your *Watching*, *Plan to Watch*, *Completed*, *On Hold*, and *Dropped* lists across all connected accounts.
 * **Multi-Account Auto-Merge**: Automatically merges progress across trackers so everything stays up to date.
 
@@ -62,24 +86,42 @@ Search for any anime directly inside Stremio or Nuvio:
 ### 🤖 Personalized Anime Recommendations
 Discover new anime right on your home screen based on what you enjoy:
 * **Clear Reasons**: Every suggested anime explains why it's there (e.g. *"Inspired by your favorites: Hunter x Hunter"* or *"Popular Dark Fantasy based on your taste"*).
-* **AI Insights (DeepSeek & Google Gemini)**: You can optionally add a DeepSeek or Google Gemini API key to get personalized natural language recommendation notes.
-* **3 Dedicated Rows**: *Top Picks for You*, *Inspired by your Favorites*, and *More from your Watchlist*.
+* **AI-boosted (DeepSeek & Google Gemini)**: Optionally add your own DeepSeek or Gemini API key to let AI design and name your themed rows.
+* **Rows that follow your taste**: *Top Picks for You*, *Because you watched…* rows that rotate daily, and up to three themed rows (one genre plus one tag you enjoy).
 
-![Stremio Recommendations](docs/images/Anime_Recommendations.png)
+![Top Picks and Inspired by your Favorites rows](docs/images/Anime_Recommendations.png)
+
+<p align="center"><b>"Because you watched…" rows</b></p>
+
+![Because you watched rows](docs/images/Because_You_Watched.png)
+
+<p align="center"><b>Themed rows built from your taste</b></p>
+
+![Themed recommendation rows](docs/images/Theme_Rows.png)
 
 ---
 
-### 🚫 Filler Warnings & Inline `[Filler]` Tags
-Skip the non-canon episodes easily:
-* **Filler Arc Warnings**: Shows a warning in the anime summary when you are in or approaching a filler arc (e.g. `[Current Filler Arc: Episodes 101–106]` or `[Upcoming Filler Arc: Episodes 101–106]`).
-* **Episode Tags**: Adds a `[Filler]` tag directly next to episode titles in the player list.
+### 🎬 Rich Show Pages
+Everything about a show in one place:
+* **Clickable Genres, Studios, Cast and Staff**: Open any of them to browse related anime.
+* **Cast From Your Chosen Source**: AniList, MAL, Kitsu, or Cinemeta.
+* **Trailers** and a **More like this** row.
+* **Progress and Countdown**: Your watch status, progress, and the next episode's release time at the top of the summary.
 
-![Inline episode filler tag details](docs/images/Episode_Filler.png)
+![AniSync show page in Stremio](docs/images/Show_Page.png)
+
+---
+
+### 🚫 Filler, Recap & Mixed Episode Tags
+Skip the non-canon episodes easily:
+* **Episode Tags**: Adds `[Filler]`, `[Recap]`, and `[Mixed]` (part canon, part filler) tags next to episode titles, as in the screenshot above.
+* **Filler Arc Warnings**: Shows a warning in the anime summary when you are in or approaching a filler arc (e.g. `[Current Filler Arc: Episodes 101–106]` or `[Upcoming Filler Arc: Episodes 101–106]`).
+* **Skip Them Entirely**: Optionally hide filler, recap, or mixed episodes from the episode list.
 
 ---
 
 ### ✅ Episode Watched Indicators (`[Watched]`)
-Shows a `[Watched]` tag next to episodes you have already finished based on your tracker progress, making it easy to see where you left off.
+Shows a `[Watched]` tag next to episodes you have already finished based on your tracker progress, making it easy to see where you left off. If you sign in with Stremio or Nuvio, AniSync can also mark those episodes as watched in the app itself.
 
 ![Inline episode watched tag details](docs/images/Watched_Episode.png)
 
@@ -103,15 +145,20 @@ Switch anime and episode titles across the whole addon with one click:
 ---
 
 ### 🧭 Rich Discovery Catalogs
-Explore curated anime rows updated directly from the community:
+Explore curated anime rows. Pick where they come from: a blend of sources, AniList only, or MAL only.
 * **Spotlight**: Featured highlights and top picks.
-* **Dubbed Anime**: Filter anime by available audio language (English, Spanish, French, German, Portuguese, or Italian).
-* **Airing Schedule**: Anime broadcasting today with release times.
-* **This Season**: Top anime currently airing this season.
-* **Trending Now**: Shows gaining popularity right now.
+* **Weekly Release Calendar**: What airs today or on any day of the week, with release times.
+* **Seasonal Showcase**: The current season, next season, upcoming shows, or any past season.
+* **Trending**: Shows gaining popularity right now.
 * **Top Airing**: Highest-rated anime airing this season.
-* **All-Time Highest Rated**: The highest-rated anime of all time.
-* **All-Time Most Popular**: The most watched anime across trackers.
+* **Highest Rated**: The highest-rated anime of all time.
+* **Most Popular**: The most watched anime across trackers.
+* **Genre, Studio and People**: Browse by genre, or open a studio or staff member from a show page.
+* **Streaming Services**: Anime available on the streaming services you pick, in your region.
+* **Custom Catalogs**: Build your own rows from AniList searches, public lists, MDBList, or "started in the last N days" ranges.
+* **Dubbed Only**: Limit discovery rows to anime dubbed in English, Spanish, French, German, Portuguese, or Italian.
+
+![Discovery catalogs](docs/images/Discovery_Catalogs.png)
 
 ---
 
@@ -151,10 +198,10 @@ You can install and use AniSync even without logging into any tracking account:
 
 ## 📥 Installation
 
-1. Visit the **[AniSync Configuration Dashboard](https://anisync.moe)**
-2. (Optional) Log in with **MyAnimeList**, **AniList**, or **Simkl** (or continue as Guest).
-3. Choose your preferred title language, metadata provider, poster overlay style, and catalogs.
-4. Click **Install Addon** or copy the **Manifest URL** into Stremio or Nuvio.
+1. Visit the **[AniSync Configuration Page](https://anisync.moe)**.
+2. Sign in with **MyAnimeList**, **AniList**, **Simkl**, **Kitsu**, **Stremio**, or **Nuvio** (or continue as a Guest).
+3. Choose your title language, metadata sources, poster style, and catalogs.
+4. Click **Install** for Stremio or Nuvio, or copy the **Manifest URL** into your app.
 
 ---
 
@@ -162,58 +209,58 @@ You can install and use AniSync even without logging into any tracking account:
 
 ### 1. Environment Configuration
 
-Create a `.env` file using `.env.example`:
+Copy `.env.example` to `.env` and fill it in. The main settings:
 
 ```env
 # ── App ───────────────────────────────────────────────────────────────────
 SECRET_KEY=generate_a_secure_random_string_here
 FLASK_DEBUG=0
-FLASK_RUN_HOST=yourdomain.com
+FLASK_RUN_HOST=yourdomain.com       # public hostname, no protocol
+ADDON_LEGACY_HOSTS=                 # old hostnames that should still serve installs (comma-separated)
 
 # ── MongoDB ───────────────────────────────────────────────────────────────
 MONGO_URI=mongodb://mongo:27017
 MONGO_DB=anisync
 
 # ── Tracker OAuth Credentials ─────────────────────────────────────────────
-# MyAnimeList (https://myanimelist.net/apiconfig)
-MAL_CLIENT_ID=your_mal_client_id
-MAL_CLIENT_SECRET=your_mal_client_secret
+# MyAnimeList (https://myanimelist.net/apiconfig) → redirect URI https://yourdomain.com/callback
+MAL_CLIENT_ID=
+MAL_CLIENT_SECRET=
+# AniList (https://anilist.co/settings/developer) → redirect URI https://yourdomain.com/anilist-callback
+ANILIST_CLIENT_ID=
+ANILIST_CLIENT_SECRET=
+# Simkl (https://simkl.com/settings/developer) → redirect URI https://yourdomain.com/simkl-callback
+SIMKL_CLIENT_ID=
+SIMKL_CLIENT_SECRET=
+# Simkl Auth V2 (Simkl is retiring V1 tokens): create a V2 app with the same redirect URI
+SIMKL_V2_CLIENT_ID=
+SIMKL_V2_CLIENT_SECRET=
+SIMKL_AUTH_V2_ENABLED=true
 
-# AniList (https://anilist.co/settings/developer)
-ANILIST_CLIENT_ID=your_anilist_client_id
-ANILIST_CLIENT_SECRET=your_anilist_client_secret
-
-# Simkl (https://simkl.com/settings/developer)
-SIMKL_CLIENT_ID=your_simkl_client_id
-SIMKL_CLIENT_SECRET=your_simkl_client_secret
-
-# ── Kitsu Authentication (Optional) ───────────────────────────────────────
-# Enables metadata and mappings for age-restricted (R18 / NSFW) titles when "Hide NSFW" is off.
-# Only standard Kitsu account email and password needed (client credentials default automatically).
+# ── Kitsu service account (Optional) ──────────────────────────────────────
+# Unlocks age-restricted metadata when users turn off "Hide NSFW".
+# Use a dedicated Kitsu account for the server, never a personal one.
 KITSU_USERNAME=
 KITSU_PASSWORD=
-# KITSU_CLIENT_ID=       # Optional override
-# KITSU_CLIENT_SECRET=   # Optional override
 
-
-
-# ── Optional Artwork & Metadata API Keys ──────────────────────────────────
-# Server-wide keys for high-resolution backdrops and artwork
+# ── Metadata & Artwork Keys (Optional) ────────────────────────────────────
+TMDB_API_KEY=                       # streaming services, digital release dates
+TMDB_READ_TOKEN=
+ANIMESCHEDULE_TOKEN=                # exact episode release times, English dub schedule
 TVDB_API_KEY=
 FANART_API_KEY=
 
+# ── Jikan (Optional, recommended) ─────────────────────────────────────────
+# A self-hosted Jikan (https://github.com/jikan-me/jikan-rest) avoids public rate limits.
+CUSTOM_JIKAN_URL=                   # e.g. http://jikan:8080/v4
+
 # ── Proxy Support (Optional) ──────────────────────────────────────────────
-# Route external API requests through HTTP, HTTPS, or SOCKS5 proxies
+# Route external API requests through an HTTP, HTTPS, or SOCKS5 proxy.
+# Per-service overrides (PROXY_MAL, PROXY_ANILIST, PROXY_TMDB, ...) are listed in .env.example.
 PROXY_URL=
-PROXY_MAL=
-PROXY_ANILIST=
-PROXY_SIMKL=
-PROXY_JIKAN=
-PROXY_KITSU=
-PROXY_ANIZP=
-PROXY_TVDB=
-PROXY_FANART=
 ```
+
+Kitsu, Stremio, and Nuvio sign-ins need no developer app.
 
 ### 2. Docker Compose
 
@@ -267,6 +314,12 @@ networks:
   internal:
     driver: bridge
 ```
+
+---
+
+## 🤝 Contributing
+
+Contributions are welcome. Please read **[CONTRIBUTING.md](CONTRIBUTING.md)** before opening a pull request, and report security problems privately as described in **[SECURITY.md](SECURITY.md)**.
 
 ---
 

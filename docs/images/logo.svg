@@ -1,21 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
-  <!-- Matte dark container tile matching AniSync theme -->
-  <rect width="512" height="512" rx="128" fill="#111215"/>
-  <rect width="510" height="510" x="1" y="1" rx="127" stroke="#222328" stroke-width="2"/>
-
-  <!-- Pure White Solid Sharp Big 'A' with exact -64° cut (Session 30 geometry in monochrome) -->
-  <defs>
-    <mask id="mono-cut">
-      <rect width="512" height="512" fill="#ffffff"/>
-      <g transform="translate(242, 274) rotate(-64)">
-        <rect x="-400" y="-10" width="800" height="20" fill="#000000"/>
-      </g>
-    </mask>
-  </defs>
-
-  <g transform="translate(256, 264) scale(1.25) translate(-256, -264)" mask="url(#mono-cut)">
-    <path d="M256 84 L424 424 H336 L298 338 H214 L176 424 H88 L256 84 Z M256 206 L224 278 H288 L256 206 Z"
-          fill="#ffffff"
-          fill-rule="evenodd"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs><linearGradient id="g" x1="256" y1="48" x2="256" y2="464" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#22e4f5"/><stop offset="1" stop-color="#0062ff"/></linearGradient></defs>
+  <path d="M64.0 464.0 L148.0 464.0 L298.0 139.0 L256.0 48.0 Z" fill="url(#g)" fill-rule="evenodd"/>
+  <path d="M311.0 167.2 L448.0 464.0 L364.0 464.0 L328.0 386.0 L210.0 386.0 Z M269.0 258.2 L304.0 334.0 L234.0 334.0 Z" fill="url(#g)" fill-rule="evenodd"/>
 </svg>

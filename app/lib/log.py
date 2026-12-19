@@ -199,7 +199,9 @@ _USER_DATA = (
     "Preferences, catalog settings and an addon installation token",
     "Cached watchlists, anime status and recommendations",
     "The latest sync attempt and success for each tracker",
-    "API keys you enter for RPDB, TOP Posters, Fanart, Gemini or DeepSeek",
+    "API keys you enter for RPDB, TOP Posters, Fanart, MDBList, Gemini or DeepSeek",
+    "If you connect Kitsu, AniSync stores the access and refresh tokens Kitsu returns, your Kitsu user ID and "
+    "username. Your Kitsu password is sent to Kitsu to sign in and is never stored.",
     "Browser sessions and short-lived records that prevent duplicate subtitle syncs",
     "For users who opt in, per-video playback positions and durations kept for about 24 hours after the "
     "latest update. Pending playback and subtitle jobs expire after up to two days, or one day after processing. "
@@ -216,6 +218,10 @@ _USER_DATA = (
     "Normalized anime history from Stremio and Nuvio expires after six hours. "
     "Disconnect removes the stored grant, history cache and recommendations derived from that connection. "
     "A Stremio profile-selection attempt may retain its temporary auth key for up to five minutes.",
+    "If you turn on Continue Watching sync, AniSync copies the resume point of unfinished episodes between your "
+    "linked Stremio and Nuvio profiles, and keeps pending copy jobs only until they are done.",
+    "Tracker compare only reads your lists; it never changes them. The comparison is cached for 10 minutes, or removed sooner "
+    "when you disconnect the tracker or delete your account.",
     "If you turn on watched marks, AniSync adds watched marks to your Stremio library / Nuvio profile from your "
     "trackers. It doesn't remove marks, but if you change the same title in Stremio at the same moment, one of "
     "the two changes can be lost. AniSync stores per-title sync progress and pending updates for the linked "
