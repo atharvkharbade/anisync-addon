@@ -12,7 +12,7 @@
 [![Nuvio Addon](https://img.shields.io/badge/nuvio-addon-ff4500.svg)](https://nuvio.tv)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-Support-ff5e5b.svg?logo=ko-fi&logoColor=white)](https://ko-fi.com/atharvkharbade)
 
-> An anime addon for Stremio and Nuvio offering tracking, rich metadata, recommendations, and much more!
+> Sync your anime with MyAnimeList, AniList, Simkl and Kitsu. Your watchlists, personal recommendations and rich show pages, right in Stremio and Nuvio.
 
 **AniSync** is an anime addon built for Stremio and Nuvio that connects your tracking accounts (**MyAnimeList**, **AniList**, **Simkl**, and **Kitsu**) in one place. It syncs what you watch back to your trackers, keeps your watchlists as rows on your home screen, marks new, filler and watched episodes, and gives you personalized recommendations and discovery catalogs.
 
