@@ -25,7 +25,7 @@ def _env_date(name: str) -> date | None:
 
 
 class Config:
-    APP_VERSION = os.getenv("APP_VERSION", "2.0.0")
+    APP_VERSION = os.getenv("APP_VERSION", "2.0.1")
     JSON_SORT_KEYS = False
     FLASK_HOST = os.getenv("FLASK_RUN_HOST", "localhost")
     FLASK_PORT = os.getenv("FLASK_RUN_PORT", "5000")
@@ -89,6 +89,8 @@ class Config:
     TMDB_API_KEY = os.getenv("TMDB_API_KEY", "").strip()
     ANIMESCHEDULE_TOKEN = os.getenv("ANIMESCHEDULE_TOKEN", "").strip()
     TMDB_READ_TOKEN = os.getenv("TMDB_READ_TOKEN", "").strip()
+    # TMDB's official alternate API host; some networks reset connections to api.themoviedb.org.
+    TMDB_API_BASE = (os.getenv("TMDB_API_BASE", "").strip() or "https://api.tmdb.org/3").rstrip("/")
     PROXY_TVDB = os.getenv("PROXY_TVDB", "")
     TVDB_API_KEY = os.getenv("TVDB_API_KEY", "")
     # DeepSeek model used for AI recommendations (overridable without a code change).

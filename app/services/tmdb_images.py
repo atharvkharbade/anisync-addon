@@ -229,7 +229,7 @@ async def _fetch(ref: str) -> dict[str, list[dict]]:
     params = None if token else {"api_key": key}
     async with _slots:
         response = await get_client().get(
-            f"https://api.themoviedb.org/3/{media}/{tmdb_id}/images",
+            f"{Config.TMDB_API_BASE}/{media}/{tmdb_id}/images",
             headers={"Authorization": f"Bearer {token}"} if token else {},
             params=params,
             timeout=10,

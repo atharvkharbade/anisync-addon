@@ -88,7 +88,7 @@ async def _fetch_release_dates(movie_id: str) -> None:
     try:
         async with _slots:
             response = await get_client().get(
-                f"https://api.themoviedb.org/3/movie/{movie_id}/release_dates",
+                f"{Config.TMDB_API_BASE}/movie/{movie_id}/release_dates",
                 headers={"Authorization": f"Bearer {token}"} if token else {},
                 params=None if token else {"api_key": key},
                 timeout=10,

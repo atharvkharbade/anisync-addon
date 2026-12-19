@@ -25,6 +25,7 @@ _SERVICE_NAMES = {
     "api.rpdb.co": "RPDB",
     "api.ratingposterdb.com": "RPDB",
     "api.themoviedb.org": "TMDB",
+    "api.tmdb.org": "TMDB",
     "api.malsync.moe": "MALSync",
     "api.strem.io": "Stremio",
     "api.nuvio.tv": "Nuvio",
@@ -64,6 +65,7 @@ def _service_name(host: str) -> str:
         ("MAL_API_URL", "MAL"),
         ("SIMKL_API_URL", "Simkl"),
         ("KITSU_API_BASE", "Kitsu"),
+        ("TMDB_API_BASE", "TMDB"),
     ):
         if norm_host and norm_host == _url_host(getattr(Config, url_attr, "")):
             return label
@@ -214,6 +216,7 @@ def init_client():
             "webservice.fanart.tv": Config.PROXY_FANART,
             "api4.thetvdb.com": Config.PROXY_TVDB,
             "api.themoviedb.org": getattr(Config, "PROXY_TMDB", ""),
+            "api.tmdb.org": getattr(Config, "PROXY_TMDB", ""),
             "api.malsync.moe": getattr(Config, "PROXY_MALSYNC", ""),
             "api.strem.io": getattr(Config, "PROXY_STREMIO", ""),
             _url_host(getattr(Config, "NUVIO_BASE_URL", "")) or "api.nuvio.tv": getattr(Config, "PROXY_NUVIO", ""),
@@ -223,6 +226,7 @@ def init_client():
             ("MAL_API_URL", Config.PROXY_MAL),
             ("SIMKL_API_URL", Config.PROXY_SIMKL),
             ("KITSU_API_BASE", Config.PROXY_KITSU),
+            ("TMDB_API_BASE", getattr(Config, "PROXY_TMDB", "")),
         ):
             host = _url_host(getattr(Config, url_attr, ""))
             if host:
