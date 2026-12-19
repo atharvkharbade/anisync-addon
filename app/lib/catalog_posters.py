@@ -1,17 +1,9 @@
-"""What the configure page's catalog list shows for each row: Discover posters and rec row names.
-
-Discover posters come from the prefetched discovery cache only, so rendering never waits
-on an API. Adult titles are always left out: these are decorative previews, shown before
-the user's own filter applies.
-"""
+"""Recommendation rows in the configure page's catalog list: their names and how slots collapse into one editor row."""
 
 from app.lib.log import get_logger
 from app.lib.starter_lineups import CATALOG_EDITOR_ROWS
 
 logger = get_logger("catalog")
-
-_SCAN = 40
-
 
 # Shown until the first rebuild names a slot after one of the user's shows.
 UNNAMED_SLOT = "Because you watched"
