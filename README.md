@@ -25,13 +25,15 @@
 ### New in 2.0
 * **Kitsu tracker**: Connect Kitsu alongside MyAnimeList, AniList, and Simkl.
 * **Sign in with Stremio or Nuvio**: Link your app account to keep AniSync's rows and names up to date automatically, without reinstalling.
+* **Watched threshold**: An episode only counts as watched once you pass a set point (75% by default, 50–95%), so skipping through or autoplay no longer marks it.
 * **Two-way sync**: What you watch in Stremio or Nuvio is sent to your trackers, and episodes you mark on your trackers show as watched in the app.
 * **Continue Watching sync**: Your resume points follow you between Stremio and Nuvio.
 * **Smarter recommendations**: "Because you watched…" rows and themed rows built from your taste, with optional AI-designed themes.
 * **More catalog sources**: AniList custom lists and favourites, Kitsu favourites, any public AniList or MAL list, AniList filtered searches, MDBList lists, and anime on your streaming services (TMDB, per region).
 * **Better show pages**: Trailers, cast from the source you choose, clickable genres, studios and staff, and a "More like this" row.
-* **Episode tools**: `[Recap]` and `[Mixed]` tags, an option to skip filler and recap episodes, exact release times, and spoiler protection for unwatched episodes.
-* **Catalog filters**: Hide unreleased shows, exclude genres, tags or words, and only show movies once they are out digitally.
+* **Spoiler protection**: Blurs thumbnails and hides descriptions of episodes you haven't watched yet.
+* **Episode tools**: `[Recap]` and `[Mixed]` tags, an option to skip filler and recap episodes, and exact release times.
+* **Catalog filters**: Hide unreleased shows, exclude genres, tags or words, limit discovery to dubbed anime, and only show movies once they are out digitally.
 * **Tracker compare**: See side by side where your trackers disagree (status, progress, score), so you can fix them.
 * **New configuration page**: A redesigned setup with a two-step wizard, presets, search, and organized sections.
 
@@ -60,6 +62,16 @@ Both styles work on portrait and landscape posters:
     <td><img src="docs/images/New_Episode_Overlay_Classic_Landscape.png" alt="Classic landscape poster badges" /></td>
   </tr>
 </table>
+
+---
+
+### Automatic Progress Sync
+Watch an episode in Stremio or Nuvio and AniSync updates your progress on every connected tracker:
+* **Watched Threshold**: Turn on **Playback events** in the Tracking section and an episode only counts once you pass a set point of it (75% by default, adjustable from 50% to 95%). No Stremio or Nuvio sign-in needed. On Nuvio this needs a beta build for now; otherwise AniSync syncs about two minutes after an episode starts.
+* **Mark Watched in the App**: Marking an episode as watched in Stremio or Nuvio updates your trackers too.
+* **Add Shows as You Watch**: Starting a show that isn't on your list adds it to your list.
+* **Rewatches**: Playing episode 1 of a completed show starts a rewatch. You can turn this off.
+* **Per-Tracker Control**: Choose which trackers receive progress updates.
 
 ---
 
@@ -129,6 +141,13 @@ Shows a `[Watched]` tag next to episodes you have already finished based on your
 
 ---
 
+### Spoiler Protection
+Blurs the thumbnails and hides the descriptions of episodes you haven't watched yet, based on your tracker progress, so an episode list never gives away what happens next. Turn it on for airing shows, finished shows, or all shows. Episodes you've already watched look normal.
+
+![Spoiler protection on unwatched episodes](docs/images/Spoiler_Protection.png)
+
+---
+
 ### Multi-Provider Metadata Engine
 Choose where you want your anime summaries, ratings, and artwork to come from:
 * **Kitsu (Default)**: Fast metadata with reliable stream matching.
@@ -184,6 +203,7 @@ Shows your watch progress and upcoming release countdowns directly in the anime 
 * **Per-Catalog Sorting**: Configure sort rules independently for each catalog (Score, Release Date, Title, Progress, Date Added).
 * **Drag-and-Drop Reordering**: Organize your catalogs in any sequence.
 * **Enable or Disable Rows**: Toggle individual watchlists, single-tracker rows, recommendations, or discovery charts.
+* **Per-Row Shape and Placement**: Give each row its own poster shape, or keep it out of Home and show it only in Discover.
 
 ---
 
