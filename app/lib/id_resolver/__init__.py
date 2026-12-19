@@ -14,6 +14,7 @@ from .remote import (
 )
 from .resolvers import (
     bulk_resolve_to_kitsu,
+    bulk_resolve_to_kitsu_local,
     kitsu_id_from_kitsu_mappings,
     resolve,
     resolve_anilist_to_kitsu,
@@ -34,6 +35,7 @@ __all__ = [
     "resolve_anilist_to_kitsu",
     "resolve_simkl_to_kitsu",
     "bulk_resolve_to_kitsu",
+    "bulk_resolve_to_kitsu_local",
     "kitsu_id_from_kitsu_mappings",
     "search_kitsu_by_title",
     "fetch_anime_info_by_mal_id",

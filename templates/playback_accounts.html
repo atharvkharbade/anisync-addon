@@ -1,0 +1,1299 @@
+{% macro watched_note_text(status, counts, provider='', sync_items=none) -%}
+{%- set foreign = counts.get('skipped_foreign', 0) -%}
+{%- set hidden_ep = counts.get('skipped_hidden_episodes', 0) -%}
+{%- set written = counts.get('written', 0) or 0 -%}
+{%- set updated = counts.get('titles_updated') if counts.get('titles_updated') is not none else written -%}
+{%- set skipped_list = (sync_items.get('skipped') if sync_items is mapping else []) or [] -%}
+{%- if status == 'failed' -%}Watch sync failed. Check your connection or try Sync everything.
+{%- elif status == 'partial' and skipped_list -%}
+{%- if skipped_list|length == 1 -%}Skipped: {{ skipped_list[0].get('title', 'Unknown') }}{% if skipped_list[0].get('detail') %} ({{ skipped_list[0].get('detail') }}){% endif %}.
+{%- elif skipped_list|length == 2 -%}Skipped: {{ skipped_list[0].get('title', 'Unknown') }}, {{ skipped_list[1].get('title', 'Unknown') }}. Tap Skipped above for reasons.
+{%- else -%}Skipped: {{ skipped_list[0].get('title', 'Unknown') }}, {{ skipped_list[1].get('title', 'Unknown') }} (+{{ skipped_list|length - 2 }} more). Tap Skipped above to view all.
+{%- endif -%}
+{%- elif status == 'partial' and foreign > 0 -%}{{ foreign }} {{ 'item' if foreign == 1 else 'items' }} skipped (conflicting library ID).
+{%- elif status == 'partial' and hidden_ep > 0 -%}{{ hidden_ep }} {{ 'show' if hidden_ep == 1 else 'shows' }} paused by episode filter settings.
+{%- elif status == 'partial' and provider == 'nuvio' and written > 0 -%}{{ '{:,}'.format(written) }} {{ 'episode' if written == 1 else 'episodes' }} marked in this pass. AniSync will resume the rest automatically.
+{%- elif status == 'partial' -%}Partially synced. AniSync will resume remaining items automatically.
+{%- elif status == 'ok' and (updated or 0) == 0 and written == 0 -%}Everything is already up to date.
+{%- endif -%}
+{%- endmacro %}
+
+{% macro watched_controls(provider, grant, label='') %}
+{% set app_label = label or ('Stremio' if provider == 'stremio' else 'Nuvio') %}
+{% set watched_available = provider == 'stremio' or nuvio_watched_sync_available|default(false) %}
+{% set progress = grant.get('watched_sync_progress') or {} %}
+{% set is_running = progress.get('state') in ('queued', 'running') %}
+{% set total = progress.get('total', 0) or 0 %}
+{% set processed = progress.get('processed', 0) or 0 %}
+{% set pct = ([100, ((processed * 100) / total)|round|int]|min) if total > 0 else 0 %}
+{% set counts = grant.get('watched_sync_counts') or {} %}
+{% set sync_items = grant.get('watched_sync_items') if grant.get('watched_sync_items') is mapping else none %}
+{% set sync_status = grant.get('watched_sync_status') or 'ok' %}
+{% set checked_total = counts.get('titles', 0) or 0 %}
+{% set written_raw = counts.get('written', 0) or 0 %}
+{% set updated_total = counts.get('titles_updated') if counts.get('titles_updated') is not none else (written_raw if provider == 'stremio' or written_raw <= checked_total else '-') %}
+{% set skipped_total = (counts.get('skipped_foreign', 0) or 0) + (counts.get('skipped_conflicts', 0) or 0) + (counts.get('skipped_hidden_episodes', 0) or 0) %}
+{% set note = watched_note_text(sync_status, counts, provider, sync_items) if grant.get('watched_synced_at') else '' %}
+<div class="as-watched-head">
+    <div class="as-watched-head-copy">
+        {% if playback_split %}
+        <h3>{{ media_icon(provider) }} Mark watched in {{ app_label }}</h3>
+        {% else %}
+        <strong>Mark watched in {{ app_label }}</strong>
+        {% endif %}
+        <div class="as-watched-meta">
+            {% if is_running %}
+            <span class="as-account-status as-watched-badge as-watched-badge--running" id="{{ provider }}-watched-badge"
+                  data-last-status="{{ sync_status if grant.get('watched_synced_at') else '' }}">
+                <i class="fa-solid fa-rotate fa-spin" aria-hidden="true"></i>
+                Syncing…
+            </span>
+            {% elif grant.get('watched_synced_at') %}
+            <span class="as-account-status {{ 'as-account-status--ok' if sync_status == 'ok' else ('as-watched-badge--failed' if sync_status == 'failed' else 'as-account-status--warn') }} as-watched-badge"
+                  id="{{ provider }}-watched-badge" data-last-status="{{ sync_status }}">
+                <i class="fa-solid {{ 'fa-circle-check' if sync_status == 'ok' else ('fa-circle-xmark' if sync_status == 'failed' else 'fa-circle-exclamation') }}" aria-hidden="true"></i>
+                {{ {'ok': 'Synced', 'partial': 'Partial', 'failed': 'Failed'}.get(sync_status, 'Synced') }}
+            </span>
+            {% else %}
+            <span class="as-account-status as-watched-badge" id="{{ provider }}-watched-badge" data-last-status="">Not synced yet</span>
+            {% endif %}
+            <span class="as-watched-time" id="{{ provider }}-watched-time"
+                  {% if grant.get('watched_synced_at') %}data-synced-at="{{ grant.watched_synced_at.isoformat() }}" title="{{ grant.watched_synced_at.strftime('%Y-%m-%d %H:%M UTC') }}"{% else %}hidden{% endif %}>
+                {% if grant.get('watched_synced_at') %}{{ grant.watched_synced_at.strftime('%Y-%m-%d %H:%M UTC') }}{% endif %}
+            </span>
+        </div>
+    </div>
+    {% if not grant.login_enabled or playback_owner %}
+    <button class="as-btn as-watched-resync" type="button" id="{{ provider }}-watched-resync"
+            {% if grant.expired or not watched_available or grant.watched_sync_enabled is not sameas true or is_running %}disabled{% endif %}>
+        <i class="fa-solid fa-rotate{% if is_running %} fa-spin{% endif %}" aria-hidden="true"></i>
+        <span>Sync everything</span>
+    </button>
+    {% endif %}
+</div>
+{% if not grant.login_enabled or playback_owner %}
+<div class="as-row form-check form-switch as-auth-option">
+    <label class="form-check-label" for="{{ provider }}-watched">
+        <strong>Mark episodes watched when my trackers update</strong>
+        <span class="as-row-help d-block">When you turn this on, your tracker history is marked in {{ app_label }} once, then new episodes are marked as you watch them.</span>
+    </label>
+    <input class="form-check-input as-switch" role="switch" type="checkbox" id="{{ provider }}-watched"
+           {% if grant.watched_sync_enabled is sameas true %}checked{% endif %}
+           {% if grant.expired or not watched_available %}disabled{% endif %}>
+</div>
+{% if not watched_available %}<p class="as-row-help">Watch progress sync is currently unavailable for Nuvio.</p>{% endif %}
+{% set events_on = playback_events_enabled|default(false) %}
+<div class="as-row form-check form-switch as-auth-option">
+    <label class="form-check-label" for="{{ provider }}-resume">
+        <strong>Sync where I stopped watching</strong>
+        <span class="as-row-help d-block">{{ 'If you stop an episode partway in Nuvio, it shows in Stremio’s Continue Watching so you can pick up where you left off.' if provider == 'stremio' else 'If you stop an episode partway in Stremio, it shows in Nuvio’s Continue Watching so you can pick up where you left off. This only works while Nuvio’s Watch Progress setting (Settings → Tracking → Watch Progress) is set to Nuvio Sync.' }}</span>
+    </label>
+    <input class="form-check-input as-switch" role="switch" type="checkbox" id="{{ provider }}-resume"
+           data-grant-expired="{{ '1' if grant.expired else '0' }}"
+           {% if grant.resume_sync_enabled is sameas true %}checked{% endif %}
+           {% if grant.expired or not events_on %}disabled{% endif %}>
+</div>
+<p class="as-row-help" id="{{ provider }}-resume-hint"{% if events_on or grant.expired %} hidden{% endif %}>Turn on Playback Events to use this.</p>
+<p class="as-row-help" id="{{ provider }}-resume-status" role="status" aria-live="polite" hidden></p>
+{% endif %}
+<div class="as-watched-progress" id="{{ provider }}-watched-progress"{% if not is_running %} hidden{% endif %}>
+    <div class="as-watched-progress-head">
+        <span id="{{ provider }}-watched-stage">
+            {{ 'Sync queued…' if progress.get('state') == 'queued' else ('Checking tracker history…' if progress.get('stage') == 'fetching' else 'Syncing watched progress…') }}
+        </span>
+        <span class="as-watched-pct" id="{{ provider }}-watched-pct">
+            {% if total > 0 %}{{ pct }}% ({{ processed }}/{{ total }}){% else %}Preparing…{% endif %}
+        </span>
+    </div>
+    <div class="as-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ pct }}" id="{{ provider }}-watched-bar">
+        <div class="as-progress-fill{% if total <= 0 %} is-indeterminate{% endif %}" id="{{ provider }}-watched-fill"
+             style="width: {{ pct if total > 0 else 35 }}%"></div>
+    </div>
+</div>
+<div class="as-watched-summary" id="{{ provider }}-watched-summary"{% if not grant.get('watched_synced_at') %} hidden{% endif %}>
+    <div class="as-watched-stats" id="{{ provider }}-watched-stats">
+        <button type="button" class="as-watched-stat" data-watched-bucket="checked" aria-expanded="false" aria-controls="{{ provider }}-watched-drawer">
+            <strong id="{{ provider }}-stat-titles">{{ checked_total }}</strong>
+            <span>Checked <i class="fa-solid fa-chevron-down as-watched-stat-caret" aria-hidden="true"></i></span>
+        </button>
+        <button type="button" class="as-watched-stat" data-watched-bucket="updated" aria-expanded="false" aria-controls="{{ provider }}-watched-drawer">
+            <strong id="{{ provider }}-stat-written">{{ updated_total }}</strong>
+            <span>Updated <i class="fa-solid fa-chevron-down as-watched-stat-caret" aria-hidden="true"></i></span>
+        </button>
+        <button type="button" class="as-watched-stat" data-watched-bucket="skipped" aria-expanded="false" aria-controls="{{ provider }}-watched-drawer">
+            <strong id="{{ provider }}-stat-skipped">{{ skipped_total }}</strong>
+            <span>Skipped <i class="fa-solid fa-chevron-down as-watched-stat-caret" aria-hidden="true"></i></span>
+        </button>
+    </div>
+    <div class="as-watched-drawer" id="{{ provider }}-watched-drawer" hidden>
+        <div class="as-watched-drawer-head">
+            <strong id="{{ provider }}-watched-drawer-title"></strong>
+            <button type="button" class="as-watched-drawer-close" id="{{ provider }}-watched-drawer-close" aria-label="Close list">
+                <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+            </button>
+        </div>
+        <ul class="as-watched-drawer-list" id="{{ provider }}-watched-drawer-list"></ul>
+        <p class="as-row-help as-watched-drawer-empty" id="{{ provider }}-watched-drawer-empty" hidden></p>
+        <p class="as-row-help as-watched-drawer-foot" id="{{ provider }}-watched-drawer-foot" hidden></p>
+    </div>
+    <p class="as-row-help as-watched-note" id="{{ provider }}-watched-note"{% if not note %} hidden{% endif %}>{{ note }}</p>
+    <script type="application/json" id="{{ provider }}-watched-items-data">{{ {'counts': counts, 'items': sync_items} | tojson }}</script>
+</div>
+{% endmacro %}
+
+{% macro watched_notice() %}
+{% if playback_grants|default({}) %}
+    <p class="as-row-help as-watched-callout">When enabled, AniSync marks watched episodes and completed shows in your Stremio library or Nuvio profile from your trackers. Existing marks aren’t removed, though updating the same show in both apps at the exact same moment may lose one change.</p>
+    {% endif %}
+{% endmacro %}
+
+{% macro media_icon(provider) %}
+<img src="{{ static_asset('img/' ~ provider ~ '.png') }}" class="as-playback-icon" width="24" height="24" alt="">
+{% endmacro %}
+
+{% set media_providers = playback_providers|default([('stremio', 'Stremio'), ('nuvio', 'Nuvio')]) %}
+{% if media_providers and not playback_triggers_rendered %}
+{% if playback_split %}
+<div id="playback-accounts" class="as-media-apps" aria-label="Media apps" data-configure-aux="accounts" hidden>
+    <h2 class="as-accounts-subhead">Media apps</h2>
+    <div class="as-grid-2 as-media-grid">
+        {% set media_blurbs = {
+            'stremio': 'Sync watch history and keep catalog names updated in Stremio.',
+            'nuvio': 'Install your personalized addon and sync watch history in Nuvio.',
+        } %}
+        {% for provider, label in media_providers %}
+        {% set grant = (playback_grants|default({})).get(provider) %}
+        <article class="as-card as-account-card{% if not grant %} as-account-disconnected{% endif %}" data-provider="{{ provider }}">
+            <header class="as-account-head">
+                {{ media_icon(provider) }}
+                <div>
+                    <h3>{{ label }}</h3>
+                    {% if grant and grant.expired %}
+                    <span class="as-account-status as-account-status--warn">
+                        <i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>
+                        Reconnect required
+                    </span>
+                    {% elif grant %}
+                    <span class="as-account-status as-account-status--ok">
+                        <i class="fa-solid fa-circle-check" aria-hidden="true"></i>
+                        {% if grant.profile_name %}<span class="as-status-word">Connected · </span>{{ grant.profile_name }}{% else %}Connected{% endif %}
+                    </span>
+                    {% else %}
+                    <span class="as-account-status">Not connected</span>
+                    {% endif %}
+                </div>
+            </header>
+            <p class="as-row-help as-account-blurb">{{ media_blurbs.get(provider, '') }}</p>
+            <div class="as-account-actions">
+                <button type="button"
+                        class="as-btn as-playback-trigger{% if not grant or grant.expired %} as-btn--connect{% else %} as-btn--manage{% endif %}"
+                        data-provider="{{ provider }}"
+                        data-bs-toggle="modal" data-bs-target="#{{ provider }}PlaybackModal" aria-haspopup="dialog">
+                    {{ 'Reconnect' if grant and grant.expired else ('Manage' if grant else 'Connect') }}
+                </button>
+            </div>
+        </article>
+        {% endfor %}
+    </div>
+</div>
+{% else %}
+<section id="playback-accounts" class="as-playback mb-3" aria-label="Media apps">
+    {% if playback_guest %}<p>Sign in with Stremio or Nuvio to get recommendations.</p>{% endif %}
+    {% for provider, label in media_providers %}
+    {% set grant = (playback_grants|default({})).get(provider) %}
+    <button type="button" class="as-playback-provider as-playback-trigger" data-provider="{{ provider }}"
+            data-bs-toggle="modal" data-bs-target="#{{ provider }}PlaybackModal" aria-haspopup="dialog">
+        {{ media_icon(provider) }}
+        <span>{{ label if grant else ('Sign in with ' if playback_guest or playback_entry else 'Connect ') ~ label }}</span>
+        {% if grant %}
+        <span class="as-account-status {{ 'as-account-status--warn' if grant.expired else 'as-account-status--ok' }}">
+            {{ 'Reconnect required' if grant.expired else 'Connected' }}
+        </span>
+        {% endif %}
+        <i class="fa-solid fa-chevron-right as-playback-chevron" aria-hidden="true"></i>
+    </button>
+    {% endfor %}
+    {{ watched_notice() }}
+</section>
+{% endif %}
+{% endif %}
+
+{% for provider, label in media_providers %}
+{% set grant = (playback_grants|default({})).get(provider) %}
+{% set stremio_web = provider == 'stremio' and not grant and playback_signin_intent != 'settings' %}
+{% set manage_reconnect = grant and not grant.expired %}
+<div class="modal fade as-auth-dialog" id="{{ provider }}PlaybackModal" tabindex="-1"
+     aria-labelledby="{{ provider }}PlaybackTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 class="modal-title" id="{{ provider }}PlaybackTitle">
+                    {{ media_icon(provider) }}
+                    {{ 'Sign in with Stremio' if stremio_web else ('Reconnect ' if grant.expired else 'Manage ') ~ label if grant
+                       else ('Sign in with ' if playback_entry or playback_guest else 'Connect ') ~ label }}
+                </h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <form id="{{ provider }}-signin" autocomplete="off">
+                    {% if grant %}
+                    <div class="as-auth-management">
+                        <div class="as-auth-account-card">
+                            <div class="as-auth-account-meta">
+                                <div class="as-auth-account-row">
+                                    <span class="as-auth-account-name">{{ grant.profile_name or label }}</span>
+                                    {% if grant.expired %}
+                                    <span class="as-account-status as-account-status--warn">
+                                        <i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>
+                                        Reconnect required
+                                    </span>
+                                    {% else %}
+                                    <span class="as-account-status as-account-status--ok">
+                                        <i class="fa-solid fa-circle-check" aria-hidden="true"></i>
+                                        Connected
+                                    </span>
+                                    {% endif %}
+                                    {% if not grant.login_enabled %}
+                                    <span class="as-auth-chip">Integration only</span>
+                                    {% endif %}
+                                </div>
+                                {% if grant.email_hint %}
+                                <p class="as-auth-account-email">{{ grant.email_hint }}</p>
+                                {% endif %}
+                            </div>
+                            {% if not grant.login_enabled or playback_owner %}
+                            <button class="as-btn as-btn--danger as-auth-disconnect" type="button" id="{{ provider }}-disconnect">Disconnect</button>
+                            {% endif %}
+                        </div>
+                        {% if grant.login_enabled and not playback_owner %}
+                        <p class="as-row-help">Sign out and sign in through a linked provider to manage this login.</p>
+                        {% endif %}
+                        {% if not playback_split %}{{ watched_controls(provider, grant, label) }}{% endif %}
+                    </div>
+                    {% endif %}
+
+                    {% if (not grant or grant.expired or playback_owner) and (not grant or not grant.login_enabled or playback_owner) %}
+                    {% if provider == 'stremio' or nuvio_config %}
+                    {% if stremio_web %}
+                    <div id="stremio-signin-options">
+                        <button type="button" class="as-btn as-btn--primary w-100" id="stremio-web-login-btn">
+                            <img src="{{ static_asset('img/stremio.png') }}" width="20" height="20" alt="" aria-hidden="true">
+                            Continue on Stremio
+                        </button>
+                        <p class="as-row-help mt-2 mb-0">You may need to sign in again when your connection expires.</p>
+                        <div class="as-auth-alternative">
+                            <button type="button" class="as-btn as-auth-method" id="stremio-password-toggle"
+                                    aria-expanded="false" aria-controls="stremio-credentials" aria-describedby="stremio-password-help">
+                                Use email and password
+                                <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+                            </button>
+                            <p class="as-row-help mb-0" id="stremio-password-help">Your Stremio password is stored encrypted so your connection can renew automatically.</p>
+                        </div>
+                    </div>
+                    {% elif manage_reconnect %}
+                    <div class="as-auth-alternative" id="{{ provider }}-reconnect-bar">
+                        <button type="button" class="as-btn as-auth-method" id="{{ provider }}-password-toggle"
+                                aria-expanded="false" aria-controls="{{ provider }}-credentials-wrap">
+                            Update {{ label }} credentials
+                            <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+                        </button>
+                    </div>
+                    {% endif %}
+                    <div class="as-auth-collapse" id="{{ provider }}-credentials-wrap" data-open="{{ 'false' if (stremio_web or manage_reconnect) else 'true' }}">
+                        <div class="as-auth-collapse-inner">
+                            <fieldset id="{{ provider }}-credentials"{% if stremio_web or manage_reconnect %} class="mt-3" disabled{% endif %}>
+                                <legend class="{{ 'fs-6 fw-semibold' if grant and grant.expired else 'visually-hidden' }}">
+                                    {{ 'Reconnect ' ~ label if grant else label ~ ' credentials' }}
+                                </legend>
+                                {% if not stremio_web %}
+                                <p class="as-row-help mb-3">
+                                    {% if provider == 'stremio' %}
+                                    Your Stremio password is stored encrypted so your connection can renew automatically.
+                                    {% else %}
+                                    Your password goes directly to Nuvio. An encrypted refresh token keeps your connection active.
+                                    {% endif %}
+                                </p>
+                                {% endif %}
+                                <div id="{{ provider }}-email-login">
+                                    <label for="{{ provider }}-email">Email</label>
+                                    <input class="form-control as-input mb-3" id="{{ provider }}-email" type="email" autocomplete="username" maxlength="320" required>
+                                    <label for="{{ provider }}-password">Password</label>
+                                    <div class="as-password-field">
+                                        <input class="form-control as-input" id="{{ provider }}-password" type="password" autocomplete="current-password" maxlength="4096" required>
+                                        <button type="button" class="as-password-toggle" aria-label="Show password" title="Show password">
+                                            <i class="fa-regular fa-eye" aria-hidden="true"></i>
+                                        </button>
+                                    </div>
+                                </div>
+                                <div class="as-auth-actions">
+                                    <button class="as-btn" type="button" data-bs-dismiss="modal">Cancel</button>
+                                    <button class="as-btn as-btn--connect" type="submit">{{ 'Reconnect' if grant else 'Connect' }}</button>
+                                </div>
+                            </fieldset>
+                        </div>
+                    </div>
+                    <fieldset id="{{ provider }}-profile-picker" hidden disabled>
+                        <legend class="fs-6 fw-semibold">Choose a {{ label }} profile</legend>
+                        <label for="{{ provider }}-profile">Profile</label>
+                        <select class="form-select as-select as-auth-profile" id="{{ provider }}-profile" required></select>
+                        {% if provider == 'stremio' %}
+                        <div id="stremio-pin-row" hidden>
+                            <label for="stremio-pin">Profile PIN</label>
+                            <div class="as-password-field">
+                                <input class="form-control as-input" id="stremio-pin" type="password" inputmode="numeric" maxlength="128" disabled>
+                                <button type="button" class="as-password-toggle" aria-label="Show PIN" title="Show PIN" data-secret-label="PIN">
+                                    <i class="fa-regular fa-eye" aria-hidden="true"></i>
+                                </button>
+                            </div>
+                        </div>
+                        {% endif %}
+                        <div class="as-auth-actions">
+                            <button class="as-btn" type="button" id="{{ provider }}-cancel">Start over</button>
+                            <button class="as-btn as-btn--primary" type="submit">Use this profile</button>
+                        </div>
+                    </fieldset>
+                    {% elif not grant %}
+                    <p>Nuvio sign-in is unavailable on this instance.</p>
+                    {% endif %}
+                    {% endif %}
+                    {% if not playback_entry and not playback_guest and not playback_owner and not grant %}
+                    <p>This connection is for integration features. To add it as a login, first sign in through an existing login method.</p>
+                    {% endif %}
+                    <div id="{{ provider }}-status" class="as-auth-status" role="status" aria-live="polite"></div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endfor %}
+{% if playback_split and playback_grants %}
+<section id="playback-watched" data-configure-aux="tracking" hidden>
+    {% for provider, label in playback_providers|default([('stremio', 'Stremio'), ('nuvio', 'Nuvio')]) %}
+    {% set grant = playback_grants.get(provider) %}
+    {% if grant %}
+    <article class="as-card as-watched-card">
+        {{ watched_controls(provider, grant, label) }}
+        <p id="{{ provider }}-watched-status" class="as-row-help as-watched-feedback" role="status" aria-live="polite"></p>
+    </article>
+    {% endif %}
+    {% endfor %}
+    {{ watched_notice() }}
+</section>
+{% endif %}
+<script>
+(() => {
+    const nuvioConfig = {{ nuvio_config|default(none)|tojson }};
+    const signinIntent = {{ playback_signin_intent|default(none)|tojson }};
+    const configured = {{ url_for('ui.configure', _anchor='accounts')|tojson }};
+    const index = {{ url_for('ui.index')|tojson }};
+    const reloadAtAccounts = () => {
+        const target = new URL(configured, window.location.origin);
+        if (window.location.pathname === target.pathname && window.location.search === target.search) {
+            if (window.location.hash !== target.hash) window.history.replaceState(null, '', target.href);
+            window.location.reload();
+        } else {
+            window.location.assign(target.href);
+        }
+    };
+    const get = (id) => document.getElementById(id);
+    const failed = 'Sign-in or connection failed. Check your credentials and try again.';
+    const reinstallErrors = {
+        restored: 'Reinstall failed. Your previous AniSync installation was restored.',
+        reinstall_failed: 'Could not confirm the reinstall. Check AniSync in your addon list.',
+        recovery_failed: 'Could not verify recovery. Check your addon list and install AniSync again if missing.',
+        duplicates: 'Multiple AniSync entries found for this account. Remove duplicates before reinstalling.',
+    };
+    const manualInstall = 'Copy the manifest URL from Install and add it in Nuvio under Settings → Content & Discovery → Addons.';
+
+    function busyLabelFor(button) {
+        const text = (button.dataset.idleText || button.textContent || '').trim().toLowerCase();
+        if (text.startsWith('sign in')) return 'Signing in...';
+        if (text.startsWith('reconnect')) return 'Reconnecting...';
+        return 'Connecting...';
+    }
+
+    function setBusy(form, busy) {
+        form.setAttribute('aria-busy', String(busy));
+        form.querySelectorAll('button[type="submit"]').forEach(button => {
+            if (busy) {
+                if (button.disabled || button.closest('[disabled]')) return;
+                button.dataset.idleHtml ??= button.innerHTML;
+                button.dataset.idleText ??= button.textContent.trim();
+                const icon = document.createElement('i');
+                icon.className = 'fa-solid fa-circle-notch fa-spin';
+                icon.setAttribute('aria-hidden', 'true');
+                const span = document.createElement('span');
+                span.textContent = busyLabelFor(button);
+                button.replaceChildren(icon, span);
+                button.disabled = true;
+                button.dataset.busyActive = 'true';
+            } else {
+                if (button.dataset.busyActive === 'true' && button.dataset.idleHtml !== undefined) {
+                    button.innerHTML = button.dataset.idleHtml;
+                    delete button.dataset.busyActive;
+                }
+                button.disabled = false;
+            }
+        });
+        form.querySelectorAll('.as-auth-actions button[data-bs-dismiss="modal"]').forEach(button => {
+            if (busy) {
+                if (!button.disabled && !button.closest('[disabled]')) {
+                    button.disabled = true;
+                    button.dataset.busyDismiss = 'true';
+                }
+            } else if (button.dataset.busyDismiss === 'true') {
+                button.disabled = false;
+                delete button.dataset.busyDismiss;
+            }
+        });
+    }
+
+    function setAuthStatus(el, message, tone = 'error') {
+        if (!el) return;
+        el.classList.remove('is-error', 'is-success', 'is-info');
+        if (!message) {
+            el.replaceChildren();
+            return;
+        }
+        el.classList.add(`is-${tone}`);
+        const icon = document.createElement('i');
+        icon.setAttribute('aria-hidden', 'true');
+        icon.className = tone === 'success'
+            ? 'fa-solid fa-circle-check'
+            : (tone === 'info' ? 'fa-solid fa-circle-info' : 'fa-solid fa-circle-exclamation');
+        const text = document.createElement('span');
+        text.textContent = message;
+        el.replaceChildren(icon, text);
+    }
+
+    function protectSubmission(form, modal) {
+        modal.addEventListener('hide.bs.modal', event => {
+            if (form.getAttribute('aria-busy') === 'true') event.preventDefault();
+        });
+    }
+
+    async function aniSync(path, data = {}) {
+        const response = await fetch(path, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            credentials: 'same-origin',
+            redirect: 'error',
+            signal: AbortSignal.timeout?.(path.endsWith('/install') ? 50000 : 30000),
+            body: JSON.stringify(signinIntent ? {...data, intent: signinIntent} : data)
+        });
+        if (!response.ok) {
+            let payload = null;
+            try { payload = await response.json(); } catch {}
+            if (payload?.claim_url) {
+                const target = new URL(payload.claim_url, window.location.origin);
+                if (window.location.pathname === target.pathname) {
+                    window.history.replaceState(window.history.state, '', target.href);
+                    window.location.reload();
+                } else {
+                    window.location.assign(target.href);
+                }
+                const err = new Error('');
+                err.redirecting = true;
+                throw err;
+            }
+            const message = response.status === 409 && !signinIntent
+                ? (payload?.error && payload.error !== failed
+                    ? payload.error
+                    : 'This profile is already connected to another AniSync account. Pick another profile or disconnect it there first.')
+                : (response.status === 503 || response.status === 403) && payload?.error && payload.error !== failed
+                    ? payload.error
+                : response.status === 429 && path === '/watched-sync/resync'
+                    ? 'Wait 10 minutes between full syncs.'
+                    : response.status === 429 ? 'Too many attempts. Try again in a minute.' : failed;
+            throw new Error(message);
+        }
+        return response.json();
+    }
+
+    async function nuvioRequest(path, body, token) {
+        const headers = {apikey: nuvioConfig.key, Accept: 'application/json'};
+        if (token) headers.Authorization = 'Bearer ' + token;
+        if (body !== undefined) headers['Content-Type'] = 'application/json';
+        const response = await fetch(nuvioConfig.base + path, {
+            method: 'POST',
+            headers,
+            credentials: 'omit',
+            redirect: 'error',
+            referrerPolicy: 'no-referrer',
+            signal: AbortSignal.timeout?.(30000),
+            body: body === undefined ? undefined : JSON.stringify(body)
+        });
+        if (!response.ok) throw new Error(failed);
+        return response.json();
+    }
+
+    function setup(provider) {
+        const form = get(provider + '-signin');
+        if (!form) return;
+        const report = (value, tone = 'error') => setAuthStatus(get(provider + '-status'), value, tone);
+        const credentials = get(provider + '-credentials');
+        const credentialsWrap = get(provider + '-credentials-wrap');
+        const picker = get(provider + '-profile-picker');
+        const profile = get(provider + '-profile');
+        const password = get(provider + '-password');
+        const modal = get(provider + 'PlaybackModal');
+        const stremioOptions = provider === 'stremio' ? get('stremio-signin-options') : null;
+        const reconnectBar = get(provider + '-reconnect-bar');
+        const passwordToggle = get(provider + '-password-toggle');
+        const webButton = stremioOptions?.querySelector('#stremio-web-login-btn');
+        // Keep dialogs outside the mobile settings pane, which can be hidden by navigation.
+        document.body.appendChild(modal);
+        protectSubmission(form, modal);
+        let pending = null;
+        let passwordOpen = !passwordToggle;
+        function showPicker(show) {
+            if (stremioOptions) stremioOptions.hidden = show;
+            if (reconnectBar) reconnectBar.hidden = show;
+            if (credentialsWrap) {
+                credentialsWrap.hidden = show;
+                credentialsWrap.dataset.open = String(!show && passwordOpen);
+                credentialsWrap.inert = show || !passwordOpen;
+            }
+            credentials.disabled = show || !passwordOpen;
+            picker.hidden = picker.disabled = !show;
+        }
+        function setPasswordOpen(open) {
+            passwordOpen = open;
+            passwordToggle?.setAttribute('aria-expanded', String(open));
+            if (!open) credentials.dispatchEvent(new Event('auth:reset-secrets', {bubbles: true}));
+            showPicker(false);
+        }
+        function focusProfile() {
+            requestAnimationFrame(() => {
+                const trigger = profile.parentElement.querySelector('.as-custom-select-trigger');
+                (trigger || profile).focus();
+            });
+        }
+        function setProfiles(rows, makeOption) {
+            profile.replaceChildren();
+            for (const row of rows) {
+                const option = document.createElement('option');
+                makeOption(option, row);
+                profile.append(option);
+            }
+            const firstAvailable = profile.querySelector('option:not([disabled])');
+            if (!firstAvailable) throw new Error('No available profiles.');
+            profile.value = firstAvailable.value;
+            showPicker(true);
+            focusProfile();
+        }
+        function updatePin() {
+            const ask = profile.selectedOptions[0]?.dataset.pin === 'true';
+            get('stremio-pin-row').hidden = !ask;
+            get('stremio-pin').disabled = !ask;
+            get('stremio-pin').required = ask;
+        }
+        if (credentials) {
+            passwordToggle?.addEventListener('click', () => {
+                if (form.getAttribute('aria-busy') !== 'true') setPasswordOpen(!passwordOpen);
+            });
+        }
+        if (provider === 'stremio' && credentials) {
+            webButton?.addEventListener('click', async () => {
+                if (form.getAttribute('aria-busy') === 'true') return;
+                try {
+                    await aniSync('/stremio-web-start');
+                } catch (error) {
+                    report(error.message || failed);
+                    return;
+                }
+                const callback = window.location.origin + '/stremio-callback';
+                const url = 'https://www.stremio.com/login?appName=AniSync&appCallback=' + encodeURIComponent(callback);
+                window.location.href = url;
+            });
+            profile.addEventListener('change', updatePin);
+        }
+        function resetPicker() {
+            pending = null;
+            if (provider === 'stremio') {
+                get('stremio-pin-row').dispatchEvent(new Event('auth:reset-secrets', {bubbles: true}));
+                get('stremio-pin-row').hidden = true;
+            }
+            profile.replaceChildren();
+            showPicker(false);
+        }
+        get(provider + '-cancel')?.addEventListener('click', () => {
+            resetPicker();
+            report('');
+            (passwordOpen ? get(provider + '-email') : webButton)?.focus();
+        });
+        modal.addEventListener('hidden.bs.modal', () => {
+            if (credentials) {
+                if (passwordToggle) setPasswordOpen(false);
+                resetPicker();
+            }
+            report('');
+        });
+
+        function showStremioProfiles(result, attempt) {
+            setProfiles(result.profiles, (option, row) => {
+                option.value = row.id;
+                option.textContent = row.name;
+                option.dataset.pin = String(row.has_pin);
+            });
+            pending = attempt;
+            updatePin();
+        }
+        if (provider === 'stremio' && credentials) {
+            document.addEventListener('DOMContentLoaded', async () => {
+                const url = new URL(window.location.href);
+                const attempt = url.searchParams.get('stremio_attempt');
+                if (!attempt) return;
+                url.searchParams.delete('stremio_attempt');
+                window.history.replaceState(window.history.state, '', url);
+
+                const dialog = bootstrap.Modal.getOrCreateInstance(modal);
+                modal.addEventListener('shown.bs.modal', () => {
+                    if (picker.hidden) (passwordOpen ? get(provider + '-email') : webButton)?.focus();
+                    else focusProfile();
+                }, {once: true});
+                dialog.show();
+                setBusy(form, true);
+                report('Loading Stremio profiles...', 'info');
+                try {
+                    const result = await aniSync('/connect-stremio/profiles', {attempt});
+                    showStremioProfiles(result, attempt);
+                    report('');
+                } catch {
+                    report('Could not reopen the Stremio profile picker. Sign in again.');
+                } finally {
+                    setBusy(form, false);
+                }
+            }, {once: true});
+        }
+
+        form.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            if (!credentials || (credentials.disabled && picker.disabled) || form.getAttribute('aria-busy') === 'true') return;
+            setBusy(form, true);
+            report('');
+            try {
+                if (provider === 'stremio') {
+                    if (pending) {
+                        const pin = get('stremio-pin');
+                        const data = {attempt: pending, profile_id: profile.value, pin: pin.value};
+                        get('stremio-pin-row').dispatchEvent(new Event('auth:reset-secrets', {bubbles: true}));
+                        await aniSync('/connect-stremio/profile', data);
+                    } else {
+                        const data = {email: get('stremio-email').value, password: password.value};
+                        credentials.dispatchEvent(new Event('auth:reset-secrets', {bubbles: true}));
+                        const result = await aniSync('/connect-stremio', data);
+                        if (result.attempt) {
+                            showStremioProfiles(result, result.attempt);
+                            report('');
+                            return;
+                        }
+                    }
+                } else if (!pending) {
+                    const email = get('nuvio-email').value;
+                    const pass = password.value;
+                    credentials.dispatchEvent(new Event('auth:reset-secrets', {bubbles: true}));
+                    const start = await aniSync('/connect-nuvio/start');
+                    const session = await nuvioRequest('/auth/v1/token?grant_type=password', {email, password: pass});
+                    if (!session.access_token || !session.refresh_token) throw new Error(failed);
+                    const rows = await nuvioRequest('/rest/v1/rpc/sync_pull_profiles', undefined, session.access_token);
+                    if (!Array.isArray(rows)) throw new Error(failed);
+                    const profiles = rows.length ? rows : [{id: 'default', profile_index: 1, name: 'Default'}];
+                    setProfiles(profiles, (option, row) => {
+                        option.value = row.id;
+                        option.dataset.index = String(row.profile_index);
+                        option.textContent = row.pin_enabled ? row.name + ' (PIN locked)' : row.name;
+                        option.disabled = row.pin_enabled === true;
+                    });
+                    pending = {attempt: start.attempt, access_token: session.access_token, refresh_token: session.refresh_token};
+                    report('');
+                    return;
+                } else {
+                    const session = pending;
+                    pending = null;
+                    showPicker(false);
+                    await aniSync('/connect-nuvio', {
+                        ...session, profile_id: profile.value, profile_index: Number(profile.selectedOptions[0]?.dataset.index)
+                    });
+                    profile.replaceChildren();
+                }
+                reloadAtAccounts();
+            } catch (error) {
+                if (error.redirecting) return;
+                report(error instanceof TypeError ? failed : error.message || failed);
+            } finally {
+                setBusy(form, false);
+            }
+        });
+
+        get(provider + '-disconnect')?.addEventListener('click', async (event) => {
+            const label = provider === 'stremio' ? 'Stremio' : 'Nuvio';
+            const ok = await window.asConfirm({
+                title: `Disconnect ${label}?`,
+                message: 'Progress sync with this app will pause.',
+                confirmLabel: 'Disconnect',
+                danger: true,
+            });
+            if (!ok) return;
+            const button = get(provider + '-disconnect') || event.currentTarget;
+            button.disabled = true;
+            try {
+                const result = await aniSync('/disconnect-' + provider);
+                if (result.signed_in) reloadAtAccounts();
+                else window.location.assign(index);
+            } catch (error) {
+                report(failed);
+            } finally {
+                button.disabled = false;
+            }
+        });
+
+        const watched = get(provider + '-watched');
+        const resume = get(provider + '-resume');
+        const resumeHint = get(provider + '-resume-hint');
+        const resumeStatus = get(provider + '-resume-status');
+        const resync = get(provider + '-watched-resync');
+        const watchedStatus = get(provider + '-watched-status');
+        const badgeEl = get(provider + '-watched-badge');
+        const timeEl = get(provider + '-watched-time');
+        const progressBox = get(provider + '-watched-progress');
+        const stageEl = get(provider + '-watched-stage');
+        const pctEl = get(provider + '-watched-pct');
+        const barEl = get(provider + '-watched-bar');
+        const fillEl = get(provider + '-watched-fill');
+        const summaryEl = get(provider + '-watched-summary');
+        const statsWrap = get(provider + '-watched-stats');
+        const statTitles = get(provider + '-stat-titles');
+        const statWritten = get(provider + '-stat-written');
+        const statSkipped = get(provider + '-stat-skipped');
+        const noteEl = get(provider + '-watched-note');
+        const drawerEl = get(provider + '-watched-drawer');
+        const drawerTitleEl = get(provider + '-watched-drawer-title');
+        const drawerListEl = get(provider + '-watched-drawer-list');
+        const drawerEmptyEl = get(provider + '-watched-drawer-empty');
+        const drawerFootEl = get(provider + '-watched-drawer-foot');
+        const drawerCloseEl = get(provider + '-watched-drawer-close');
+        const itemsScriptEl = get(provider + '-watched-items-data');
+        const reportWatched = watchedStatus ? message => { watchedStatus.textContent = message; } : report;
+
+        let initialWatchedData = {};
+        try {
+            initialWatchedData = JSON.parse(itemsScriptEl?.textContent || '{}') || {};
+        } catch {}
+        let currentItems = initialWatchedData.items || null;
+        let currentCounts = initialWatchedData.counts || {};
+        let activeBucket = null;
+
+        function formatRelativeTime(iso) {
+            if (!iso) return '';
+            // Stored times are UTC but may arrive without a zone; Date.parse would read them as local time.
+            const ts = Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : iso + 'Z');
+            if (Number.isNaN(ts)) return iso;
+            const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+            if (diffSec < 45) return 'Just now';
+            const mins = Math.floor(diffSec / 60);
+            if (mins < 60) return `${mins}m ago`;
+            const hours = Math.floor(mins / 60);
+            if (hours < 24) return `${hours}h ago`;
+            const days = Math.floor(hours / 24);
+            if (days < 7) return `${days}d ago`;
+            return new Date(ts).toLocaleDateString(undefined, {month: 'short', day: 'numeric'});
+        }
+
+        function setBadge(kind, text) {
+            if (!badgeEl) return;
+            badgeEl.className = 'as-account-status as-watched-badge';
+            badgeEl.replaceChildren();
+            const icon = document.createElement('i');
+            icon.setAttribute('aria-hidden', 'true');
+            if (kind === 'running') {
+                badgeEl.classList.add('as-watched-badge--running');
+                icon.className = 'fa-solid fa-rotate fa-spin';
+                badgeEl.append(icon);
+            } else if (kind === 'ok') {
+                badgeEl.classList.add('as-account-status--ok');
+                icon.className = 'fa-solid fa-circle-check';
+                badgeEl.append(icon);
+            } else if (kind === 'partial') {
+                badgeEl.classList.add('as-account-status--warn');
+                icon.className = 'fa-solid fa-circle-exclamation';
+                badgeEl.append(icon);
+            } else if (kind === 'failed') {
+                badgeEl.classList.add('as-watched-badge--failed');
+                icon.className = 'fa-solid fa-circle-xmark';
+                badgeEl.append(icon);
+            }
+            badgeEl.append(text);
+        }
+
+        function updatedDisplay(counts) {
+            if (counts && counts.titles_updated !== null && counts.titles_updated !== undefined) {
+                return String(counts.titles_updated);
+            }
+            const checked = counts?.titles || 0;
+            const written = counts?.written || 0;
+            if (provider === 'stremio' || written <= checked) return String(written);
+            return '-';
+        }
+
+        function formatNote(status, counts, items) {
+            const foreign = counts?.skipped_foreign || 0;
+            const hiddenEp = counts?.skipped_hidden_episodes || 0;
+            const written = counts?.written || 0;
+            const updated = counts?.titles_updated ?? written;
+            const skippedList = Array.isArray(items?.skipped) ? items.skipped : [];
+            if (status === 'failed') return 'Watch sync failed. Check your connection or try Sync everything.';
+            if (status === 'partial' && skippedList.length) {
+                if (skippedList.length === 1) {
+                    const first = skippedList[0];
+                    return `Skipped: ${first.title || 'Unknown'}${first.detail ? ` (${first.detail})` : ''}.`;
+                }
+                if (skippedList.length === 2) {
+                    return `Skipped: ${skippedList[0].title || 'Unknown'}, ${skippedList[1].title || 'Unknown'}. Tap Skipped above for reasons.`;
+                }
+                return `Skipped: ${skippedList[0].title || 'Unknown'}, ${skippedList[1].title || 'Unknown'} (+${skippedList.length - 2} more). Tap Skipped above to view all.`;
+            }
+            if (status === 'partial' && foreign > 0) {
+                return `${foreign} ${foreign === 1 ? 'item' : 'items'} skipped (conflicting library ID).`;
+            }
+            if (status === 'partial' && hiddenEp > 0) {
+                return `${hiddenEp} ${hiddenEp === 1 ? 'show' : 'shows'} paused by episode filter settings.`;
+            }
+            if (status === 'partial' && provider === 'nuvio' && written > 0) {
+                return `${written.toLocaleString()} ${written === 1 ? 'episode' : 'episodes'} marked in this pass. AniSync will resume the rest automatically.`;
+            }
+            if (status === 'partial') return 'Partially synced. AniSync will resume remaining items automatically.';
+            if (status === 'ok' && updated === 0 && written === 0) return 'Everything is already up to date.';
+            return '';
+        }
+
+        function bucketTotal(bucket) {
+            if (bucket === 'checked') return Number(currentCounts?.titles ?? statTitles?.textContent ?? 0) || 0;
+            if (bucket === 'updated') {
+                const raw = updatedDisplay(currentCounts);
+                const parsed = Number(raw);
+                return Number.isFinite(parsed) ? parsed : 0;
+            }
+            if (bucket === 'skipped') {
+                return (Number(currentCounts?.skipped_foreign || 0) + Number(currentCounts?.skipped_conflicts || 0) + Number(currentCounts?.skipped_hidden_episodes || 0)) || 0;
+            }
+            return 0;
+        }
+
+        function closeDrawer() {
+            activeBucket = null;
+            if (drawerEl) drawerEl.hidden = true;
+            statsWrap?.querySelectorAll('[data-watched-bucket]').forEach(btn => {
+                btn.classList.remove('is-active');
+                btn.setAttribute('aria-expanded', 'false');
+            });
+        }
+
+        function renderDrawer(bucket) {
+            if (!drawerEl || !drawerListEl || !drawerTitleEl || !drawerEmptyEl || !drawerFootEl) return;
+            activeBucket = bucket;
+            drawerEl.hidden = false;
+            statsWrap?.querySelectorAll('[data-watched-bucket]').forEach(btn => {
+                const on = btn.dataset.watchedBucket === bucket;
+                btn.classList.toggle('is-active', on);
+                btn.setAttribute('aria-expanded', String(on));
+            });
+            const labels = {checked: 'Checked', updated: 'Updated', skipped: 'Skipped'};
+            const total = bucketTotal(bucket);
+            drawerTitleEl.textContent = `${labels[bucket] || bucket} (${total})`;
+            drawerListEl.replaceChildren();
+            drawerFootEl.hidden = true;
+            drawerFootEl.textContent = '';
+
+            if (!currentItems || !Array.isArray(currentItems[bucket])) {
+                drawerListEl.hidden = true;
+                drawerEmptyEl.hidden = false;
+                drawerEmptyEl.textContent = 'Show names are saved on your next sync. Tap Sync everything to view this list.';
+                return;
+            }
+
+            const rows = currentItems[bucket];
+            if (!rows.length) {
+                drawerListEl.hidden = true;
+                drawerEmptyEl.hidden = false;
+                drawerEmptyEl.textContent = bucket === 'skipped'
+                    ? 'No shows were skipped in this sync.'
+                    : (bucket === 'updated'
+                        ? 'Nothing needed marking; everything was already up to date.'
+                        : 'No titles were checked in this sync.');
+                return;
+            }
+
+            drawerEmptyEl.hidden = true;
+            drawerListEl.hidden = false;
+            for (const item of rows) {
+                const li = document.createElement('li');
+                li.className = 'as-watched-drawer-row';
+                const mainEl = document.createElement('div');
+                mainEl.className = 'as-watched-drawer-main';
+                const nameEl = document.createElement('span');
+                nameEl.className = 'as-watched-drawer-name';
+                nameEl.textContent = String(item.title || 'Unknown Title');
+                mainEl.appendChild(nameEl);
+                const detail = String(item.detail || '');
+                const tagEl = document.createElement('span');
+                let tagTone = 'muted';
+                let tagText = '';
+                let subText = '';
+                if (bucket === 'updated') {
+                    tagTone = 'ok';
+                    tagText = detail || 'Updated';
+                } else if (bucket === 'skipped') {
+                    tagTone = 'warn';
+                    tagText = 'Skipped';
+                    subText = detail;
+                } else if (item.status === 'updated') {
+                    tagTone = 'ok';
+                    tagText = detail ? `Updated · ${detail}` : 'Updated';
+                } else if (item.status === 'skipped') {
+                    tagTone = 'warn';
+                    tagText = 'Skipped';
+                    subText = detail;
+                } else if (item.status === 'queued') {
+                    tagText = 'Queued';
+                    subText = detail;
+                } else {
+                    tagText = detail || 'Already synced';
+                }
+                if (subText) {
+                    const subEl = document.createElement('span');
+                    subEl.className = 'as-watched-drawer-sub';
+                    subEl.textContent = subText;
+                    mainEl.appendChild(subEl);
+                }
+                tagEl.className = `as-watched-drawer-tag is-${tagTone}`;
+                tagEl.textContent = tagText;
+                li.append(mainEl, tagEl);
+                drawerListEl.appendChild(li);
+            }
+            if (total > rows.length) {
+                drawerFootEl.textContent = `Showing first ${rows.length} of ${total} shows.`;
+                drawerFootEl.hidden = false;
+            }
+        }
+
+        statsWrap?.addEventListener('click', event => {
+            const btn = event.target.closest('[data-watched-bucket]');
+            if (!btn) return;
+            const bucket = btn.dataset.watchedBucket;
+            if (activeBucket === bucket) closeDrawer();
+            else renderDrawer(bucket);
+        });
+        drawerCloseEl?.addEventListener('click', closeDrawer);
+
+        if (timeEl?.dataset.syncedAt) {
+            timeEl.textContent = formatRelativeTime(timeEl.dataset.syncedAt);
+        }
+
+        let pollTimer = null;
+        let pollAttempts = 0;
+        let syncingNow = Boolean(progressBox && !progressBox.hidden);
+        let lastKnownState = {
+            status: badgeEl?.dataset.lastStatus || '',
+            syncedAt: timeEl?.dataset.syncedAt || '',
+        };
+
+        function restoreIdleBadge() {
+            const labels = {ok: 'Synced', partial: 'Partial', failed: 'Failed'};
+            if (lastKnownState.syncedAt) {
+                setBadge(lastKnownState.status || 'ok', labels[lastKnownState.status] || 'Synced');
+            } else {
+                setBadge('idle', 'Not synced yet');
+            }
+        }
+
+        function setResyncSpin(spinning) {
+            const icon = resync?.querySelector('i');
+            if (icon) icon.classList.toggle('fa-spin', spinning);
+        }
+
+        function renderWatchedState(data) {
+            const prog = data?.progress;
+            syncingNow = Boolean(prog && (prog.state === 'queued' || prog.state === 'running'));
+            if (syncingNow) {
+                setBadge('running', 'Syncing…');
+                if (progressBox) progressBox.hidden = false;
+                const total = prog.total || 0;
+                const processed = prog.processed || 0;
+                const pct = total > 0 ? Math.min(100, prog.percent || 0) : 0;
+                if (stageEl) {
+                    stageEl.textContent = prog.state === 'queued'
+                        ? 'Sync queued…'
+                        : (prog.stage === 'fetching' ? 'Checking tracker history…' : 'Syncing watched progress…');
+                }
+                if (pctEl) {
+                    pctEl.textContent = total > 0 ? `${pct}% (${processed}/${total})` : 'Preparing…';
+                }
+                if (barEl) barEl.setAttribute('aria-valuenow', String(pct));
+                if (fillEl) {
+                    fillEl.classList.toggle('is-indeterminate', total <= 0);
+                    fillEl.style.width = `${total > 0 ? pct : 35}%`;
+                }
+                setResyncSpin(true);
+                if (resync) resync.disabled = true;
+            } else {
+                if (progressBox) progressBox.hidden = true;
+                setResyncSpin(false);
+                if (resync && watched) resync.disabled = !watched.checked;
+            }
+
+            if (data?.last) {
+                const last = data.last;
+                const counts = last.counts || {};
+                const status = last.status || 'ok';
+                lastKnownState = {status, syncedAt: last.synced_at || ''};
+                if (badgeEl) badgeEl.dataset.lastStatus = lastKnownState.syncedAt ? status : '';
+                if (!syncingNow) {
+                    const labels = {ok: 'Synced', partial: 'Partial', failed: 'Failed'};
+                    setBadge(status, labels[status] || 'Synced');
+                }
+                if (timeEl) {
+                    timeEl.dataset.syncedAt = last.synced_at || '';
+                    timeEl.title = last.synced_at || '';
+                    timeEl.textContent = formatRelativeTime(last.synced_at);
+                    timeEl.hidden = !last.synced_at;
+                }
+                if (summaryEl) summaryEl.hidden = false;
+                currentCounts = counts;
+                currentItems = last.items || null;
+                if (statTitles) statTitles.textContent = String(counts.titles ?? 0);
+                if (statWritten) statWritten.textContent = updatedDisplay(counts);
+                if (statSkipped) statSkipped.textContent = String(bucketTotal('skipped'));
+                if (noteEl) {
+                    const noteText = formatNote(status, counts, currentItems);
+                    noteEl.textContent = noteText;
+                    noteEl.hidden = !noteText;
+                }
+                if (activeBucket) renderDrawer(activeBucket);
+            }
+        }
+
+        async function pollWatchedStatus() {
+            clearTimeout(pollTimer);
+            if (!progressBox || pollAttempts >= 90) {
+                syncingNow = false;
+                if (progressBox) progressBox.hidden = true;
+                setResyncSpin(false);
+                restoreIdleBadge();
+                if (resync && watched) resync.disabled = !watched.checked;
+                return;
+            }
+            pollAttempts += 1;
+            try {
+                const res = await fetch('/watched-sync/status?provider=' + encodeURIComponent(provider), {
+                    credentials: 'same-origin',
+                    cache: 'no-store',
+                });
+                if (!res.ok) throw new Error();
+                const data = await res.json();
+                renderWatchedState(data);
+                if (data?.progress) {
+                    pollTimer = setTimeout(pollWatchedStatus, 1500);
+                } else {
+                    pollAttempts = 0;
+                    reportWatched('');
+                }
+            } catch {
+                if (pollAttempts < 6) {
+                    pollTimer = setTimeout(pollWatchedStatus, 2500);
+                } else {
+                    syncingNow = false;
+                    setResyncSpin(false);
+                    restoreIdleBadge();
+                    if (resync && watched) resync.disabled = !watched.checked;
+                }
+            }
+        }
+
+        if (syncingNow) {
+            pollAttempts = 0;
+            pollTimer = setTimeout(pollWatchedStatus, 1200);
+        }
+
+        watched?.addEventListener('change', async () => {
+            watched.disabled = true;
+            resync.disabled = true;
+            try {
+                const result = await aniSync('/watched-sync/preference', {provider, enabled: watched.checked});
+                if (result.queued) {
+                    pollAttempts = 0;
+                    renderWatchedState({progress: {state: 'queued', stage: 'queued', processed: 0, total: 0, percent: 0}});
+                    reportWatched('');
+                    pollTimer = setTimeout(pollWatchedStatus, 800);
+                } else {
+                    clearTimeout(pollTimer);
+                    syncingNow = false;
+                    if (progressBox) progressBox.hidden = true;
+                    setResyncSpin(false);
+                    reportWatched('Preference saved.');
+                }
+            } catch (error) {
+                watched.checked = !watched.checked;
+                reportWatched('Could not save the watch sync preference.');
+            } finally {
+                watched.disabled = false;
+                resync.disabled = !watched.checked || syncingNow;
+            }
+        });
+        resume?.addEventListener('change', async () => {
+            resume.disabled = true;
+            if (resumeStatus) {
+                resumeStatus.hidden = true;
+                resumeStatus.textContent = '';
+            }
+            try {
+                await aniSync('/resume-sync/preference', {provider, enabled: resume.checked});
+                if (resumeStatus) {
+                    resumeStatus.textContent = 'Preference saved.';
+                    resumeStatus.hidden = false;
+                }
+            } catch (error) {
+                resume.checked = !resume.checked;
+                if (resumeStatus) {
+                    resumeStatus.textContent = 'Could not save the resume sync preference.';
+                    resumeStatus.hidden = false;
+                }
+            } finally {
+                resume.disabled = false;
+            }
+        });
+        document.addEventListener('configure:saved', event => {
+            if (!resume || !event?.detail?.get) return;
+            const enabled = event.detail.get('tracking_events_enabled') === 'true';
+            const expired = resume.dataset.grantExpired === '1';
+            if (!expired) resume.disabled = !enabled;
+            if (resumeHint) resumeHint.hidden = enabled || expired;
+        });
+        resync?.addEventListener('click', async () => {
+            const label = provider === 'stremio' ? 'Stremio' : 'Nuvio';
+            const ok = await window.asConfirm({
+                title: `Sync everything to ${label}?`,
+                message: `Anything your trackers show as watched will be marked again, including episodes you unmarked in ${label}.`,
+                confirmLabel: 'Sync',
+            });
+            if (!ok) return;
+            resync.disabled = true;
+            watched.disabled = true;
+            try {
+                await aniSync('/watched-sync/resync', {provider});
+                pollAttempts = 0;
+                renderWatchedState({progress: {state: 'queued', stage: 'queued', processed: 0, total: 0, percent: 0}});
+                reportWatched('');
+                pollTimer = setTimeout(pollWatchedStatus, 800);
+            } catch (error) {
+                reportWatched(error.message === failed ? 'Could not start the full sync.' : error.message);
+            } finally {
+                watched.disabled = false;
+                resync.disabled = !watched.checked || syncingNow;
+            }
+        });
+
+        if (provider === 'stremio') {
+            async function installStremio(event) {
+                const button = event.currentTarget;
+                const statusEl = button.id === 'stremio-install-btn' && get('stremio-install-status');
+                const setStatus = (message, tone = 'error') => {
+                    if (statusEl) statusEl.textContent = message;
+                    else report(message, tone);
+                };
+                button.disabled = true;
+                setStatus('');
+                try {
+                    const result = await aniSync('/stremio/install');
+                    if (result.ok) {
+                        document.dispatchEvent(new Event('configure:stremio-installed'));
+                        const who = result.profile || 'Stremio';
+                        if (result.result === 'reinstalled') setStatus('Reinstalled in ' + who + '. Reload Stremio if it stays open.', 'success');
+                        else setStatus('Installed in ' + who + '. Open or reload Stremio to see it.', 'success');
+                    } else if (reinstallErrors[result.result]) {
+                        setStatus(reinstallErrors[result.result]);
+                    } else if (result.result === 'expired') {
+                        setStatus('Stremio session expired. Reconnect in Accounts or use Open in Stremio below.');
+                    } else if (result.result === 'no_permission') {
+                        setStatus('This Stremio profile can’t manage addons automatically. Use Open in Stremio below.');
+                    } else {
+                        setStatus('Could not install automatically. Use Open in Stremio below.');
+                    }
+                } catch (error) {
+                    setStatus(error.message === failed ? 'Could not install automatically. Use Open in Stremio below.' : error.message);
+                } finally {
+                    button.disabled = false;
+                }
+            }
+
+            get('stremio-install-btn')?.addEventListener('click', installStremio);
+        } else {
+            async function installNuvio(event) {
+                const button = event.currentTarget;
+                button.disabled = true;
+                const dialogStatus = button.id === 'nuvio-install-dialog' && get('nuvio-install-status');
+                const reportInstall = dialogStatus ? message => { dialogStatus.textContent = message; } : report;
+                reportInstall('');
+                try {
+                    let result = await aniSync('/nuvio/install');
+                    if (result.result === 'confirm_primary') {
+                        const ok = await window.asConfirm({
+                            title: `Install in ${result.profile} too?`,
+                            message: `This profile shares addons with ${result.profile}.`,
+                            confirmLabel: 'Install',
+                        });
+                        if (!ok) return;
+                        result = await aniSync('/nuvio/install', {confirmation: result.confirmation});
+                    }
+                    if (result.ok) {
+                        document.dispatchEvent(new Event('configure:nuvio-installed'));
+                        const action = result.result === 'reinstalled' ? 'Reinstalled' : 'Installed';
+                        reportInstall(action + ' in ' + result.profile + '. It will appear after Nuvio syncs.', 'success');
+                    } else if (reinstallErrors[result.result]) {
+                        reportInstall(reinstallErrors[result.result], 'error');
+                    } else {
+                        reportInstall('The shared primary profile is unavailable. ' + manualInstall, 'error');
+                    }
+                } catch (error) {
+                    reportInstall('Could not install automatically. ' + manualInstall, 'error');
+                } finally {
+                    button.disabled = false;
+                }
+            }
+
+            get('nuvio-install-dialog')?.addEventListener('click', installNuvio);
+        }
+    }
+    setup('stremio');
+    setup('nuvio');
+
+    document.addEventListener('DOMContentLoaded', () => {
+        const kitsu = get('kitsu-signin');
+        if (!kitsu) return;
+        const status = get('kitsu-status');
+        const modal = get('kitsuLoginModal');
+        const password = get('kitsu_login_password');
+        protectSubmission(kitsu, modal);
+        modal.addEventListener('hidden.bs.modal', () => { setAuthStatus(status, ''); });
+        kitsu.addEventListener('submit', async event => {
+            event.preventDefault();
+            if (kitsu.getAttribute('aria-busy') === 'true') return;
+            setBusy(kitsu, true);
+            setAuthStatus(status, '');
+            const data = {username: get('kitsu_login_username').value, password: password.value};
+            kitsu.dispatchEvent(new Event('auth:reset-secrets', {bubbles: true}));
+            try {
+                await aniSync(kitsu.action, data);
+                reloadAtAccounts();
+            } catch (error) {
+                if (error.redirecting) return;
+                const message = error.message === failed ? 'Check your Kitsu credentials and try again.'
+                    : (error.message && error.message !== 'Load failed' ? error.message : 'Could not connect to Kitsu. Try again.');
+                setAuthStatus(status, message, 'error');
+            } finally {
+                setBusy(kitsu, false);
+            }
+        });
+    }, {once: true});
+})();
+</script>

@@ -1,9 +1,66 @@
+from copy import deepcopy
+
+from app.lib.catalog_defaults import DISCOVERY_CATALOG_IDS
+from app.services.db.kitsu_grants import KITSU_CATALOGS, get_kitsu_grant
+from app.services.recommendations.slots import (
+    LEGACY_LIKED_ID,
+    LEGACY_LIKED_NAME,
+    SLOT_IDS,
+    STATIC_REC_IDS,
+    collapse_slot_ids,
+    live_row_names,
+    normalize_slot_settings,
+    read_or_assign_slots,
+    slot_title,
+    visible_slot_ids,
+)
+from app.services.recommendations.themes import (
+    LEGACY_THEME_ID,
+    LEGACY_THEME_NAME,
+    THEME_IDS,
+    collapse_theme_ids,
+    normalize_theme_settings,
+    read_theme_map,
+    theme_allowed,
+    visible_theme_ids,
+)
+
 CATALOGS = [
     {
         "type": "anime",
         "id": "anisync_search",
         "name": "Search",
         "extra": [{"name": "search", "isRequired": True}, {"name": "skip"}],
+    },
+    {
+        "type": "anime",
+        "id": "comb_watching",
+        "name": "Watching",
+        "extra": [{"name": "skip"}],
+    },
+    {
+        "type": "anime",
+        "id": "comb_plan_to_watch",
+        "name": "Plan to Watch",
+        "extra": [{"name": "skip"}],
+    },
+    {
+        "type": "anime",
+        "id": "comb_completed",
+        "name": "Completed",
+        "extra": [{"name": "skip"}],
+    },
+    {
+        "type": "anime",
+        "id": "comb_paused_on_hold",
+        "name": "On Hold",
+        "extra": [{"name": "skip"}],
+    },
+    {
+        "type": "anime",
+        "id": "comb_dropped",
+        "name": "Dropped",
+        "extra": [{"name": "skip"}],
     },
     {
         "type": "anime",
@@ -73,6 +130,12 @@ CATALOGS = [
     },
     {
         "type": "anime",
+        "id": "anilist_favourites",
+        "name": "AniList: Favourites",
+        "extra": [{"name": "skip"}],
+    },
+    {
+        "type": "anime",
         "id": "simkl_watching",
         "name": "Simkl: Watching",
         "extra": [{"name": "skip"}],
@@ -101,36 +164,10 @@ CATALOGS = [
         "name": "Simkl: Dropped",
         "extra": [{"name": "skip"}],
     },
-    {
-        "type": "anime",
-        "id": "comb_watching",
-        "name": "Watching",
-        "extra": [{"name": "skip"}],
-    },
-    {
-        "type": "anime",
-        "id": "comb_plan_to_watch",
-        "name": "Plan to Watch",
-        "extra": [{"name": "skip"}],
-    },
-    {
-        "type": "anime",
-        "id": "comb_completed",
-        "name": "Completed",
-        "extra": [{"name": "skip"}],
-    },
-    {
-        "type": "anime",
-        "id": "comb_paused_on_hold",
-        "name": "On Hold",
-        "extra": [{"name": "skip"}],
-    },
-    {
-        "type": "anime",
-        "id": "comb_dropped",
-        "name": "Dropped",
-        "extra": [{"name": "skip"}],
-    },
+    *(
+        {"type": "anime", "id": catalog_id, "name": f"Kitsu: {name}", "extra": [{"name": "skip"}]}
+        for catalog_id, name in KITSU_CATALOGS.items()
+    ),
     {
         "type": "anime",
         "id": "anisync_rec",
@@ -145,10 +182,24 @@ CATALOGS = [
     },
     {
         "type": "anime",
-        "id": "anisync_liked",
-        "name": "More from your Watchlist",
+        "id": LEGACY_LIKED_ID,
+        "name": LEGACY_LIKED_NAME,
         "extra": [{"name": "skip"}],
     },
+    *[
+        {"type": "anime", "id": slot, "name": f"Recommendation Slot {index}", "extra": [{"name": "skip"}]}
+        for index, slot in enumerate(SLOT_IDS, 1)
+    ],
+    {
+        "type": "anime",
+        "id": LEGACY_THEME_ID,
+        "name": LEGACY_THEME_NAME,
+        "extra": [{"name": "skip"}],
+    },
+    *(
+        {"type": "anime", "id": theme, "name": f"Theme Row {index}", "extra": [{"name": "skip"}]}
+        for index, theme in enumerate(THEME_IDS, 1)
+    ),
     {
         "type": "anime",
         "id": "anisync_spotlight",
@@ -214,18 +265,53 @@ CATALOGS = [
     },
 ]
 
-REC_CATALOG_IDS = ["anisync_rec", "anisync_loved", "anisync_liked"]
+REC_CATALOG_IDS = (*STATIC_REC_IDS, LEGACY_LIKED_ID, *SLOT_IDS, LEGACY_THEME_ID, *THEME_IDS)
 
-DISCOVERY_CATALOG_IDS = [
-    "anisync_spotlight",
-    "anisync_schedule",
-    "anisync_seasonal",
-    "anisync_trending",
-    "anisync_top_airing",
-    "anisync_highest_rated",
-    "anisync_most_popular",
+SHOW_PAGE_CATALOGS = [
+    {
+        "type": "anime",
+        "id": "anisync_genre",
+        "name": "Genre",
+        "extra": [{"name": "genre", "isRequired": True}, {"name": "skip"}],
+        "extraSupported": ["genre", "skip"],
+        "extraRequired": ["genre"],
+    },
+    {
+        "type": "anime",
+        "id": "anisync_studio",
+        "name": "Studio",
+        "extra": [{"name": "genre", "isRequired": True}, {"name": "skip"}],
+        "extraSupported": ["genre", "skip"],
+        "extraRequired": ["genre"],
+    },
+    {
+        "type": "anime",
+        "id": "anisync_person",
+        "name": "People",
+        "extra": [{"name": "genre", "isRequired": True}, {"name": "skip"}],
+        "extraSupported": ["genre", "skip"],
+        "extraRequired": ["genre"],
+    },
+    {
+        "type": "series",
+        "id": "anisync_similar",
+        "name": "More Like This",
+        "extra": [{"name": "similar", "isRequired": True}],
+        "extraSupported": ["similar"],
+        "extraRequired": ["similar"],
+        "idPrefixes": ["kitsu:", "mal:", "anilist:"],
+    },
+    {
+        "type": "movie",
+        "id": "anisync_similar",
+        "name": "More Like This",
+        "extra": [{"name": "similar", "isRequired": True}],
+        "extraSupported": ["similar"],
+        "extraRequired": ["similar"],
+        "idPrefixes": ["kitsu:", "mal:", "anilist:"],
+    },
 ]
-
+SHOW_PAGE_CATALOG_IDS = frozenset(cat["id"] for cat in SHOW_PAGE_CATALOGS)
 
 def get_configured_catalog(cat: dict, catalog_configs: dict, catalog_shapes: dict, catalog_titles: dict, catalog_placements: dict) -> dict:
     c = cat.copy()
@@ -239,7 +325,7 @@ def get_configured_catalog(cat: dict, catalog_configs: dict, catalog_shapes: dic
 
     # Custom title override
     title = cat_cfg.get("title") or catalog_titles.get(cat_id)
-    if title and str(title).strip():
+    if cat_id not in (*SLOT_IDS, *THEME_IDS, LEGACY_LIKED_ID, LEGACY_THEME_ID) and title and str(title).strip():
         c["name"] = str(title).strip()
 
     # Placement: "discover_only" hides row from Home board while keeping in Discover (Nuvio & Stremio)
@@ -280,7 +366,57 @@ def get_configured_catalog(cat: dict, catalog_configs: dict, catalog_shapes: dic
     return c
 
 
-def filter_user_catalogs(user: dict) -> list[dict]:
+_DEFAULT_OFF_EXTRA_LISTS = frozenset({"anilist_favourites", "kitsu_favourites"})
+
+
+def _user_anilist_custom_catalogs(user: dict) -> list[dict]:
+    snapshot_id = user.get("anilist_custom_lists_user_id")
+    if snapshot_id and user.get("anilist_id") and str(user["anilist_id"]) != snapshot_id:
+        return []
+    items = []
+    for entry in user.get("anilist_custom_lists") or []:
+        if not isinstance(entry, dict):
+            continue
+        key = str(entry.get("key") or "").strip()
+        name = str(entry.get("name") or "").strip()
+        if not key or not name:
+            continue
+        items.append({
+            "type": "anime",
+            "id": f"anilist_custom_{key}",
+            "name": f"AniList: {name}",
+            "extra": [{"name": "skip"}],
+        })
+    return items
+
+
+def _user_imported_catalogs(user: dict) -> list[dict]:
+    if user.get("is_guest"):
+        return []
+    items = []
+    for entry in user.get("custom_catalogs") or []:
+        if not isinstance(entry, dict):
+            continue
+        cid = str(entry.get("id") or "").strip()
+        name = str(entry.get("name") or "").strip()
+        if not cid.startswith("anisync_custom_") or not name:
+            continue
+        items.append({
+            "type": "anime",
+            "id": cid,
+            "name": name,
+            "extra": [{"name": "skip"}],
+        })
+    return items
+
+
+def recommendation_names(catalogs: list[dict]) -> dict[str, str]:
+    """Only the generated headings, independent of order, artwork and contents."""
+    return {c["id"]: c.get("name", "") for c in catalogs
+            if isinstance(c, dict) and c.get("id") in (*SLOT_IDS, *THEME_IDS)}
+
+
+def filter_user_catalogs(user: dict, *, previous_slots: dict | None = None) -> list[dict]:
     """Filter catalogs and apply shapes, custom titles, and placements based on active integrations and settings."""
     if user.get("is_guest"):
         enable_catalogs = False
@@ -292,16 +428,34 @@ def filter_user_catalogs(user: dict) -> list[dict]:
     enable_search = user.get("enable_search", True)
     enable_discovery_catalogs = user.get("enable_discovery_catalogs", True if user.get("is_guest") else False)
 
-    if not enable_catalogs and not enable_search and not enable_recommendations and not enable_discovery_catalogs:
-        return []
+    has_custom_catalogs = bool(not user.get("is_guest") and (user.get("custom_catalogs") or []))
+    if not enable_catalogs and not enable_search and not enable_recommendations and not enable_discovery_catalogs and not has_custom_catalogs:
+        return [deepcopy(cat) for cat in SHOW_PAGE_CATALOGS]
 
     mal_enabled = user.get("mal_access_token") and user.get("mal_enabled", True)
     anilist_enabled = user.get("anilist_token") and user.get("anilist_enabled", True)
     simkl_enabled = user.get("simkl_access_token") and user.get("simkl_enabled", True)
+    kitsu_grant = get_kitsu_grant(user, {"token_expired": 1}) if enable_catalogs else None
+    kitsu_enabled = bool(kitsu_grant and not kitsu_grant.get("token_expired") and user.get("kitsu_enabled", True))
     combine_enabled = user.get("combine_watchlists", False)
+    slot_map = {}
+    active_slots = ()
+    live_names = False
+    if enable_recommendations:
+        user = normalize_slot_settings(user)
+        user = normalize_theme_settings(user)
+        active_slots = visible_slot_ids(user)
+        slot_map = read_or_assign_slots(user) if previous_slots is None else previous_slots
+        live_names = live_row_names(user.get("uid") or user.get("user_id"))
+    active_themes = visible_theme_ids(user)
+    theme_map = read_theme_map(user.get("uid") or user.get("user_id")) if active_themes and live_names else {}
     user_catalogs = user.get("catalogs")
     if user_catalogs is not None:
         user_catalogs = [c if c != "anime_tracker_search" else "anisync_search" for c in user_catalogs]
+        if not live_names:
+            # Only the slots this user shows feed the fixed-name row; hidden ones must not switch it on.
+            user_catalogs = collapse_slot_ids([c for c in user_catalogs if c not in SLOT_IDS or c in active_slots])
+            user_catalogs = collapse_theme_ids([c for c in user_catalogs if c not in THEME_IDS or c in active_themes])
 
     catalog_shapes = user.get("catalog_shapes", {}) or {}
     catalog_configs = user.get("catalog_configs", {}) or {}
@@ -309,14 +463,69 @@ def filter_user_catalogs(user: dict) -> list[dict]:
     catalog_placements = user.get("catalog_placements", {}) or {}
 
     def _configure(cat):
+        cat_id = cat["id"]
+        if cat_id == LEGACY_THEME_ID:
+            if live_names or not active_themes:
+                return None
+            # The fixed-name row stands in for the themes, so it wears the first active theme's row settings.
+            configs = {**catalog_configs, cat_id: catalog_configs.get(active_themes[0]) or {}}
+            return get_configured_catalog(cat, configs, catalog_shapes, catalog_titles, catalog_placements)
+        if cat_id in THEME_IDS:
+            if not live_names:
+                return None
+            row = theme_map.get(cat_id) or {}
+            if cat_id not in active_themes or not row.get("title") or not row.get("items") or not theme_allowed(row, user):
+                return None
+            cat = {**cat, "name": row["title"]}
+        if cat_id == LEGACY_LIKED_ID:
+            if live_names or not active_slots:
+                return None
+            # The fixed-name row stands in for the slots, so it wears the first slot's row settings.
+            configs = {**catalog_configs, cat_id: catalog_configs.get(active_slots[0]) or {}}
+            return get_configured_catalog(cat, configs, catalog_shapes, catalog_titles, catalog_placements)
+        if cat_id in SLOT_IDS:
+            if not live_names:
+                return None
+            row = slot_map.get(cat_id) or {}
+            if cat_id not in active_slots or not row.get("items") or row.get("invalid"):
+                return None
+            if user.get("hide_nsfw", True) and row.get("is_adult"):
+                return None
+            title = slot_title(row, (user.get("title_language") or "english").lower())
+            if not title:
+                return None
+            cat = {**cat, "name": f"Because you {row['verb']} {title}"}
         return get_configured_catalog(cat, catalog_configs, catalog_shapes, catalog_titles, catalog_placements)
 
     active_catalogs = []
+    imported_catalogs = _user_imported_catalogs(user)
+    imported_ids = {c["id"] for c in imported_catalogs}
+    all_catalogs = [*CATALOGS, *_user_anilist_custom_catalogs(user), *imported_catalogs]
+
+    def _watchlist_visible(cat_id):
+        if not enable_catalogs:
+            return False
+        # Combine replaces status rows only. Extra lists belong to their tracker.
+        if cat_id == "anilist_favourites" or cat_id.startswith("anilist_custom_"):
+            return anilist_enabled and not user.get("anilist_token_expired")
+        if cat_id == "kitsu_favourites":
+            return kitsu_enabled
+        if cat_id.startswith("comb_"):
+            return combine_enabled and any((mal_enabled, anilist_enabled, simkl_enabled, kitsu_enabled))
+        if cat_id.startswith("mal_"):
+            return not combine_enabled and mal_enabled
+        if cat_id.startswith("anilist_"):
+            return not combine_enabled and anilist_enabled
+        if cat_id.startswith("simkl_"):
+            return not combine_enabled and simkl_enabled
+        if cat_id in KITSU_CATALOGS:
+            return not combine_enabled and kitsu_enabled
+        return True
 
     # 1. Add custom sorted catalogs first (if user has saved preferences)
     if user_catalogs is not None:
         for cat_id in user_catalogs:
-            for cat in CATALOGS:
+            for cat in all_catalogs:
                 if cat["id"] == cat_id:
                     # Apply visibility checks
                     if cat_id == "anisync_search":
@@ -328,26 +537,18 @@ def filter_user_catalogs(user: dict) -> list[dict]:
                     elif cat_id in DISCOVERY_CATALOG_IDS:
                         if not enable_discovery_catalogs:
                             continue
+                    elif cat_id in imported_ids:
+                        pass
                     else:
-                        if not enable_catalogs:
-                            continue
-                        if cat_id.startswith("mal_") and (combine_enabled or not mal_enabled):
-                            continue
-                        if cat_id.startswith("anilist_") and (combine_enabled or not anilist_enabled):
-                            continue
-                        if cat_id.startswith("simkl_") and (combine_enabled or not simkl_enabled):
-                            continue
-                        if cat_id.startswith("comb_") and (
-                            not combine_enabled or not (mal_enabled or anilist_enabled or simkl_enabled)
-                        ):
+                        if not _watchlist_visible(cat_id):
                             continue
 
                     configured_cat = _configure(cat)
-                    if configured_cat not in active_catalogs:
+                    if configured_cat is not None and configured_cat not in active_catalogs:
                         active_catalogs.append(configured_cat)
 
         # 2. Append any other CATALOGS that were not explicitly in the sorted user_catalogs (e.g. search catalogs)
-        for cat in CATALOGS:
+        for cat in all_catalogs:
             cat_id = cat["id"]
             if cat_id == "anisync_search":
                 if not enable_search:
@@ -362,30 +563,25 @@ def filter_user_catalogs(user: dict) -> list[dict]:
                     continue
                 if cat_id not in user_catalogs:
                     continue
+            elif cat_id in imported_ids:
+                if cat_id not in user_catalogs:
+                    continue
             else:
-                if not enable_catalogs:
-                    continue
-                if cat_id.startswith("mal_") and (combine_enabled or not mal_enabled):
-                    continue
-                if cat_id.startswith("anilist_") and (combine_enabled or not anilist_enabled):
-                    continue
-                if cat_id.startswith("simkl_") and (combine_enabled or not simkl_enabled):
-                    continue
-                if cat_id.startswith("comb_") and (
-                    not combine_enabled or not (mal_enabled or anilist_enabled or simkl_enabled)
-                ):
+                if not _watchlist_visible(cat_id):
                     continue
                 # Omit if the user explicitly unchecked it
                 if cat_id not in user_catalogs:
                     continue
 
             configured_cat = _configure(cat)
-            if configured_cat not in active_catalogs:
+            if configured_cat is not None and configured_cat not in active_catalogs:
                 active_catalogs.append(configured_cat)
     else:
         # Fallback to default catalog order if user has not customized them
-        for cat in CATALOGS:
+        for cat in all_catalogs:
             cat_id = cat["id"]
+            if cat_id in _DEFAULT_OFF_EXTRA_LISTS or cat_id.startswith("anilist_custom_"):
+                continue
             if cat_id == "anisync_search":
                 if not enable_search:
                     continue
@@ -395,22 +591,16 @@ def filter_user_catalogs(user: dict) -> list[dict]:
             elif cat_id in DISCOVERY_CATALOG_IDS:
                 if not enable_discovery_catalogs:
                     continue
+            elif cat_id in imported_ids:
+                pass
             else:
-                if not enable_catalogs:
-                    continue
-                if cat_id.startswith("mal_") and (combine_enabled or not mal_enabled):
-                    continue
-                if cat_id.startswith("anilist_") and (combine_enabled or not anilist_enabled):
-                    continue
-                if cat_id.startswith("simkl_") and (combine_enabled or not simkl_enabled):
-                    continue
-                if cat_id.startswith("comb_") and (
-                    not combine_enabled or not (mal_enabled or anilist_enabled or simkl_enabled)
-                ):
+                if not _watchlist_visible(cat_id):
                     continue
 
             configured_cat = _configure(cat)
-            if configured_cat not in active_catalogs:
+            if configured_cat is not None and configured_cat not in active_catalogs:
                 active_catalogs.append(configured_cat)
+
+    active_catalogs.extend(deepcopy(cat) for cat in SHOW_PAGE_CATALOGS)
 
     return active_catalogs

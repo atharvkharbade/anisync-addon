@@ -1,15 +1,18 @@
 import asyncio
 import base64
 import json
-import logging
 import math
 from datetime import UTC, datetime, timedelta
 
 from app.lib.languages import get_tvdb_language_codes, normalize_metadata_language
+from app.lib.log import get_logger
 from app.services.http import get_client
 from config import Config
 
 # In-memory token cache and login failure backoff state
+logger = get_logger("meta")
+
+
 _mem_token: str | None = None
 _mem_exp: datetime | None = None
 _login_blocked_until: datetime | None = None
@@ -70,7 +73,7 @@ def _read_cache(col_name: str, query: dict, default):
 
         return False, default, data, False
     except Exception as e:
-        logging.warning("Error reading %s for %s: %s", col_name, query, e)
+        logger.warning("Error reading %s for %s: %s", col_name, query, type(e).__name__)
         return False, default, None, False
 
 
@@ -85,7 +88,7 @@ def _write_cache(col_name: str, query: dict, doc_fields: dict, expires_at: datet
     try:
         _get_col(col_name).update_one(query, {"$set": payload}, upsert=True)
     except Exception as ex:
-        logging.warning("Failed to update %s for %s: %s", col_name, query, ex)
+        logger.warning("Failed to update %s for %s: %s", col_name, query, type(ex).__name__)
 
 
 def _register_inflight(key: tuple, coro, *, background: bool = False) -> asyncio.Task:
@@ -102,7 +105,7 @@ def _register_inflight(key: tuple, coro, *, background: bool = False) -> asyncio
             try:
                 exc = done_task.exception()
                 if exc is not None:
-                    logging.debug("TVDB task %s failed: %s", key, exc)
+                    logger.debug("TVDB task %s failed: %s", key, type(exc).__name__)
             except Exception:
                 pass
 
@@ -135,17 +138,17 @@ async def _await_inflight(
     try:
         return await asyncio.wait_for(asyncio.shield(task), timeout=timeout)
     except TimeoutError:
-        logging.warning("Timed out waiting for TVDB inflight task %s", key)
+        logger.warning("Timed out waiting for TVDB inflight task %s", key)
         return stale_fallback if stale_fallback is not None else default
     except Exception as e:
-        logging.warning("TVDB inflight task %s failed: %s", key, e)
+        logger.warning("TVDB inflight task %s failed: %s", key, type(e).__name__)
         return stale_fallback if stale_fallback is not None else default
 
 
 async def _tvdb_get(url: str, client, token: str, timeout: float = 5.0):
     resp = await client.get(url, headers={"Authorization": f"Bearer {token}"}, timeout=timeout)
     if resp.status_code == 401:
-        logging.warning("TheTVDB returned 401 Unauthorized: refreshing token and retrying once")
+        logger.warning("TheTVDB returned 401 Unauthorized: refreshing token and retrying once")
         if _mem_token == token:
             invalidate_token()
             new_token = await get_valid_token(force_refresh=True)
@@ -168,7 +171,7 @@ def invalidate_token():
     try:
         _get_col("tvdb_auth").delete_one({"_id": "auth_token"})
     except Exception as e:
-        logging.warning("Failed to delete tvdb_auth from Mongo: %s", e)
+        logger.warning("Failed to delete tvdb_auth from Mongo: %s", type(e).__name__)
 
 
 async def get_valid_token(force_refresh: bool = False) -> str | None:
@@ -211,7 +214,7 @@ async def get_valid_token(force_refresh: bool = False) -> str | None:
                         _mem_exp = exp
                         return _mem_token
             except Exception as e:
-                logging.warning("Error reading tvdb_auth from Mongo: %s", e)
+                logger.warning("Error reading tvdb_auth from Mongo: %s", type(e).__name__)
 
         # Authenticate with TheTVDB API
         api_key = (Config.TVDB_API_KEY or "").strip()
@@ -258,16 +261,16 @@ async def get_valid_token(force_refresh: bool = False) -> str | None:
                             upsert=True,
                         )
                     except Exception as ex:
-                        logging.warning("Failed to save auth token to tvdb_auth: %s", ex)
+                        logger.warning("Failed to save auth token to tvdb_auth: %s", type(ex).__name__)
 
                     return token
 
-            logging.warning("TheTVDB login failed with HTTP %s: blocking login attempts for 10 minutes", resp.status_code)
+            logger.warning("TheTVDB login failed with HTTP %s: blocking login attempts for 10 minutes", resp.status_code)
             _login_blocked_until = now + timedelta(minutes=10)
             return None
 
         except Exception as e:
-            logging.warning("Failed to connect to TheTVDB login endpoint: %s. Blocking login for 10 minutes.", e)
+            logger.warning("Failed to connect to TheTVDB login endpoint: %s. Blocking login for 10 minutes.", type(e).__name__)
             _login_blocked_until = now + timedelta(minutes=10)
             return None
 
@@ -321,7 +324,7 @@ async def _resolve_tvdb_remote_id_with_status(
                 e_id = cached.get("entity_id")
                 return (e_type, e_id, False) if e_type and e_id else (None, None, False)
     except Exception as e:
-        logging.warning("Error reading tvdb_remote_ids for %s: %s", clean_id, e)
+        logger.warning("Error reading tvdb_remote_ids for %s: %s", clean_id, type(e).__name__)
 
     async def _resolve_impl() -> tuple[str | None, str | None, bool]:
         url = f"https://api4.thetvdb.com/v4/search/remoteid/{clean_id}"
@@ -349,10 +352,10 @@ async def _resolve_tvdb_remote_id_with_status(
                 _cache_remote_id(col, clean_id, None, None, timedelta(days=1), now)
                 return None, None, False
 
-            logging.warning("TheTVDB remoteid returned HTTP %s for %s", resp.status_code, clean_id)
+            logger.warning("TheTVDB remoteid returned HTTP %s for %s", resp.status_code, clean_id)
             return None, None, True
         except Exception as e:
-            logging.warning("Failed to resolve TheTVDB remote ID for %s: %s", clean_id, e)
+            logger.warning("Failed to resolve TheTVDB remote ID for %s: %s", clean_id, type(e).__name__)
             return None, None, True
 
     return await _await_inflight(
@@ -361,15 +364,6 @@ async def _resolve_tvdb_remote_id_with_status(
         stale_fallback=(None, None, True),
         default=(None, None, True),
     )
-
-
-async def resolve_tvdb_remote_id(imdb_id: str, client, token: str) -> tuple[str | None, str | None]:
-    """
-    Resolves IMDb ID to a TheTVDB entity (movie or series) with 30-day hit and 24-hour miss caching.
-    Returns (entity_type, entity_id) where entity_type is 'movie' or 'series'.
-    """
-    entity_type, entity_id, _ = await _resolve_tvdb_remote_id_with_status(imdb_id, client, token)
-    return entity_type, entity_id
 
 
 def _trim_artworks(
@@ -477,7 +471,7 @@ async def _fetch_tvdb_artworks_impl(normalized_kind: str, str_id: str, stale_dat
             )
             return []
 
-        logging.warning(
+        logger.warning(
             "TheTVDB returned %s for %s/%s, falling back to stale cache if present",
             resp.status_code,
             normalized_kind,
@@ -486,7 +480,7 @@ async def _fetch_tvdb_artworks_impl(normalized_kind: str, str_id: str, stale_dat
         return stale_data if stale_data is not None else []
 
     except Exception as e:
-        logging.warning("Failed to fetch artworks from TheTVDB (%s/%s): %s", normalized_kind, str_id, e)
+        logger.warning("Failed to fetch artworks from TheTVDB (%s/%s): %s", normalized_kind, str_id, type(e).__name__)
         if stale_data is not None:
             return stale_data
 
@@ -596,7 +590,7 @@ async def _fetch_tvdb_translation_impl(
         elif resp.status_code == 404:
             result = {}
         else:
-            logging.warning(
+            logger.warning(
                 "TheTVDB translation returned %s for %s/%s (%s), falling back to stale cache",
                 resp.status_code,
                 normalized_kind,
@@ -624,7 +618,7 @@ async def _fetch_tvdb_translation_impl(
                 elif fb_resp.status_code != 404:
                     fallback_transient_error = True
             except Exception as fb_err:
-                logging.warning(
+                logger.warning(
                     "Failed to fetch fallback TheTVDB translation (%s/%s/%s): %s",
                     normalized_kind,
                     str_id,
@@ -633,7 +627,7 @@ async def _fetch_tvdb_translation_impl(
                 )
                 fallback_transient_error = True
     except Exception as e:
-        logging.warning("Failed to fetch TheTVDB translation (%s/%s/%s): %s", normalized_kind, str_id, norm_lang, e)
+        logger.warning("Failed to fetch TheTVDB translation (%s/%s/%s): %s", normalized_kind, str_id, norm_lang, type(e).__name__)
         return stale_data if stale_data is not None else {}
 
     if fallback_transient_error:
@@ -667,7 +661,7 @@ async def fetch_tvdb_translation(
     """
     Fetches localized title and synopsis via lightweight TheTVDB v4 translation endpoint (~1.4 KB).
     - Series: GET /v4/series/{id}/translations/{tvdb_lang}
-    - Movies: resolve_tvdb_remote_id(imdb_id) -> GET /v4/movies/{id}/translations/{tvdb_lang}
+    - Movies: _resolve_tvdb_remote_id_with_status(imdb_id) -> GET /v4/movies/{id}/translations/{tvdb_lang}
     - Returns {'name': str, 'overview': str, 'language': str} on hit, or {} on miss.
     """
     if not ext_id or str(ext_id).strip() == "":
@@ -870,7 +864,7 @@ async def _fetch_tvdb_posters_impl(
                     result = None
 
         if result is None:
-            logging.warning("TheTVDB posters hit transient error for %s/%s, falling back to stale cache", normalized_kind, str_id)
+            logger.warning("TheTVDB posters hit transient error for %s/%s, falling back to stale cache", normalized_kind, str_id)
             return stale_data if stale_data is not None else {}
 
         ttl = (timedelta(hours=12) if is_releasing else timedelta(days=7)) if result else timedelta(days=1)
@@ -883,7 +877,7 @@ async def _fetch_tvdb_posters_impl(
         )
         return result
     except Exception as e:
-        logging.warning("Failed to fetch TheTVDB posters (%s/%s): %s", normalized_kind, str_id, e)
+        logger.warning("Failed to fetch TheTVDB posters (%s/%s): %s", normalized_kind, str_id, type(e).__name__)
         return stale_data if stale_data is not None else {}
 
 
@@ -891,7 +885,7 @@ async def fetch_tvdb_posters(kind: str, ext_id: str | int | None, is_releasing: 
     """
     Fetches and caches TheTVDB cover posters ONLY when the caller requests TVDB cover posters.
     - Series: /v4/series/{id}/artworks?type=2, ?type=7, and /extended?short=true
-    - Movies: resolve_tvdb_remote_id(imdb_id) -> /v4/movies/{id}/extended (type=14 + default image)
+    - Movies: _resolve_tvdb_remote_id_with_status(imdb_id) -> /v4/movies/{id}/extended (type=14 + default image)
     - Cached in tvdb_posters_cache under (kind, ext_id): 12h airing / 7d finished / 24h miss, +30d purge_at
     """
     if not ext_id or str(ext_id).strip() == "":
@@ -1027,6 +1021,10 @@ def _trim_episodes(raw_eps: list[dict]) -> list[dict]:
 
         name = ep.get("name").strip() if isinstance(ep.get("name"), str) else ""
         overview = ep.get("overview").strip() if isinstance(ep.get("overview"), str) else ""
+        image = ep.get("image").strip() if isinstance(ep.get("image"), str) else ""
+        if image.startswith("/"):
+            image = f"https://artworks.thetvdb.com{image}"
+        aired = ep.get("aired").strip() if isinstance(ep.get("aired"), str) else ""
 
         cleaned.append({
             "id": int(ep_id) if str(ep_id).isdigit() else ep_id,
@@ -1035,6 +1033,8 @@ def _trim_episodes(raw_eps: list[dict]) -> list[dict]:
             "absoluteNumber": abs_num,
             "name": name,
             "overview": overview,
+            "image": image if image.startswith("https://") else "",
+            "aired": aired,
         })
     return cleaned
 
@@ -1193,7 +1193,7 @@ async def _fetch_tvdb_episodes_impl(
     try:
         primary_eps = await _fetch_episodes_for_lang(str_id, primary_tvdb, client, token)
         if primary_eps is None:
-            logging.warning("TheTVDB episodes hit transient error for %s (%s), falling back to stale cache", str_id, norm_lang)
+            logger.warning("TheTVDB episodes hit transient error for %s (%s), falling back to stale cache", str_id, norm_lang)
             return stale_data if stale_data is not None else []
 
         final_eps = primary_eps
@@ -1204,7 +1204,7 @@ async def _fetch_tvdb_episodes_impl(
                 token = await get_valid_token() or token
                 fb_eps = await _fetch_episodes_for_lang(str_id, fallback_tvdb, client, token)
                 if fb_eps is None:
-                    logging.warning(
+                    logger.warning(
                         "TheTVDB fallback episodes hit transient error for %s (%s), skipping incomplete cache",
                         str_id,
                         norm_lang,
@@ -1231,7 +1231,7 @@ async def _fetch_tvdb_episodes_impl(
         )
         return final_eps
     except Exception as e:
-        logging.warning("Failed to fetch TheTVDB episodes (%s/%s): %s", str_id, norm_lang, e)
+        logger.warning("Failed to fetch TheTVDB episodes (%s/%s): %s", str_id, norm_lang, type(e).__name__)
         return stale_data if stale_data is not None else []
 
 
@@ -1283,8 +1283,13 @@ async def fetch_tvdb_episodes(
 
 
 def pick_tvdb_background(artworks: list[dict] | None) -> str | None:
+    ranked = rank_tvdb_backgrounds(artworks)
+    return ranked[0] if ranked else None
+
+
+def rank_tvdb_backgrounds(artworks: list[dict] | None) -> list[str]:
     """
-    Selects the highest-ranked 1080p/4K background from TheTVDB artworks.
+    Ranks 1080p/4K backgrounds from TheTVDB artworks.
     Filters:
       - width >= 1280 (if width is provided)
       - valid image URL
@@ -1294,7 +1299,7 @@ def pick_tvdb_background(artworks: list[dict] | None) -> str | None:
       3. Artwork score descending
     """
     if not artworks or not isinstance(artworks, list):
-        return None
+        return []
 
     candidates = []
     for art in artworks:
@@ -1307,9 +1312,6 @@ def pick_tvdb_background(artworks: list[dict] | None) -> str | None:
         if width is not None and width < 1280:
             continue
         candidates.append(art)
-
-    if not candidates:
-        return None
 
     def _rank_key(item: dict):
         # 1. Textless first
@@ -1335,8 +1337,8 @@ def pick_tvdb_background(artworks: list[dict] | None) -> str | None:
 
         return (is_textless, lang_score, score)
 
-    sorted_candidates = sorted(candidates, key=_rank_key, reverse=True)
-    return sorted_candidates[0].get("image") if sorted_candidates else None
+    candidates.sort(key=_rank_key, reverse=True)
+    return [art["image"] for art in candidates]
 
 
 async def bg_warm_tvdb(items: list[tuple[str, str]]):

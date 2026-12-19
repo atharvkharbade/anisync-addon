@@ -1,5 +1,8 @@
+import asyncio
 import secrets
 from urllib.parse import urlencode
+
+import httpx
 
 from app.services.http import get_client
 from config import Config
@@ -9,9 +12,6 @@ BASE_URL = Config.MAL_API_URL
 N_BYTES = 64
 TIMEOUT = 10
 CODE_CHALLENGE_METHOD = "plain"
-
-
-import httpx
 
 
 class MalTokenInvalidError(Exception):
@@ -25,6 +25,28 @@ def _raise_for_status(resp):
         if resp.status_code in [400, 401, 403]:
             raise MalTokenInvalidError("MAL token is invalid, expired, or revoked") from e
         raise e
+
+
+# Errors raised before the request reached MAL, so a retry cannot repeat a call MAL already handled.
+_UNSENT_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
+
+
+async def _request(method: str, url: str, *, single_use: bool = False, **kwargs) -> dict:
+    """single_use: the call spends a credential (auth code or rotating refresh token), so only
+    retry when MAL never saw it (connection errors, 429)."""
+    client = get_client()
+    for attempt in range(3):
+        try:
+            response = await client.request(method, url, timeout=TIMEOUT, **kwargs)
+        except httpx.RequestError as error:
+            if attempt == 2 or single_use and not isinstance(error, _UNSENT_ERRORS):
+                raise
+        else:
+            retryable = response.status_code == 429 or not single_use and 500 <= response.status_code < 600
+            if not retryable or attempt == 2:
+                _raise_for_status(response)
+                return response.json()
+        await asyncio.sleep(0.5 * (attempt + 1))
 
 
 def _redirect_uri() -> str:
@@ -67,9 +89,10 @@ def get_auth_url(code_challenge: str, state: str) -> str:
 
 
 async def get_access_token(code: str, code_verifier: str) -> dict:
-    client = get_client()
-    resp = await client.post(
+    return await _request(
+        "POST",
         f"{AUTH_URL}/oauth2/token",
+        single_use=True,
         data={
             "client_id": _client_id(),
             "client_secret": _client_secret(),
@@ -78,39 +101,31 @@ async def get_access_token(code: str, code_verifier: str) -> dict:
             "code_verifier": code_verifier,
             "redirect_uri": _redirect_uri(),
         },
-        timeout=TIMEOUT,
     )
-    _raise_for_status(resp)
-    return resp.json()
 
 
 async def refresh_token(refresh_tok: str) -> dict:
-    client = get_client()
-    resp = await client.post(
+    return await _request(
+        "POST",
         f"{AUTH_URL}/oauth2/token",
+        single_use=True,
         data={
             "client_id": _client_id(),
             "client_secret": _client_secret(),
             "grant_type": "refresh_token",
             "refresh_token": refresh_tok,
         },
-        timeout=TIMEOUT,
     )
-    _raise_for_status(resp)
-    return resp.json()
 
 
 async def get_user_details(token: str) -> dict:
-    client = get_client()
-    resp = await client.get(
+    return await _request(
+        "GET",
         f"{BASE_URL}/users/@me",
         headers={"Authorization": f"Bearer {token}"},
         params={"fields": "id,name,picture"},
-        timeout=TIMEOUT,
         follow_redirects=True,
     )
-    _raise_for_status(resp)
-    return resp.json()
 
 
 # ── Anime data ────────────────────────────────────────────────────────────────
@@ -118,33 +133,40 @@ async def get_user_details(token: str) -> dict:
 
 async def get_anime_details(token: str, anime_id: str) -> dict:
     fields = "id,title,alternative_titles,num_episodes,my_list_status{status,num_episodes_watched,start_date,finish_date,is_rewatching,num_times_rewatched}"
-    client = get_client()
-    resp = await client.get(
+    return await _request(
+        "GET",
         f"{BASE_URL}/anime/{anime_id}",
         headers={"Authorization": f"Bearer {token}"},
         params={"fields": fields, "nsfw": "true"},
-        timeout=TIMEOUT,
         follow_redirects=True,
     )
-    _raise_for_status(resp)
-    return resp.json()
 
 
-async def get_user_anime_list(token: str, status: str = "", limit: int = 100, offset: int = 0) -> dict:
-    fields = "id,title,alternative_titles,main_picture,num_episodes,status,mean,my_list_status{status,score,num_episodes_watched,updated_at},genres,media_type,start_date,start_season,end_date"
-    params = {"fields": fields, "limit": limit, "offset": offset, "nsfw": "true"}
+COMPARE_LIST_FIELDS = (
+    "id,title,alternative_titles,main_picture,num_episodes,status,mean,list_status,"
+    "my_list_status{status,score,num_episodes_watched,updated_at,finish_date,is_rewatching,num_times_rewatched},"
+    "genres,nsfw,media_type,start_date,start_season,end_date"
+)
+
+
+async def get_user_anime_list(
+    token: str, status: str = "", limit: int = 100, offset: int = 0, fields: str | None = None
+) -> dict:
+    query_fields = fields or (
+        "id,title,alternative_titles,main_picture,num_episodes,status,mean,list_status,"
+        "my_list_status{status,score,num_episodes_watched,updated_at,finish_date,num_times_rewatched},"
+        "genres,nsfw,media_type,start_date,start_season,end_date"
+    )
+    params = {"fields": query_fields, "limit": limit, "offset": offset, "nsfw": "true"}
     if status:
         params["status"] = status
-    client = get_client()
-    resp = await client.get(
+    return await _request(
+        "GET",
         f"{BASE_URL}/users/@me/animelist",
         headers={"Authorization": f"Bearer {token}"},
         params=params,
-        timeout=TIMEOUT,
         follow_redirects=True,
     )
-    _raise_for_status(resp)
-    return resp.json()
 
 
 async def update_watch_status(
@@ -167,13 +189,98 @@ async def update_watch_status(
     if num_times_rewatched is not None:
         body["num_times_rewatched"] = num_times_rewatched
 
-    client = get_client()
-    resp = await client.put(
+    return await _request(
+        "PUT",
         f"{BASE_URL}/anime/{anime_id}/my_list_status",
         headers={"Authorization": f"Bearer {token}"},
         data=body,
-        timeout=TIMEOUT,
         follow_redirects=True,
     )
-    _raise_for_status(resp)
-    return resp.json()
+
+
+# ── Public (Client-ID) helpers ────────────────────────────────────────────────
+
+PUBLIC_ANIME_FIELDS = (
+    "id,title,alternative_titles,main_picture,num_episodes,status,mean,"
+    "genres,nsfw,media_type,start_date,start_season,synopsis"
+)
+
+
+async def _mal_public_get(path: str, params: dict, *, retries: int = 2) -> dict:
+    client_id = _client_id()
+    if not client_id:
+        raise RuntimeError("MAL_CLIENT_ID not configured")
+    client = get_client()
+    headers = {"X-MAL-CLIENT-ID": client_id}
+    url = f"{BASE_URL}{path}"
+    for attempt in range(retries):
+        try:
+            resp = await client.get(url, headers=headers, params=params, timeout=TIMEOUT, follow_redirects=False)
+            # MAL often answers /anime/{id} with a 307 to itself. Follow that, but never a redirect
+            # to another host: it would carry AniSync's client ID with it.
+            for _hop in range(2):
+                if not resp.is_redirect:
+                    break
+                target = resp.next_request.url if resp.next_request else None
+                if target is None or target.host != httpx.URL(BASE_URL).host or target.scheme != "https":
+                    break
+                resp = await client.get(target, headers=headers, timeout=TIMEOUT, follow_redirects=False)
+            if resp.status_code == 429 and attempt < retries - 1:
+                await asyncio.sleep(0.5 * (attempt + 1))
+                continue
+            resp.raise_for_status()
+            return resp.json()
+        except (TimeoutError, httpx.RequestError):
+            if attempt == retries - 1:
+                raise
+            await asyncio.sleep(0.5 * (attempt + 1))
+    raise httpx.RequestError("MAL public request failed")
+
+
+async def get_anime_ranking(ranking_type: str, limit: int = 50) -> list[dict]:
+    data = await _mal_public_get(
+        "/anime/ranking",
+        {"ranking_type": ranking_type, "limit": min(100, max(1, limit)), "fields": PUBLIC_ANIME_FIELDS},
+    )
+    return data.get("data") or []
+
+
+async def get_seasonal_anime(year: int, season: str, limit: int = 50) -> list[dict]:
+    data = await _mal_public_get(
+        f"/anime/season/{int(year)}/{season.lower()}",
+        {
+            "sort": "anime_num_list_users",
+            "limit": min(100, max(1, limit)),
+            "fields": PUBLIC_ANIME_FIELDS,
+        },
+    )
+    return data.get("data") or []
+
+
+class MalPublicListError(Exception):
+    def __init__(self, message: str, *, status: int | None = None):
+        super().__init__(message)
+        self.status = status
+
+
+async def get_public_user_animelist(username: str, status: str | None = None, limit: int = 500) -> list[dict]:
+    """Fetch a public MAL user's animelist using X-MAL-CLIENT-ID (never a user token)."""
+    cap = min(500, max(1, limit))
+    page_size = min(100, cap)
+    params = {"fields": PUBLIC_ANIME_FIELDS, "limit": page_size, "nsfw": "true"}
+    if status:
+        params["status"] = status
+    rows = []
+    try:
+        for offset in range(0, cap, page_size):
+            data = await _mal_public_get(f"/users/{username}/animelist", {**params, "offset": offset})
+            page = data.get("data") or []
+            rows.extend(page)
+            if not page or not (data.get("paging") or {}).get("next"):
+                break
+    except httpx.HTTPStatusError as exc:
+        code = exc.response.status_code
+        if code in (403, 404):
+            raise MalPublicListError("MAL user not found or their list is private.", status=code) from None
+        raise MalPublicListError(f"MAL returned HTTP {code}.", status=code) from None
+    return rows[:cap]

@@ -67,6 +67,9 @@ class MongoSessionInterface(SessionInterface):
         self.collection_name = collection_name
 
     def open_session(self, app, request):
+        if request.path in ("/privacy", "/privacy.json"):
+            return MongoSession()
+
         from app.services.db import db
 
         cookie_name = app.config.get("SESSION_COOKIE_NAME", "session")

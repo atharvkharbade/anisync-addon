@@ -1,14 +1,21 @@
 import asyncio
-import logging
 import time
 from collections import defaultdict
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from secrets import token_hex
+
+from app.lib.log import get_logger
+from app.lib.simkl_credentials import simkl_version_for_token
 
 from .connection import users_collection
-from .users import get_user, store_user, update_user_fields
+from .users import get_user, observed_user_fields, update_user_fields
 from .watchlist import invalidate_user_watchlist_cache
 
+logger = get_logger("auth")
+
 _mal_refresh_locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+_simkl_refresh_locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
 
 def is_anilist_in_cooldown(user: dict) -> bool:
@@ -32,9 +39,9 @@ def reset_anilist_error_counter(user_id: str):
                 set_fields={"anilist_consecutive_auth_errors": 0},
                 unset_fields=["anilist_last_auth_error_at"],
             )
-            logging.info("Reset AniList auth error counter for user %s", user_id)
+            logger.info("Reset AniList auth error counter")
     except Exception as e:
-        logging.error("Failed to reset AniList error counter for user %s: %s", user_id, e)
+        logger.error("Failed to reset AniList error counter: %s", type(e).__name__)
 
 
 def handle_invalid_anilist_token(user_id: str):
@@ -51,7 +58,7 @@ def handle_invalid_anilist_token(user_id: str):
         consecutive_errors = user.get("anilist_consecutive_auth_errors", 0) + 1
 
         if consecutive_errors >= 3:
-            logging.warning("AniList token failed 3 consecutive times. Automatically marking expired for user %s", user_id)
+            logger.warning("AniList token failed 3 consecutive times. Automatically marking expired")
             update_user_fields(
                 canonical_uid,
                 set_fields={
@@ -64,11 +71,7 @@ def handle_invalid_anilist_token(user_id: str):
             )
             invalidate_user_watchlist_cache(canonical_uid)
         else:
-            logging.warning(
-                "AniList token invalid error (attempt %d/3) for user %s. Entering 2-hour cooldown.",
-                consecutive_errors,
-                user_id,
-            )
+            logger.warning("AniList token invalid error (attempt %d/3). Entering 2-hour cooldown.", consecutive_errors)
             update_user_fields(
                 canonical_uid,
                 set_fields={
@@ -77,44 +80,61 @@ def handle_invalid_anilist_token(user_id: str):
                 },
             )
     except Exception as e:
-        logging.error("Failed to handle invalid AniList token for user %s: %s", user_id, e)
+        logger.error("Failed to handle invalid AniList token: %s", type(e).__name__)
 
 
-_MAL_REFRESH_LEASE_SECONDS = 30
-_MAL_REFRESH_WAIT_SECONDS = 8.0
+_REFRESH_LEASE_SECONDS = 30
+_REFRESH_WAIT_SECONDS = 8.0
 
 
-def _acquire_mal_refresh_lease(uid: str) -> bool:
+def _acquire_refresh_lease(
+    uid: str, provider: str, *, fail_closed: bool = False, collection=None, selector: dict | None = None
+) -> str | None:
     """Cross-process refresh lease stored on the user document.
 
-    The app runs several uvicorn workers, so the in-process asyncio lock alone cannot stop two
-    workers from spending the same single-use MAL refresh token. Returns False only when another
-    worker currently holds an unexpired lease; any other outcome (missing doc, Mongo error) lets the
-    caller go ahead, which is the old behaviour."""
+    A current lease returns None. By default a missing document or Mongo error lets
+    the caller proceed without a lease. Strict callers propagate Mongo errors.
+    """
+    collection = users_collection if collection is None else collection
+    selector = {"uid": uid} if selector is None else selector
+    until_field = f"{provider}_refresh_lock_until"
+    owner_field = f"{provider}_refresh_lock_owner"
+    owner = token_hex(16)
     now_ts = time.time()
     try:
-        res = users_collection.update_one(
+        res = collection.update_one(
             {
-                "uid": uid,
+                **selector,
                 "$or": [
-                    {"mal_refresh_lock_until": {"$exists": False}},
-                    {"mal_refresh_lock_until": {"$lt": now_ts}},
+                    {until_field: {"$exists": False}},
+                    {until_field: {"$lt": now_ts}},
                 ],
             },
-            {"$set": {"mal_refresh_lock_until": now_ts + _MAL_REFRESH_LEASE_SECONDS}},
+            {"$set": {until_field: now_ts + _REFRESH_LEASE_SECONDS, owner_field: owner}},
         )
         if res.matched_count:
-            return True
-        held = users_collection.find_one({"uid": uid, "mal_refresh_lock_until": {"$gte": now_ts}}, {"_id": 1})
-        return held is None
-    except Exception as e:
-        logging.warning("MAL refresh lease unavailable for %s, refreshing without it: %s", uid, e)
-        return True
+            return owner
+        held = collection.find_one({**selector, until_field: {"$gte": now_ts}}, {"_id": 1})
+        if held is not None:
+            return None
+    except Exception as error:
+        if fail_closed:
+            raise
+        logger.warning("%s refresh lease unavailable, refreshing without it: %s", provider, type(error).__name__)
+    return None if fail_closed else owner
 
 
-def _release_mal_refresh_lease(uid: str) -> None:
+def _release_refresh_lease(
+    uid: str, provider: str, owner: str, *, collection=None, selector: dict | None = None
+) -> None:
+    collection = users_collection if collection is None else collection
+    selector = {"uid": uid} if selector is None else selector
+    owner_field = f"{provider}_refresh_lock_owner"
     try:
-        users_collection.update_one({"uid": uid}, {"$unset": {"mal_refresh_lock_until": ""}})
+        collection.update_one(
+            {**selector, owner_field: owner},
+            {"$unset": {f"{provider}_refresh_lock_until": "", owner_field: ""}},
+        )
     except Exception:
         pass
 
@@ -129,19 +149,24 @@ def _usable_mal_token(user: dict | None) -> str | None:
     return user.get("mal_access_token")
 
 
-async def _wait_for_other_mal_refresh(uid: str, used_refresh_token: str) -> str | None:
-    """Another worker is refreshing: wait for its result instead of spending the same refresh token."""
-    deadline = time.monotonic() + _MAL_REFRESH_WAIT_SECONDS
+async def _wait_for_other_refresh(
+    uid: str,
+    provider: str,
+    changed: Callable[[dict], bool],
+    usable_token: Callable[[dict | None], str | None],
+) -> str | None:
+    """Wait for a refresh. Simkl must check its access token since its refresh token does not rotate."""
+    deadline = time.monotonic() + _REFRESH_WAIT_SECONDS
     while time.monotonic() < deadline:
         await asyncio.sleep(0.25)
         user = get_user(uid)
-        if not user or user.get("mal_token_expired"):
+        if not user or user.get(f"{provider}_token_expired"):
             return None
-        if user.get("mal_refresh_token") != used_refresh_token:
-            return user.get("mal_access_token")
-        if not user.get("mal_refresh_lock_until"):
+        if changed(user):
+            return usable_token(user)
+        if not user.get(f"{provider}_refresh_lock_until"):
             break
-    return _usable_mal_token(get_user(uid))
+    return usable_token(get_user(uid))
 
 
 async def get_or_refresh_mal_token(user_id: str, force: bool = False) -> str | None:
@@ -174,20 +199,44 @@ async def get_or_refresh_mal_token(user_id: str, force: bool = False) -> str | N
                 return user.get("mal_access_token")
 
             used_refresh_token = user["mal_refresh_token"]
-            if not _acquire_mal_refresh_lease(canonical_uid):
-                return await _wait_for_other_mal_refresh(canonical_uid, used_refresh_token)
+            owner = _acquire_refresh_lease(canonical_uid, "mal")
+            if owner is None:
+
+                def changed(latest: dict) -> bool:
+                    return latest.get("mal_refresh_token") != used_refresh_token
+
+                def usable_token(latest: dict | None) -> str | None:
+                    # A rotated token was just issued. Apply the expiry check to the old fallback token.
+                    if latest and not latest.get("mal_token_expired") and changed(latest):
+                        return latest.get("mal_access_token")
+                    return _usable_mal_token(latest)
+
+                return await _wait_for_other_refresh(
+                    canonical_uid,
+                    "mal",
+                    changed,
+                    usable_token,
+                )
 
             from app.api import mal as mal_api
 
+            expected = {}
             try:
                 # Re-read after taking the lease: another worker may have just finished
                 fresh = get_user(canonical_uid)
-                if fresh and fresh.get("mal_refresh_token") != used_refresh_token:
+                if not fresh:
+                    return None
+                if fresh.get("mal_refresh_token") != used_refresh_token:
                     return fresh.get("mal_access_token")
+                if fresh.get("mal_refresh_lock_owner") not in (None, owner):
+                    return _usable_mal_token(fresh)
+                expected = observed_user_fields(fresh, ("mal_access_token", "mal_refresh_token", "mal_refresh_lock_owner"))
+                if "_id" in fresh:
+                    expected["_id"] = fresh["_id"]
 
-                logging.info("Auto-refreshing MAL token for user %s (canonical %s)", user_id, canonical_uid)
+                logger.info("Auto-refreshing MAL token")
                 token_data = await mal_api.refresh_token(used_refresh_token)
-                update_user_fields(
+                saved = update_user_fields(
                     canonical_uid,
                     set_fields={
                         "mal_access_token": token_data["access_token"],
@@ -196,17 +245,21 @@ async def get_or_refresh_mal_token(user_id: str, force: bool = False) -> str | N
                         "mal_consecutive_auth_errors": 0,
                     },
                     unset_fields=["mal_token_expired", "mal_expired_at", "mal_last_auth_error_at"],
+                    expected=expected,
                 )
-                return token_data["access_token"]
+                return token_data["access_token"] if saved else _usable_mal_token(get_user(canonical_uid))
             except Exception as e:
                 # If someone else rotated the token meanwhile, theirs is valid: don't disconnect the user
                 latest = get_user(canonical_uid)
                 if latest and latest.get("mal_refresh_token") and latest.get("mal_refresh_token") != used_refresh_token:
-                    logging.info("MAL refresh for %s lost a race but another refresh succeeded; using it", canonical_uid)
+                    logger.info("MAL refresh lost a race but another refresh succeeded; using it")
                     return latest.get("mal_access_token")
-                logging.error("Failed to auto-refresh MAL token for user %s: %s", user_id, e)
-                # Mark as expired on refresh failure
-                update_user_fields(
+                logger.error("Failed to auto-refresh MAL token: %s", type(e).__name__)
+                if not isinstance(e, mal_api.MalTokenInvalidError):
+                    # Timeouts and MAL 5xx are temporary: keep the grant and use the current token while valid.
+                    return _usable_mal_token(latest)
+                # MAL rejected the refresh token: mark the connection expired.
+                if expected and update_user_fields(
                     canonical_uid,
                     set_fields={
                         "mal_enabled": False,
@@ -215,13 +268,14 @@ async def get_or_refresh_mal_token(user_id: str, force: bool = False) -> str | N
                         "mal_expired_at": time.time(),
                     },
                     unset_fields=["mal_last_auth_error_at"],
-                )
-                invalidate_user_watchlist_cache(canonical_uid)
+                    expected=expected,
+                ):
+                    invalidate_user_watchlist_cache(canonical_uid)
                 return None
             finally:
-                _release_mal_refresh_lease(canonical_uid)
+                _release_refresh_lease(canonical_uid, "mal", owner)
     except Exception as e:
-        logging.error("Error in get_or_refresh_mal_token: %s", e)
+        logger.error("Error in get_or_refresh_mal_token: %s", type(e).__name__)
         return None
 
 
@@ -236,9 +290,9 @@ def reset_mal_error_counter(user_id: str):
                 set_fields={"mal_consecutive_auth_errors": 0},
                 unset_fields=["mal_last_auth_error_at"],
             )
-            logging.info("Reset MAL auth error counter for user %s", user_id)
+            logger.info("Reset MAL auth error counter")
     except Exception as e:
-        logging.error("Failed to reset MAL error counter for user %s: %s", user_id, e)
+        logger.error("Failed to reset MAL error counter: %s", type(e).__name__)
 
 
 def handle_invalid_mal_token(user_id: str):
@@ -255,7 +309,7 @@ def handle_invalid_mal_token(user_id: str):
         forced_expiry = datetime.now(UTC).replace(tzinfo=None) - timedelta(seconds=1)
 
         if consecutive_errors >= 3:
-            logging.warning("MAL token failed 3 consecutive times. Automatically marking expired for user %s", user_id)
+            logger.warning("MAL token failed 3 consecutive times. Automatically marking expired")
             update_user_fields(
                 canonical_uid,
                 set_fields={
@@ -269,7 +323,7 @@ def handle_invalid_mal_token(user_id: str):
             )
             invalidate_user_watchlist_cache(canonical_uid)
         else:
-            logging.warning("MAL token invalid error (attempt %d/3) for user %s.", consecutive_errors, user_id)
+            logger.warning("MAL token invalid error (attempt %d/3).", consecutive_errors)
             update_user_fields(
                 canonical_uid,
                 set_fields={
@@ -279,7 +333,103 @@ def handle_invalid_mal_token(user_id: str):
                 },
             )
     except Exception as e:
-        logging.error("Failed to handle invalid MAL token: %s", e)
+        logger.error("Failed to handle invalid MAL token: %s", type(e).__name__)
+
+
+def _usable_simkl_token(user: dict | None) -> str | None:
+    if not user or user.get("simkl_token_expired"):
+        return None
+    token = user.get("simkl_access_token")
+    if token and simkl_version_for_token(token) == "v2":
+        expiry = user.get("simkl_expires_at")
+        if expiry is None or expiry <= datetime.now(UTC).replace(tzinfo=None):
+            return None
+    return token
+
+
+async def get_or_refresh_simkl_token(
+    user_id: str, force: bool = False, *, rejected_token: str | None = None
+) -> str | None:
+    from app.api import simkl as simkl_api
+
+    def usable(user: dict | None) -> str | None:
+        token = _usable_simkl_token(user)
+        return token if token != rejected_token else None
+
+    def needs_refresh(user: dict) -> bool:
+        token = user.get("simkl_access_token")
+        if not token or user.get("simkl_token_expired") or simkl_version_for_token(token) != "v2":
+            return False
+        expiry = user.get("simkl_expires_at")
+        return force or expiry is None or expiry <= datetime.now(UTC).replace(tzinfo=None) + timedelta(days=1)
+
+    user = get_user(user_id)
+    if not user or not needs_refresh(user):
+        return usable(user)
+
+    uid = str(user.get("uid") or user_id)
+    original = rejected_token or user["simkl_access_token"]
+
+    def changed(current: dict) -> bool:
+        return current.get("simkl_access_token") != original
+
+    async with _simkl_refresh_locks[uid]:
+        user = get_user(uid)
+        if not user or changed(user) or not needs_refresh(user) or not user.get("simkl_refresh_token"):
+            return usable(user)
+
+        try:
+            owner = _acquire_refresh_lease(uid, "simkl", fail_closed=True)
+        except Exception as error:
+            logger.warning("Simkl refresh lease unavailable: %s", type(error).__name__)
+            return usable(user)
+        if not owner:
+            return await _wait_for_other_refresh(uid, "simkl", changed, usable)
+
+        try:
+            user = get_user(uid)
+            if not user or changed(user) or not needs_refresh(user) or not user.get("simkl_refresh_token"):
+                return usable(user)
+
+            refresh_token = user["simkl_refresh_token"]
+            condition = {
+                "uid": uid,
+                "simkl_access_token": original,
+                "simkl_refresh_lock_owner": owner,
+            }
+            try:
+                async with asyncio.timeout(10):
+                    data = await simkl_api.refresh_access_token(refresh_token)
+                fields = simkl_api.v2_token_fields(data, refresh_token=refresh_token)
+            except simkl_api.SimklOAuthError as error:
+                if error.code != "invalid_grant":
+                    return usable(user)
+                result = users_collection.update_one(
+                    condition,
+                    {
+                        "$set": {
+                            "simkl_enabled": False,
+                            "simkl_token_expired": True,
+                            "simkl_expired_at": time.time(),
+                            "simkl_consecutive_auth_errors": 0,
+                        },
+                        "$unset": {"simkl_last_auth_error_at": ""},
+                    },
+                )
+                if result.matched_count:
+                    invalidate_user_watchlist_cache(uid)
+                    return None
+                return usable(get_user(uid))
+            except Exception as error:
+                logger.warning("Simkl refresh temporarily failed: %s", type(error).__name__)
+                return usable(user)
+
+            result = users_collection.update_one(condition, {"$set": fields})
+            if result.matched_count:
+                return fields["simkl_access_token"]
+            return usable(get_user(uid))
+        finally:
+            _release_refresh_lease(uid, "simkl", owner)
 
 
 def reset_simkl_error_counter(user_id: str):
@@ -293,12 +443,24 @@ def reset_simkl_error_counter(user_id: str):
                 set_fields={"simkl_consecutive_auth_errors": 0},
                 unset_fields=["simkl_last_auth_error_at"],
             )
-            logging.info("Reset Simkl auth error counter for user %s", user_id)
+            logger.info("Reset Simkl auth error counter")
     except Exception as e:
-        logging.error("Failed to reset Simkl error counter for user %s: %s", user_id, e)
+        logger.error("Failed to reset Simkl error counter: %s", type(e).__name__)
 
 
-def handle_invalid_simkl_token(user_id: str):
+def mark_simkl_reconnect(user_id: str, token: str, reason: str) -> None:
+    try:
+        user = get_user(user_id)
+        if user:
+            users_collection.update_one(
+                {"uid": str(user.get("uid") or user_id), "simkl_access_token": token},
+                {"$set": {"simkl_needs_reconnect": True, "simkl_reconnect_reason": reason}},
+            )
+    except Exception as error:
+        logger.warning("Could not mark Simkl reconnect: %s", type(error).__name__)
+
+
+def handle_invalid_simkl_token(user_id: str, *, expected_token: str | None = None):
     """Handles an invalid Simkl token (401/403). Tracks consecutive errors and
     marks expired after 3 failures.
     """
@@ -306,31 +468,155 @@ def handle_invalid_simkl_token(user_id: str):
         user = get_user(user_id)
         if not user or not user.get("simkl_access_token"):
             return
+        if expected_token is not None and user["simkl_access_token"] != expected_token:
+            return
 
         canonical_uid = str(user.get("uid") or user_id)
         consecutive_errors = user.get("simkl_consecutive_auth_errors", 0) + 1
 
         if consecutive_errors >= 3:
-            logging.warning("Simkl token failed 3 consecutive times. Automatically marking expired for user %s", user_id)
-            update_user_fields(
-                canonical_uid,
-                set_fields={
-                    "simkl_enabled": False,
-                    "simkl_consecutive_auth_errors": 0,
-                    "simkl_token_expired": True,
-                    "simkl_expired_at": time.time(),
-                },
-                unset_fields=["simkl_last_auth_error_at"],
-            )
+            logger.warning("Simkl token failed 3 consecutive times. Automatically marking expired")
+            fields = {
+                "simkl_enabled": False,
+                "simkl_consecutive_auth_errors": 0,
+                "simkl_token_expired": True,
+                "simkl_expired_at": time.time(),
+            }
+            if expected_token is None:
+                update_user_fields(canonical_uid, fields, unset_fields=["simkl_last_auth_error_at"])
+            else:
+                result = users_collection.update_one(
+                    {"uid": canonical_uid, "simkl_access_token": expected_token},
+                    {"$set": fields, "$unset": {"simkl_last_auth_error_at": ""}},
+                )
+                if not result.matched_count:
+                    return
             invalidate_user_watchlist_cache(canonical_uid)
         else:
-            logging.warning("Simkl token invalid error (attempt %d/3) for user %s.", consecutive_errors, user_id)
-            update_user_fields(
-                canonical_uid,
-                set_fields={
-                    "simkl_consecutive_auth_errors": consecutive_errors,
-                    "simkl_last_auth_error_at": time.time(),
-                },
-            )
+            logger.warning("Simkl token invalid error (attempt %d/3).", consecutive_errors)
+            fields = {
+                "simkl_consecutive_auth_errors": consecutive_errors,
+                "simkl_last_auth_error_at": time.time(),
+            }
+            if expected_token is None:
+                update_user_fields(canonical_uid, fields)
+            else:
+                users_collection.update_one(
+                    {"uid": canonical_uid, "simkl_access_token": expected_token},
+                    {"$set": fields},
+                )
     except Exception as e:
-        logging.error("Failed to handle invalid Simkl token: %s", e)
+        logger.error("Failed to handle invalid Simkl token: %s", type(e).__name__)
+
+
+async def get_or_refresh_kitsu_token(
+    user_id: str, force: bool = False, *, rejected_token: str | None = None,
+    link_id: str | None = None, rejected_revision: str | None = None,
+) -> dict | None:
+    """Return a usable grant snapshot for the current link."""
+    from app.api import kitsu as kitsu_api
+
+    from .kitsu_grants import (
+        claim_kitsu_lease,
+        get_kitsu_grant,
+        grant_selector,
+        grants,
+        invalidate_kitsu_cache,
+        owns_kitsu_lease,
+        release_kitsu_lease,
+        token_fields,
+    )
+
+    def current_grant() -> dict | None:
+        user = get_user(user_id)
+        if user and user.get("kitsu_enabled", True) and (link_id is None or user.get("kitsu_link_id") == link_id):
+            return get_kitsu_grant(user)
+        return None
+
+    def usable(grant: dict | None) -> dict | None:
+        if not grant or grant.get("token_expired") or grant["expires_at"] <= datetime.now(UTC).replace(tzinfo=None):
+            return None
+        if grant["access_token"] == rejected_token and (
+            rejected_revision is None or grant["revision"] == rejected_revision
+        ):
+            return None
+        return grant
+
+    original = current_grant()
+    if not original or original.get("token_expired"):
+        return None
+    uid, link_id = original["_id"], original["link_id"]
+    if force and rejected_token is not None and usable(original):
+        return original
+    if not force and original["expires_at"] > datetime.now(UTC).replace(tzinfo=None) + timedelta(days=3):
+        return usable(original)
+
+    collection = grants()
+    selector = grant_selector(original)
+    try:
+        owner = _acquire_refresh_lease(uid, "kitsu", fail_closed=True, collection=collection, selector=selector)
+    except Exception as error:
+        logger.warning("Kitsu refresh lease unavailable: %s", type(error).__name__)
+        return usable(original)
+
+    async def wait_for_refresh() -> dict | None:
+        deadline = time.monotonic() + _REFRESH_WAIT_SECONDS
+        while time.monotonic() < deadline:
+            latest = current_grant()
+            if not latest or latest.get("revision") != original["revision"] or not latest.get("kitsu_refresh_lock_owner"):
+                return usable(latest)
+            await asyncio.sleep(0.25)
+        return usable(current_grant())
+
+    if not owner:
+        return await wait_for_refresh()
+
+    condition = {**selector, "kitsu_refresh_lock_owner": owner}
+    digest = original["refresh_token_sha256"]
+    shared_lease = f"refresh:{digest}"
+    shared_owner = None
+    try:
+        current = current_grant()
+        if not current or current["revision"] != original["revision"]:
+            return usable(current)
+
+        # Doorkeeper can issue the same grant to multiple links and invalidates it on rotation.
+        # Serialize refresh by digest and advance each still-existing copy with its own CAS.
+        shared_owner = claim_kitsu_lease(shared_lease)
+        if not shared_owner:
+            return await wait_for_refresh()
+        siblings = list(collection.find(
+            {"_id": {"$ne": uid}, "refresh_token_sha256": digest, "token_expired": {"$ne": True}},
+            {"link_id": 1, "revision": 1},
+        ))
+        try:
+            async with asyncio.timeout(10):
+                data = await kitsu_api.refresh(original["refresh_token"])
+            fields = token_fields(kitsu_api.grant_fields(data, original["refresh_token"]))
+        except kitsu_api.KitsuOAuthError as error:
+            if error.code == "invalid_grant" and error.status in (400, 401):
+                expired = {"token_expired": True, "expired_at": time.time(), "consecutive_auth_errors": 0}
+                result = collection.update_one(condition, {"$set": expired, "$unset": {"last_auth_error_at": ""}})
+                if result.matched_count:
+                    invalidate_kitsu_cache(uid, link_id)
+                return usable(current_grant())
+            logger.warning("Kitsu refresh temporarily failed: %s", error.code)
+            return usable(current_grant())
+        except TimeoutError:
+            logger.warning("Kitsu refresh timed out")
+            return usable(current_grant())
+
+        if not owns_kitsu_lease(shared_lease, shared_owner):
+            return usable(current_grant())
+        result = collection.update_one(condition, {"$set": fields})
+        for sibling in siblings:
+            collection.update_one(
+                {**grant_selector(sibling), "token_expired": {"$ne": True}}, {"$set": fields},
+            )
+        if not result.matched_count:
+            logger.debug("Kitsu refresh ignored after grant changed")
+        return usable(current_grant())
+    finally:
+        if shared_owner:
+            release_kitsu_lease(shared_lease, shared_owner)
+        _release_refresh_lease(uid, "kitsu", owner, collection=collection, selector={"_id": uid, "link_id": link_id})

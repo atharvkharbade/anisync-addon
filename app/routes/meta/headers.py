@@ -1,11 +1,15 @@
 import asyncio
-from collections import defaultdict
-import logging
 import time
+from collections import defaultdict
+from collections.abc import Callable
 
+from app.lib.log import get_logger
 from app.services import db as db_service
 
 # In-memory per-user rate limiting for on-demand tracker queries
+logger = get_logger("meta")
+
+
 _meta_fallback_rate_limits: dict[str, list[float]] = defaultdict(list)
 _FALLBACK_RATE_LIMIT = 10  # Max 10 on-demand tracker queries per 60 seconds per user
 
@@ -31,6 +35,7 @@ def _format_status_header(status_info: dict) -> str | None:
     status_display_map = {
         "watching": "Watching",
         "current": "Watching",
+        "planned": "Plan to Watch",
         "completed": "Completed",
         "repeating": "Repeating",
         "planning": "Plan to Watch",
@@ -57,118 +62,301 @@ def _format_status_header(status_info: dict) -> str | None:
     return f"[{' • '.join(parts)}]"
 
 
-async def build_user_status_header(
+_MAL_HEAD_START_SECONDS = 0.4
+
+
+def _normalize_total_episodes(value) -> int | None:
+    try:
+        num = int(value)
+    except (TypeError, ValueError):
+        return None
+    return num if num > 0 else None
+
+
+async def _fetch_kitsu_entry(user: dict, kitsu_id: str) -> tuple[dict | None, bool]:
+    if not user.get("kitsu_link_id") or not user.get("kitsu_enabled", True):
+        return None, False
+    from app.api.kitsu import get_library_entry
+    from app.services.kitsu_user_auth import call_with_kitsu_token
+
+    try:
+        async with asyncio.timeout(2.5):
+            entry = await call_with_kitsu_token(
+                str(user["uid"]), lambda token: get_library_entry(token, str(user["kitsu_user_id"]), kitsu_id),
+                link_id=user["kitsu_link_id"], count_strikes=False,
+            )
+        if entry and entry.get("status"):
+            return entry, False
+        return None, False
+    except Exception as error:
+        logger.debug("On-demand Kitsu status lookup skipped: %s", type(error).__name__)
+        return None, True
+
+
+async def lookup_kitsu_status(
+    user: dict, kitsu_id: str, *, use_rate_limit: bool = True, on_failure: Callable[[], None] | None = None,
+) -> dict | None:
+    """Look up Kitsu progress live. `on_failure` runs when the answer is unknown (error or rate limit),
+    as opposed to the title simply not being on the user's list."""
+    if not user.get("kitsu_link_id") or not user.get("kitsu_enabled", True):
+        return None
+    if use_rate_limit and _is_rate_limited(str(user["uid"])):
+        if on_failure:
+            on_failure()
+        return None
+    from app.services.db.watchlist import kitsu_entry_status, save_kitsu_anime_status
+
+    entry, failed = await _fetch_kitsu_entry(user, kitsu_id)
+    if failed and on_failure:
+        on_failure()
+    if entry and save_kitsu_anime_status(user, kitsu_id, entry):
+        status_info = kitsu_entry_status(entry)
+        total_eps = _normalize_total_episodes(status_info.get("total_episodes"))
+        status_info["total_episodes"] = total_eps
+        if total_eps:
+            status_info["progress"] = min(int(status_info.get("progress") or 0), total_eps)
+        return status_info
+    return None
+
+
+async def resolve_user_status(
     user: dict | None,
     user_id: str,
     mal_id: str | None = None,
     anilist_id: str | None = None,
     simkl_id: str | None = None,
-) -> str | None:
+    kitsu_id: str | None = None,
+) -> tuple[str | None, dict | None, bool]:
     # 1. Check local caches (user_anime_status_cache + user_watchlist_cache)
-    status_info = db_service.get_user_anime_meta_status(user_id, mal_id=mal_id, anilist_id=anilist_id, simkl_id=simkl_id)
+    status_info = db_service.get_user_anime_meta_status(
+        user_id, mal_id=mal_id, anilist_id=anilist_id, simkl_id=simkl_id,
+        **({"kitsu_id": kitsu_id} if kitsu_id else {}),
+    )
     if status_info:
-        return _format_status_header(status_info)
+        normalized = {**status_info, "total_episodes": _normalize_total_episodes(status_info.get("total_episodes"))}
+        return _format_status_header(normalized), normalized, False
 
-    # 2. If not in cache, perform on-demand tracker lookup (MAL > AniList)
+    # 2. If not in cache, perform on-demand tracker lookups in MAL > AniList > Kitsu priority
     if not user and user_id:
         from app.services.db.users import get_user
         user = get_user(user_id)
 
     if not user:
-        return None
+        return None, None, False
 
     canonical_uid = str(user.get("uid") or user_id)
-    if _is_rate_limited(canonical_uid):
-        return None
 
-    # --- MAL Check ---
-    if mal_id and user.get("mal_enabled", True) and user.get("mal_access_token"):
+    mal_eligible = bool(mal_id and user.get("mal_enabled", True) and user.get("mal_access_token"))
+    al_eligible = False
+    if anilist_id and user.get("anilist_enabled", True) and user.get("anilist_token") and user.get("anilist_id"):
+        from app.services.db import is_anilist_in_cooldown
+
+        al_eligible = not is_anilist_in_cooldown(user)
+    kitsu_eligible = bool(kitsu_id and user.get("kitsu_link_id") and user.get("kitsu_enabled", True))
+
+    ordered_names = [
+        name
+        for name, eligible in (("mal", mal_eligible), ("anilist", al_eligible), ("kitsu", kitsu_eligible))
+        if eligible
+    ]
+    if not ordered_names:
+        return None, None, False
+
+    if _is_rate_limited(canonical_uid):
+        # Unknown, not "not on the list": report it so the response isn't cached for a day.
+        return None, None, True
+
+    async def _lookup_mal() -> tuple[dict | None, bool]:
         try:
             from app.api import mal as mal_api
             from app.api.mal import MalTokenInvalidError
             from app.services.db import get_or_refresh_mal_token, handle_invalid_mal_token, reset_mal_error_counter
 
             mal_token = await get_or_refresh_mal_token(canonical_uid)
-            if mal_token:
-                mal_details = await asyncio.wait_for(mal_api.get_anime_details(mal_token, str(mal_id)), timeout=2.5)
-                reset_mal_error_counter(canonical_uid)
-                my_status = mal_details.get("my_list_status")
-                if my_status and my_status.get("status"):
-                    st = my_status.get("status")
-                    prog = my_status.get("num_episodes_watched") or 0
-                    sc = my_status.get("score") or 0
-                    total = mal_details.get("num_episodes") or 0
-                    db_service.save_user_anime_meta_status(
-                        canonical_uid,
-                        status=st,
-                        progress=prog,
-                        total_episodes=total,
-                        score=sc,
-                        mal_id=mal_id,
-                        anilist_id=anilist_id,
-                        simkl_id=simkl_id,
-                        tracker="mal",
-                    )
-                    return _format_status_header({"status": st, "progress": prog, "total_episodes": total, "score": sc})
+            if not mal_token:
+                return None, False
+            mal_details = await asyncio.wait_for(mal_api.get_anime_details(mal_token, str(mal_id)), timeout=2.5)
+            reset_mal_error_counter(canonical_uid)
+            my_status = mal_details.get("my_list_status")
+            if my_status and my_status.get("status"):
+                return {
+                    "tracker": "mal",
+                    "status": my_status.get("status"),
+                    "progress": my_status.get("num_episodes_watched") or 0,
+                    "total_episodes": mal_details.get("num_episodes") or 0,
+                    "score": my_status.get("score") or 0,
+                }, False
+            return None, False
         except MalTokenInvalidError as e:
-            logging.warning("MAL token invalid during on-demand lookup for user %s: %s", canonical_uid, e)
+            logger.warning("MAL token invalid during on-demand lookup: %s", type(e).__name__)
             handle_invalid_mal_token(canonical_uid)
+            return None, True
         except Exception as e:
-            logging.debug("On-demand MAL status lookup skipped for user %s, anime %s: %s", user_id, mal_id, e)
+            logger.debug("On-demand MAL status lookup skipped for anime %s: %s", mal_id, type(e).__name__)
+            return None, True
 
-    # --- AniList Check ---
-    if anilist_id and user.get("anilist_enabled", True) and user.get("anilist_token"):
+    async def _lookup_anilist() -> tuple[dict | None, bool]:
         try:
             from app.api import anilist as anilist_api
             from app.api.anilist import AnilistTokenInvalidError
-            from app.services.db import handle_invalid_anilist_token, is_anilist_in_cooldown, reset_anilist_error_counter
+            from app.services.db import handle_invalid_anilist_token, reset_anilist_error_counter
 
-            if not is_anilist_in_cooldown(user):
-                al_uid = user.get("anilist_id")
-                if al_uid:
-                    query = """
-                    query ($userId: Int, $mediaId: Int) {
-                      MediaList(userId: $userId, mediaId: $mediaId) {
-                        status
-                        progress
-                        score
-                        media {
-                          episodes
-                        }
-                      }
-                    }
-                    """
-                    data = await asyncio.wait_for(
-                        anilist_api._gql(user["anilist_token"], query, {"userId": int(al_uid), "mediaId": int(anilist_id)}),
-                        timeout=2.5,
-                    )
-                    reset_anilist_error_counter(canonical_uid)
-                    entry = (data.get("data") or {}).get("MediaList")
-                    if entry and entry.get("status"):
-                        st = entry.get("status")
-                        prog = entry.get("progress") or 0
-                        raw_sc = entry.get("score") or 0
-                        sc = round(raw_sc / 10.0, 1) if raw_sc > 10 else raw_sc
-                        total = (entry.get("media") or {}).get("episodes") or 0
-                        db_service.save_user_anime_meta_status(
-                            canonical_uid,
-                            status=st,
-                            progress=prog,
-                            total_episodes=total,
-                            score=sc,
-                            mal_id=mal_id,
-                            anilist_id=anilist_id,
-                            simkl_id=simkl_id,
-                            tracker="anilist",
-                        )
-                        return _format_status_header({"status": st, "progress": prog, "total_episodes": total, "score": sc})
+            al_uid = user.get("anilist_id")
+            if not al_uid:
+                return None, False
+            query = """
+            query ($userId: Int, $mediaId: Int) {
+              MediaList(userId: $userId, mediaId: $mediaId) {
+                status
+                progress
+                score
+                media {
+                  episodes
+                }
+              }
+            }
+            """
+            data = await asyncio.wait_for(
+                anilist_api._gql(user["anilist_token"], query, {"userId": int(al_uid), "mediaId": int(anilist_id)}),
+                timeout=2.5,
+            )
+            reset_anilist_error_counter(canonical_uid)
+            entry = (data.get("data") or {}).get("MediaList")
+            if entry and entry.get("status"):
+                raw_sc = entry.get("score") or 0
+                sc = round(raw_sc / 10.0, 1) if raw_sc > 10 else raw_sc
+                return {
+                    "tracker": "anilist",
+                    "status": entry.get("status"),
+                    "progress": entry.get("progress") or 0,
+                    "total_episodes": (entry.get("media") or {}).get("episodes") or 0,
+                    "score": sc,
+                }, False
+            return None, False
         except AnilistTokenInvalidError as e:
-            logging.warning("AniList token invalid during on-demand lookup for user %s: %s", canonical_uid, e)
+            logger.warning("AniList token invalid during on-demand lookup: %s", type(e).__name__)
             handle_invalid_anilist_token(canonical_uid)
+            return None, True
         except Exception as e:
-            logging.debug("On-demand AniList status lookup skipped for user %s, anime %s: %s", user_id, anilist_id, e)
+            logger.debug("On-demand AniList status lookup skipped for anime %s: %s", anilist_id, type(e).__name__)
+            return None, True
 
-    return None
+    async def _lookup_kitsu() -> tuple[dict | None, bool]:
+        entry, failed = await _fetch_kitsu_entry(user, kitsu_id)
+        if not entry:
+            return None, failed
+        from app.services.db.watchlist import kitsu_entry_status
+
+        return {**kitsu_entry_status(entry), "_raw_entry": entry}, False
+
+    lookup_fns = {"mal": _lookup_mal, "anilist": _lookup_anilist, "kitsu": _lookup_kitsu}
+    tasks: dict[str, asyncio.Task] = {}
+    task_to_name: dict[asyncio.Task, str] = {}
+    results: dict[str, tuple[dict | None, bool]] = {}
+
+    def _start(name: str) -> asyncio.Task:
+        t = asyncio.create_task(lookup_fns[name]())
+        tasks[name] = t
+        task_to_name[t] = name
+        return t
+
+    def _consume(task: asyncio.Task) -> None:
+        name = task_to_name[task]
+        if task.cancelled():
+            results[name] = (None, False)
+            return
+        exc = task.exception()
+        if exc is not None:
+            logger.debug("On-demand %s status lookup failed: %s", name, type(exc).__name__)
+            results[name] = (None, True)
+            return
+        results[name] = task.result()
+
+    def _decided() -> tuple[bool, dict | None]:
+        for name in ordered_names:
+            if name not in results:
+                return False, None
+            cand, _ = results[name]
+            if cand is not None:
+                return True, cand
+        return True, None
+
+    chosen: dict | None = None
+    try:
+        decided = False
+        pending: set[asyncio.Task] = set()
+        if mal_eligible:
+            mal_task = _start("mal")
+            done, pending = await asyncio.wait({mal_task}, timeout=_MAL_HEAD_START_SECONDS)
+            for t in done:
+                _consume(t)
+            decided, chosen = _decided()
+
+        if not decided:
+            for name in ("anilist", "kitsu"):
+                if name in ordered_names and name not in tasks:
+                    pending.add(_start(name))
+
+            while pending and not decided:
+                done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+                for t in done:
+                    _consume(t)
+                decided, chosen = _decided()
+    finally:
+        to_cancel = [t for t in tasks.values() if not t.done()]
+        for t in to_cancel:
+            t.cancel()
+        if to_cancel:
+            await asyncio.gather(*to_cancel, return_exceptions=True)
+
+    any_failed = any(err for _, err in results.values())
+    if not chosen:
+        return None, None, any_failed
+
+    if chosen["tracker"] == "kitsu":
+        from app.services.db.watchlist import save_kitsu_anime_status
+
+        if not save_kitsu_anime_status(user, kitsu_id, chosen["_raw_entry"]):
+            return None, None, any_failed
+    else:
+        db_service.save_user_anime_meta_status(
+            canonical_uid,
+            status=chosen["status"],
+            progress=chosen["progress"],
+            total_episodes=chosen["total_episodes"],
+            score=chosen["score"],
+            mal_id=mal_id,
+            anilist_id=anilist_id,
+            simkl_id=simkl_id,
+            tracker=chosen["tracker"],
+        )
+
+    total_eps = _normalize_total_episodes(chosen.get("total_episodes"))
+    prog = int(chosen.get("progress") or 0)
+    if total_eps and total_eps > 0:
+        prog = min(prog, total_eps)
+    chosen_status = {
+        "status": chosen["status"],
+        "progress": prog,
+        "total_episodes": total_eps,
+        "score": chosen.get("score") or 0,
+        "tracker": chosen["tracker"],
+    }
+    return _format_status_header(chosen_status), chosen_status, any_failed
+
+
+async def build_user_status_header(
+    user: dict | None,
+    user_id: str,
+    mal_id: str | None = None,
+    anilist_id: str | None = None,
+    simkl_id: str | None = None,
+    kitsu_id: str | None = None,
+) -> str | None:
+    header, _, _ = await resolve_user_status(
+        user, user_id, mal_id=mal_id, anilist_id=anilist_id, simkl_id=simkl_id, kitsu_id=kitsu_id,
+    )
+    return header
 
 
 def build_next_airing_header(anilist_data: dict | None = None, mal_data: dict | None = None) -> str | None:
@@ -209,31 +397,33 @@ def build_filler_arc_header(
     anizp_data: dict | None,
     watched_progress: int = 0,
     mal_id: str | None = None,
+    *,
+    afl_types: dict[int, str] | None = None,
 ) -> str | None:
-    filler_eps_set = set()
+    if afl_types is not None:
+        filler_eps_set = {number for number, kind in afl_types.items() if kind == "filler"}
+    else:
+        filler_eps_set = set()
+        if mal_id:
+            try:
+                from app.services.db import jikan_cache_collection
 
-    # 1. Check Jikan MongoDB cache first (primary authority for episode filler tags)
-    if mal_id:
-        try:
-            from app.services.db import jikan_cache_collection
+                docs = jikan_cache_collection.find({"mal_id": str(mal_id), "filler": True}, {"episode": 1})
+                for doc in docs:
+                    ep = doc.get("episode")
+                    if isinstance(ep, int):
+                        filler_eps_set.add(ep)
+            except Exception as e:
+                logger.debug("Could not query jikan_cache for filler arc header: %s", type(e).__name__)
 
-            docs = jikan_cache_collection.find({"mal_id": str(mal_id), "filler": True}, {"episode": 1})
-            for doc in docs:
-                ep = doc.get("episode")
-                if isinstance(ep, int):
-                    filler_eps_set.add(ep)
-        except Exception as e:
-            logging.debug("Could not query jikan_cache for filler arc header: %s", e)
-
-    # 2. Check AniZip episodes if any provided
-    if anizp_data:
-        episodes = anizp_data.get("episodes") or {}
-        for ep_key, ep_info in episodes.items():
-            if isinstance(ep_info, dict) and (ep_info.get("isFiller") is True or ep_info.get("filler") is True):
-                try:
-                    filler_eps_set.add(int(ep_key))
-                except ValueError:
-                    pass
+        if anizp_data:
+            episodes = anizp_data.get("episodes") or {}
+            for ep_key, ep_info in episodes.items():
+                if isinstance(ep_info, dict) and (ep_info.get("isFiller") is True or ep_info.get("filler") is True):
+                    try:
+                        filler_eps_set.add(int(ep_key))
+                    except ValueError:
+                        pass
 
     if not filler_eps_set:
         return None
@@ -300,6 +490,15 @@ def build_expired_trackers_notice(user: dict | None) -> str | None:
         ("MyAnimeList", "mal_token_expired", "mal_expired_at"),
         ("Simkl", "simkl_token_expired", "simkl_expired_at"),
     ]
+
+    if user.get("kitsu_link_id"):
+        from app.services.db.kitsu_grants import get_kitsu_grant
+
+        grant = get_kitsu_grant(user, {"token_expired": 1, "expired_at": 1})
+        if grant and grant.get("token_expired"):
+            expired_at = grant.get("expired_at")
+            if expired_at is None or (now - float(expired_at)) <= grace_period:
+                expired_names.append("Kitsu")
 
     for name, flag_key, timestamp_key in trackers:
         if user.get(flag_key):

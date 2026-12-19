@@ -1,23 +1,29 @@
 import datetime
-import logging
 import time
 import urllib.parse
 
 from quart import request
 
+from app.api.simkl import normalize_simkl_status
+from app.lib.catalog_defaults import new_episode_badge_enabled
+from app.lib.log import get_logger
 from app.routes.catalog.formatting import (
+    POSTER_PATH_SEGMENT,
     format_catalog_metas_async,
     get_simkl_display_title,
     parse_iso_timestamp,
 )
 from app.routes.catalog.sorting import (
     apply_catalog_dub_filter,
+    prefilter_dubbed_entries,
     extract_item_metadata_fields,
     get_catalog_sorting,
     is_catalog_shuffle_enabled,
     resolve_title_lang,
+    shuffle_catalog_items,
     sort_watchlist_items,
 )
+from app.routes.catalog.watchlist.combined.merger import get_simkl_ids
 from app.routes.utils import respond_with
 from config import Config
 
@@ -27,13 +33,16 @@ from .common import (
     schedule_watchlist_kitsu_resolution,
 )
 
+logger = get_logger("catalog")
+
 
 async def handle_simkl_catalog(user, user_id, catalog_type, catalog_id, filters, extras=""):
     if not user.get("simkl_access_token") or not user.get("simkl_enabled", True) or user.get("simkl_token_expired"):
         return await respond_with({"metas": []})
 
-    simkl_status = catalog_id.split("simkl_")[1]
+    simkl_status = normalize_simkl_status(catalog_id.split("simkl_")[1])
     metas = []
+    dub_prefiltered = False
     title_lang = user.get("title_language", "english")
 
     try:
@@ -48,6 +57,20 @@ async def handle_simkl_catalog(user, user_id, catalog_type, catalog_id, filters,
 
     try:
         data_items = await get_cached_simkl_user_anime_list(user_id, user["simkl_access_token"], simkl_status)
+
+        def simkl_dub_ref(item):
+            ids = get_simkl_ids(item)
+            # The card resolves Simkl -> Kitsu first; raw Kitsu/AniList ids are only a fallback.
+            ref = {"mal_id": ids.get("mal"), "simkl_id": ids.get("simkl")}
+            for prefix in ("kitsu", "anilist"):
+                if str(ids.get(prefix) or "").isdigit():
+                    ref["fallback_id"] = f"{prefix}:{ids[prefix]}"
+                    break
+            return ref
+
+        data_items, dub_prefiltered = await prefilter_dubbed_entries(
+            data_items, user, catalog_id, simkl_dub_ref, prefer=("simkl",),
+        )
 
         current_time = int(time.time())
 
@@ -67,7 +90,7 @@ async def handle_simkl_catalog(user, user_id, catalog_type, catalog_id, filters,
 
         # Fetch AniList next-airing-episode data in bulk ONLY for airing shows
         bulk_details = {}
-        enable_new_ep_badge = user.get("enable_new_episodes_badge", user.get("sort_by_new_episodes", True))
+        enable_new_ep_badge = new_episode_badge_enabled(user)
         sort_by_new_ep = user.get("sort_by_new_episodes", False)
         needs_bulk = (simkl_status in ["watching", "plantowatch"] and data_items) and (
             (enable_new_ep_badge or sort_by_new_ep) or (custom_sort_enabled and sort_by in ["airing_date", "score"])
@@ -145,7 +168,7 @@ async def handle_simkl_catalog(user, user_id, catalog_type, catalog_id, filters,
                     d = end_date.get("day") or 1
                     if y:
                         try:
-                            dt = datetime.datetime(y, m, d, tzinfo=datetime.timezone.utc)
+                            dt = datetime.datetime(y, m, d, tzinfo=datetime.UTC)
                             end_ts = int(dt.timestamp())
                             if (current_time - end_ts) <= (604800 + 86400) and progress < total_eps:
                                 recently_finished = True
@@ -168,7 +191,7 @@ async def handle_simkl_catalog(user, user_id, catalog_type, catalog_id, filters,
                     d = start_date.get("day") or 1
                     if y:
                         try:
-                            dt = datetime.datetime(y, m, d, tzinfo=datetime.timezone.utc)
+                            dt = datetime.datetime(y, m, d, tzinfo=datetime.UTC)
                             rel_ts = int(dt.timestamp())
                             if 0 <= (current_time - rel_ts) <= (604800 + 86400):
                                 recently_finished = True
@@ -187,7 +210,7 @@ async def handle_simkl_catalog(user, user_id, catalog_type, catalog_id, filters,
                                 y = parts[0]
                                 m = parts[1] if len(parts) > 1 else 1
                                 d = parts[2] if len(parts) > 2 else 1
-                                dt = datetime.datetime(y, m, d, tzinfo=datetime.timezone.utc)
+                                dt = datetime.datetime(y, m, d, tzinfo=datetime.UTC)
                                 rel_ts = int(dt.timestamp())
                                 if 0 <= (current_time - rel_ts) <= (604800 + 86400):
                                     recently_finished = True
@@ -210,10 +233,9 @@ async def handle_simkl_catalog(user, user_id, catalog_type, catalog_id, filters,
             return is_new_ep, has_unwatched, latest_aired_at, latest_aired_num
 
         if is_catalog_shuffle_enabled(user, catalog_id):
-            import random
-
-            data_items = list(data_items)
-            random.shuffle(data_items)
+            data_items = shuffle_catalog_items(
+                data_items, user_id, catalog_id, lambda item: get_simkl_ids(item).get("simkl"),
+            )
             paged_data_items = data_items[offset : offset + page_limit]
         elif custom_sort_enabled and sort_by != "default":
             sorted_data_items = sort_watchlist_items(
@@ -260,7 +282,7 @@ async def handle_simkl_catalog(user, user_id, catalog_type, catalog_id, filters,
                         d = end_date.get("day") or 1
                         if y:
                             try:
-                                dt = datetime.datetime(y, m, d, tzinfo=datetime.timezone.utc)
+                                dt = datetime.datetime(y, m, d, tzinfo=datetime.UTC)
                                 end_ts = int(dt.timestamp())
                                 if (current_time - end_ts) <= (604800 + 86400) and progress < total_eps:
                                     recently_finished = True
@@ -396,7 +418,7 @@ async def handle_simkl_catalog(user, user_id, catalog_type, catalog_id, filters,
                     encoded_url = urllib.parse.quote_plus(poster)
                     badge_style = user.get("badge_style", "modern")
                     badge_type = "movie" if is_movie else "episode"
-                    poster = f"{Config.PROTOCOL}://{Config.REDIRECT_URL}/{user_id}/poster/simkl_{simkl_id}_s_22.jpg?url={encoded_url}&badge=new&badge_type={badge_type}&tracker=simkl&style={badge_style}&v=hd_poster_v1"
+                    poster = f"{Config.PROTOCOL}://{Config.REDIRECT_URL}/{POSTER_PATH_SEGMENT}/poster/simkl_{simkl_id}_s_22.jpg?url={encoded_url}&badge=new&badge_type={badge_type}&tracker=simkl&style={badge_style}&v=hd_poster_v3"
 
                 kitsu_id = kitsu_mappings.get(f"simkl:{simkl_id}")
                 stremio_id = f"kitsu:{kitsu_id}" if kitsu_id else f"simkl:{simkl_id}"
@@ -446,12 +468,13 @@ async def handle_simkl_catalog(user, user_id, catalog_type, catalog_id, filters,
                     }
                 )
             except Exception as item_err:
-                logging.warning("Skipping malformed simkl item in status %s: %s", simkl_status, item_err)
+                logger.debug("Skipping malformed simkl item in status %s: %s", simkl_status, type(item_err).__name__)
                 continue
     except Exception as e:
-        logging.error("Simkl catalog load failed for status %s: %s", simkl_status, e)
+        logger.warning("Simkl catalog load failed for status %s: %s", simkl_status, type(e).__name__)
 
-    metas = await apply_catalog_dub_filter(metas, user, catalog_id)
+    if not dub_prefiltered:
+        metas = await apply_catalog_dub_filter(metas, user, catalog_id)
 
     formatted_metas = await format_catalog_metas_async(metas, user, catalog_type, catalog_id)
     return await respond_with(

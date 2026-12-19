@@ -10,6 +10,8 @@ select = [
     "I",   # isort (import sorting)
     "UP",  # pyupgrade
     "B",   # flake8-bugbear
+    "G",   # flake8-logging-format
+    "LOG", # flake8-logging
     "C4",  # flake8-comprehensions
 ]
 ignore = [

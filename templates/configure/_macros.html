@@ -1,0 +1,45 @@
+{% macro setting_select(id, label, current, options, posted=true) -%}
+<select class="form-select as-select mb-2" id="{{ id }}"{% if posted %} name="{{ id }}"{% endif %} aria-label="{{ label }}">
+    {% if current not in options | map(attribute=0) | list %}
+    <option value="{{ current }}" selected hidden>{{ current }}</option>
+    {% endif %}
+    {% for value, title in options %}
+    <option value="{{ value }}"{% if value == current %} selected{% endif %}>{{ title }}</option>
+    {% endfor %}
+</select>
+{%- endmacro %}
+
+{% macro preference_switch(id, title, help, checked, note=none) -%}
+<div class="as-row form-check form-switch">
+    <label for="{{ id }}" class="form-check-label">
+        <strong>{{ title }}</strong>
+        {% if help %}<span class="as-row-help d-block">{{ help }}</span>{% endif %}
+        {% if note %}<span class="as-row-help d-block mt-1">{{ note }}</span>{% endif %}
+    </label>
+    <input class="form-check-input as-switch" type="checkbox" role="switch" id="{{ id }}"{% if checked %} checked{% endif %}>
+</div>
+{%- endmacro %}
+
+{# One setting per row: title and help on the left, a compact control on the right.
+   Stacks under the title when the card is narrow (container query in configure.css). #}
+{% macro select_row(id, title, help, current, options, posted=true, note=none) -%}
+<div class="as-row as-field-row">
+    <label for="{{ id }}" class="as-field-label">
+        <strong>{{ title }}</strong>
+        {% if help %}<span class="as-row-help d-block">{{ help }}</span>{% endif %}
+        {% if note %}<span class="as-row-help as-field-note d-block">{{ note }}</span>{% endif %}
+    </label>
+    <div class="as-field-control">{{ setting_select(id, title, current, options, posted) }}</div>
+</div>
+{%- endmacro %}
+
+{% macro field_row(id, title, help, note=none, row_class='') -%}
+<div class="as-row as-field-row{% if row_class %} {{ row_class }}{% endif %}">
+    <label for="{{ id }}" class="as-field-label">
+        <strong>{{ title }}</strong>
+        {% if help %}<span class="as-row-help d-block">{{ help }}</span>{% endif %}
+        {% if note %}<span class="as-row-help as-field-note d-block">{{ note }}</span>{% endif %}
+    </label>
+    <div class="as-field-control">{{ caller() }}</div>
+</div>
+{%- endmacro %}

@@ -1,11 +1,15 @@
-import logging
 from datetime import UTC, datetime, timedelta
 
 import httpx
+from pymongo.errors import DuplicateKeyError
 
+from app.lib.log import get_logger
 from app.services.db import db
 
 from .constants import FRIBB_API
+
+logger = get_logger("idmap")
+_SCHEMA_VERSION = 3
 
 
 def clean_id(val) -> str | None:
@@ -28,6 +32,15 @@ def clean_id(val) -> str | None:
     return val.strip("'\" ")
 
 
+def _fribb_is_current() -> bool:
+    meta = db.fribb_meta.find_one({"key": "last_updated"})
+    return bool(
+        meta
+        and meta.get("schema_version") == _SCHEMA_VERSION
+        and datetime.now(UTC).replace(tzinfo=None) - meta["timestamp"] < timedelta(hours=24)
+    )
+
+
 async def ensure_fribb_mappings(client: httpx.AsyncClient):
     """
     Ensures that the fribb_mappings collection has been populated and updated
@@ -35,11 +48,10 @@ async def ensure_fribb_mappings(client: httpx.AsyncClient):
     """
     now = datetime.now(UTC).replace(tzinfo=None)
     try:
-        meta = db.fribb_meta.find_one({"key": "last_updated"})
-        if meta and (now - meta["timestamp"]) < timedelta(hours=24):
+        if _fribb_is_current():
             return
     except Exception as e:
-        logging.error("Failed to query Fribb metadata: %s", e)
+        logger.error("Failed to query Fribb metadata: %s", type(e).__name__)
 
     # Acquire distributed lock in MongoDB to prevent multi-worker races
     try:
@@ -61,16 +73,16 @@ async def ensure_fribb_mappings(client: httpx.AsyncClient):
                             break
                     if db.fribb_mappings.count_documents({}) > 0:
                         return
-                logging.info("Another worker is currently rebuilding Fribb mappings. Skipping.")
+                logger.info("Another worker is currently rebuilding Fribb mappings. Skipping.")
                 return
             else:
-                logging.warning("Stale Fribb rebuild lock detected. Removing it.")
-                db.fribb_meta.delete_one({"key": "rebuild_lock"})
+                logger.warning("Stale Fribb rebuild lock detected. Removing it.")
+                db.fribb_meta.delete_one({"_id": lock["_id"], "locked_at": locked_at})
 
         # Atomically acquire rebuild lock
         res = db.fribb_meta.find_one_and_update(
             {"key": "rebuild_lock"},
-            {"$setOnInsert": {"key": "rebuild_lock", "locked_at": now}},
+            {"$setOnInsert": {"_id": "rebuild_lock", "key": "rebuild_lock", "locked_at": now}},
             upsert=True,
             return_document=False,
         )
@@ -86,79 +98,95 @@ async def ensure_fribb_mappings(client: httpx.AsyncClient):
                         break
                 if db.fribb_mappings.count_documents({}) > 0:
                     return
-            logging.info("Another worker acquired the Fribb rebuild lock. Skipping.")
+            logger.info("Another worker acquired the Fribb rebuild lock. Skipping.")
             return
+    except DuplicateKeyError:
+        logger.info("Another worker acquired the Fribb rebuild lock. Skipping.")
+        return
     except Exception as e:
-        logging.error("Failed to acquire Fribb rebuild lock: %s", e)
+        logger.error("Failed to acquire Fribb rebuild lock: %s", type(e).__name__)
         return
 
     try:
         # Recheck last_updated after acquiring lock
         try:
-            meta = db.fribb_meta.find_one({"key": "last_updated"})
-            if meta and (datetime.now(UTC).replace(tzinfo=None) - meta["timestamp"]) < timedelta(hours=24):
+            if _fribb_is_current():
                 return
         except Exception:
             pass
 
-        logging.info("Updating local Fribb mappings database cache...")
+        logger.info("Updating local Fribb mappings database cache...")
         try:
             resp = await client.get(FRIBB_API, timeout=15)
             resp.raise_for_status()
-            entries = resp.json()
 
-            docs = []
+            def rebuild() -> None:
+                # Parsing, the bulk insert, index builds and the rename run on a worker thread so the
+                # event loop keeps serving requests during the rebuild.
+                entries = resp.json()
+                docs = []
 
-            for entry in entries:
-                kitsu_id = entry.get("kitsu_id")
-                if kitsu_id is not None:
-                    mal_id = entry.get("mal_id")
-                    anilist_id = entry.get("anilist_id")
-                    simkl_id = entry.get("simkl_id")
-                    imdb_id = entry.get("imdb_id")
-                    tvdb_id = entry.get("tvdb_id")
+                for entry in entries:
+                    kitsu_id = entry.get("kitsu_id")
+                    if kitsu_id is not None:
+                        mal_id = entry.get("mal_id")
+                        anilist_id = entry.get("anilist_id")
+                        simkl_id = entry.get("simkl_id")
+                        imdb_id = entry.get("imdb_id")
+                        tvdb_id = entry.get("tvdb_id")
 
-                    tmdb_id = None
-                    tmdb_obj = entry.get("themoviedb_id")
-                    if tmdb_obj:
-                        if isinstance(tmdb_obj, dict):
-                            tmdb_id = tmdb_obj.get("tv") or tmdb_obj.get("movie")
-                        else:
-                            tmdb_id = tmdb_obj
+                        tmdb_obj = entry.get("themoviedb_id")
+                        tmdb_tv_id = clean_id(tmdb_obj.get("tv")) if isinstance(tmdb_obj, dict) else None
+                        tmdb_movie_id = clean_id(tmdb_obj.get("movie")) if isinstance(tmdb_obj, dict) else None
+                        tmdb_id = tmdb_tv_id or tmdb_movie_id if isinstance(tmdb_obj, dict) else clean_id(tmdb_obj)
 
-                    docs.append(
-                        {
+                        doc = {
                             "kitsu_id": int(kitsu_id),
                             "mal_id": str(mal_id) if mal_id is not None else None,
                             "anilist_id": str(anilist_id) if anilist_id is not None else None,
                             "simkl_id": str(simkl_id) if simkl_id is not None else None,
                             "imdb_id": clean_id(imdb_id),
-                            "tmdb_id": clean_id(tmdb_id),
+                            "tmdb_id": tmdb_id,
+                            "tmdb_tv_id": tmdb_tv_id,
+                            "tmdb_movie_id": tmdb_movie_id,
                             "tvdb_id": clean_id(tvdb_id),
                         }
+                        season = entry.get("season")
+                        tvdb_season = season.get("tvdb") if isinstance(season, dict) else None
+                        if type(tvdb_season) is int and tvdb_season > 0:
+                            doc["tvdb_season"] = tvdb_season
+                        docs.append(doc)
+
+                if docs:
+                    temp_coll = db.get_collection("fribb_mappings_temp")
+                    temp_coll.drop()
+                    temp_coll.insert_many(docs)
+                    temp_coll.create_index("kitsu_id")
+                    temp_coll.create_index("mal_id")
+                    temp_coll.create_index("anilist_id")
+                    temp_coll.create_index("simkl_id")
+                    temp_coll.create_index("imdb_id")
+                    temp_coll.create_index("tmdb_id")
+                    temp_coll.create_index("tmdb_tv_id")
+                    temp_coll.create_index("tmdb_movie_id")
+
+                    # Swap collections atomically
+                    temp_coll.rename("fribb_mappings", dropTarget=True)
+
+                    db.fribb_meta.update_one(
+                        {"key": "last_updated"},
+                        {"$set": {"timestamp": datetime.now(UTC).replace(tzinfo=None), "schema_version": _SCHEMA_VERSION}},
+                        upsert=True,
                     )
+                    logger.info("Successfully updated Fribb mappings with %d entries.", len(docs))
 
-            if docs:
-                temp_coll = db.get_collection("fribb_mappings_temp")
-                temp_coll.drop()
-                temp_coll.insert_many(docs)
-                temp_coll.create_index("kitsu_id")
-                temp_coll.create_index("mal_id")
-                temp_coll.create_index("anilist_id")
-                temp_coll.create_index("simkl_id")
-                temp_coll.create_index("imdb_id")
+            import asyncio
 
-                # Swap collections atomically
-                temp_coll.rename("fribb_mappings", dropTarget=True)
-
-                db.fribb_meta.update_one(
-                    {"key": "last_updated"}, {"$set": {"timestamp": datetime.now(UTC).replace(tzinfo=None)}}, upsert=True
-                )
-                logging.info("Successfully updated Fribb mappings with %d entries.", len(docs))
+            await asyncio.to_thread(rebuild)
         except Exception as e:
-            logging.error("Failed to update Fribb mappings cache: %s", e)
+            logger.error("Failed to update Fribb mappings cache: %s", type(e).__name__)
     finally:
         try:
-            db.fribb_meta.delete_one({"key": "rebuild_lock"})
+            db.fribb_meta.delete_one({"_id": "rebuild_lock", "locked_at": now})
         except Exception as e:
-            logging.error("Failed to release Fribb rebuild lock: %s", e)
+            logger.error("Failed to release Fribb rebuild lock: %s", type(e).__name__)

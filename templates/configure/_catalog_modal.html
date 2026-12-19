@@ -1,0 +1,240 @@
+{% from "configure/_macros.html" import setting_select %}
+<!-- Catalog Customization Modal -->
+<div class="modal fade" id="catalogConfigModal" tabindex="-1" aria-labelledby="catalogConfigModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg modal-fullscreen-sm-down catalog-modal-dialog">
+        <div class="modal-content as-modal catalog-modal-content">
+            <div class="modal-header border-0 pb-2 pt-3 px-3 px-sm-4 d-flex align-items-center justify-content-between">
+                <div class="d-flex align-items-center gap-2">
+                    <h5 class="modal-title fw-bold text-white mb-0" id="catalogConfigModalLabel" style="font-size: 1.1rem;">
+                        <span id="modalCatalogName">Catalog</span>
+                    </h5>
+                </div>
+                <button type="button" class="btn-close btn-close-white opacity-75" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body catalog-modal-body px-3 px-sm-4 py-3">
+                <div class="row g-4 align-items-stretch catalog-modal-row">
+                    <!-- Left: Configuration Form -->
+                    <div class="col-12 col-md-7 d-flex flex-column gap-3 catalog-modal-form-col order-2 order-md-1">
+                        <!-- 1. Custom Name -->
+                        <div>
+                            <div class="d-flex align-items-center justify-content-between mb-1">
+                                <label class="form-label small fw-semibold text-light mb-0" for="modalInputTitle">Name</label>
+                                <button type="button" class="btn-modal-reset-field" id="modalResetTitleBtn" onclick="resetModalTitle()" title="Reset name" aria-label="Reset name">
+                                    <i class="fa-solid fa-rotate-left"></i>
+                                </button>
+                            </div>
+                            <input type="text" class="form-control catalog-modal-input" id="modalInputTitle" placeholder="Catalog Name" oninput="onModalTitleChange(this.value)">
+                            <span class="as-row-help" id="modalTitleNote" hidden></span>
+                        </div>
+
+                        <!-- 2. Placement -->
+                        <div id="modalPlacementSection">
+                            <div class="d-flex align-items-center justify-content-between mb-1">
+                                <span class="form-label small fw-semibold text-light mb-0" id="modalPlacementLabel">Placement</span>
+                                <button type="button" class="btn-modal-reset-field" onclick="setModalPlacement('all')" title="Reset placement" aria-label="Reset placement">
+                                    <i class="fa-solid fa-rotate-left"></i>
+                                </button>
+                            </div>
+                            <div class="modal-segmented-group" id="modalPlacementGroup" role="group" aria-labelledby="modalPlacementLabel">
+                                <button type="button" class="modal-segmented-btn active" aria-pressed="true" data-placement="all" onclick="setModalPlacement('all')">
+                                    Home + Discover
+                                </button>
+                                <button type="button" class="modal-segmented-btn" aria-pressed="false" data-placement="discover_only" onclick="setModalPlacement('discover_only')">
+                                    Discover only
+                                </button>
+                            </div>
+                            <span class="as-row-help d-block"><strong>Discover only</strong> hides this row from the Home board while keeping it in Discover.</span>
+                        </div>
+
+                        <!-- 3. Poster Shape -->
+                        <div>
+                            <div class="d-flex align-items-center justify-content-between mb-1">
+                                <span class="form-label small fw-semibold text-light mb-0" id="modalShapeLabel">Poster shape</span>
+                                <button type="button" class="btn-modal-reset-field" onclick="setModalShape('poster')" title="Reset shape" aria-label="Reset shape">
+                                    <i class="fa-solid fa-rotate-left"></i>
+                                </button>
+                            </div>
+                            <div class="modal-segmented-group" id="modalShapeGroup" role="group" aria-labelledby="modalShapeLabel">
+                                <button type="button" class="modal-segmented-btn active" aria-pressed="true" data-shape="poster" onclick="setModalShape('poster')">
+                                    Portrait
+                                </button>
+                                <button type="button" class="modal-segmented-btn" aria-pressed="false" data-shape="landscape" onclick="setModalShape('landscape')">
+                                    Landscape
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- 4. Poster Art -->
+                        <div id="modalPosterArtSection">
+                            <div class="d-flex align-items-center justify-content-between mb-1">
+                                <span class="form-label small fw-semibold text-light mb-0" id="modalPosterArtLabel">Poster art</span>
+                                <button type="button" class="btn-modal-reset-field" id="btnModalResetPosterArt" onclick="resetModalPosterArt()" title="Reset poster art" aria-label="Reset poster art">
+                                    <i class="fa-solid fa-rotate-left"></i>
+                                </button>
+                            </div>
+                            <div class="modal-segmented-group" id="modalPosterArtGroup" role="group" aria-labelledby="modalPosterArtLabel">
+                                <button type="button" class="modal-segmented-btn" aria-pressed="false" data-art="false" onclick="setModalPosterArt(false)">
+                                    Off
+                                </button>
+                                <button type="button" class="modal-segmented-btn active" aria-pressed="true" data-art="true" onclick="setModalPosterArt(true)">
+                                    On
+                                </button>
+                            </div>
+                            <div id="modalPosterArtDisabledNote" class="text-secondary small mt-1 d-none" style="font-size: 0.73rem; line-height: 1.35;">
+                                <i class="fa-solid fa-lock me-1 text-warning"></i><strong>Default</strong> is selected in Poster Art Cover Provider. <a href="javascript:void(0)" onclick="jumpToPosterArtConfig()" class="text-info text-decoration-none fw-medium">Configure in Artwork &rarr;</a>
+                            </div>
+                        </div>
+
+                        <!-- 5. Audio (Sub / Dub) -->
+                        <div id="modalAudioSection">
+                            <div class="d-flex align-items-center justify-content-between mb-1">
+                                <span class="form-label small fw-semibold text-light mb-0" id="modalAudioLabel">Audio</span>
+                                <button type="button" class="btn-modal-reset-field" onclick="setModalAudio('all')" title="Reset audio" aria-label="Reset audio">
+                                    <i class="fa-solid fa-rotate-left"></i>
+                                </button>
+                            </div>
+                            <div class="modal-segmented-group" id="modalAudioGroup" role="group" aria-labelledby="modalAudioLabel">
+                                <button type="button" class="modal-segmented-btn active" aria-pressed="true" data-audio="all" onclick="setModalAudio('all')">
+                                    All
+                                </button>
+                                <button type="button" class="modal-segmented-btn" aria-pressed="false" data-audio="dubbed" onclick="setModalAudio('dubbed')">
+                                    <i class="fa-solid fa-microphone-lines me-1 text-info"></i>Dubbed Only
+                                </button>
+                            </div>
+
+                            <!-- Dub Language selector (shown dynamically when Dubbed Only is selected) -->
+                            <div id="modalDubLanguageSection" class="mt-2 pt-2" style="display: none; border-top: 1px dashed rgba(255, 255, 255, 0.08);">
+                                <div class="d-flex align-items-center justify-content-between mb-1">
+                                    <label for="modal_dub_language" class="form-label small fw-medium text-light mb-0" style="font-size: 0.78rem;">
+                                        <i class="fa-solid fa-language me-1 text-info"></i>Dub Language
+                                    </label>
+                                    <span class="as-row-help">Select audio track</span>
+                                </div>
+                                {{ setting_select('modal_dub_language', 'Dub language', 'english', [
+                                    ('english', 'English'),
+                                    ('spanish', 'Spanish'),
+                                    ('german', 'German'),
+                                    ('french', 'French'),
+                                    ('italian', 'Italian'),
+                                    ('portuguese', 'Portuguese')
+                                ], posted=false) }}
+                            </div>
+                            <span class="as-row-help d-block" id="modalAudioHint">Filters this catalog to only display anime with available dubs in your selected language.</span>
+                        </div>
+
+                        <!-- 6. Sorting -->
+                        <div id="modalSortSection">
+                            <div class="d-flex align-items-center justify-content-between mb-1">
+                                <span class="form-label small fw-semibold text-light mb-0" id="modalSortOrderLabel">Sort</span>
+                                <button type="button" class="btn-modal-reset-field" onclick="resetModalSort()" title="Reset sorting" aria-label="Reset sorting">
+                                    <i class="fa-solid fa-rotate-left"></i>
+                                </button>
+                            </div>
+                            <div class="row g-2" id="modalSortControlsRow">
+                                <div class="col-12 col-sm-7">
+                                    {{ setting_select('modal_sort_by', 'Sort by', 'default', [
+                                        ('default', 'Default (Source order)'),
+                                        ('score', 'Score / Rating'),
+                                        ('release_date', 'Release Date / Year'),
+                                        ('airing_date', 'Next Airing Episode'),
+                                        ('episodes', 'Episode Count'),
+                                        ('title', 'Title (Alphabetical)'),
+                                        ('last_updated', 'Last Updated')
+                                    ], posted=false) }}
+                                </div>
+                                <div class="col-12 col-sm-5">
+                                    <div class="modal-segmented-group" id="modalSortOrderGroup" role="group" aria-labelledby="modalSortOrderLabel">
+                                        <button type="button" class="modal-segmented-btn active" aria-pressed="true" data-order="desc" onclick="setModalSortOrder('desc')" title="Descending" aria-label="Descending">
+                                            <i class="fa-solid fa-arrow-down-wide-short me-1"></i><span class="modal-sort-order-text" data-order="desc">Desc</span>
+                                        </button>
+                                        <button type="button" class="modal-segmented-btn" aria-pressed="false" data-order="asc" onclick="setModalSortOrder('asc')" title="Ascending" aria-label="Ascending">
+                                            <i class="fa-solid fa-arrow-up-wide-short me-1"></i><span class="modal-sort-order-text" data-order="asc">Asc</span>
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                            <div id="modalSortDisabledNote" class="text-secondary small mt-1 d-none" style="font-size: 0.73rem; line-height: 1.35;">
+                                <i class="fa-solid fa-shuffle me-1 text-primary"></i>Sorting is disabled while <strong>Shuffle</strong> is on.
+                            </div>
+                        </div>
+
+                        <!-- 5. Shuffle -->
+                        <div>
+                            <div class="d-flex align-items-center justify-content-between mb-1">
+                                <span class="form-label small fw-semibold text-light mb-0" id="modalShuffleLabel">Shuffle</span>
+                                <button type="button" class="btn-modal-reset-field" onclick="setModalShuffle(false)" title="Turn off shuffle" aria-label="Turn off shuffle">
+                                    <i class="fa-solid fa-rotate-left"></i>
+                                </button>
+                            </div>
+                            <div class="modal-segmented-group" id="modalShuffleGroup" role="group" aria-labelledby="modalShuffleLabel">
+                                <button type="button" class="modal-segmented-btn active" aria-pressed="true" data-shuffle="false" onclick="setModalShuffle(false)">
+                                    Off
+                                </button>
+                                <button type="button" class="modal-segmented-btn" aria-pressed="false" data-shuffle="true" onclick="setModalShuffle(true)">
+                                    <i class="fa-solid fa-shuffle me-1"></i>On
+                                </button>
+                            </div>
+                        </div>
+                        <div class="as-modal-move" id="modalMoveActions" role="group" aria-label="Move this row">
+                            <button type="button" class="as-btn" data-modal-move="first">
+                                <i class="fa-solid fa-angles-up" aria-hidden="true"></i>
+                                <span>Move to top</span>
+                            </button>
+                            <button type="button" class="as-btn" data-modal-move="last">
+                                <i class="fa-solid fa-angles-down" aria-hidden="true"></i>
+                                <span>Move to bottom</span>
+                            </button>
+                        </div>
+                        <div class="as-imported-mobile-actions" id="modalImportedActions" hidden>
+                            <button type="button" class="as-btn as-btn--danger" data-imported-action="remove">
+                                <i class="fa-solid fa-trash-can" aria-hidden="true"></i>
+                                <span>Remove catalog</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Right: Live Preview -->
+                    <div class="col-12 col-md-5 d-flex flex-column catalog-modal-preview-col order-1 order-md-2">
+                        <div class="preview-stage-wrap">
+                            <div class="preview-header d-flex align-items-center justify-content-between mb-2">
+                                <span class="preview-title">Live preview</span>
+                                <span class="preview-item-count text-secondary small" id="modalPreviewCount" style="font-size: 0.72rem; font-weight: 500;"></span>
+                            </div>
+
+                            <!-- Search Preview Query Input (Search Catalog Only) -->
+                            <div id="modalSearchPreviewBar" class="mb-2 d-none">
+                                <div class="as-preview-search">
+                                    <label class="as-preview-search-icon" for="modalSearchPreviewInput" aria-hidden="true">
+                                        <i class="fa-solid fa-magnifying-glass"></i>
+                                    </label>
+                                    <input type="text" id="modalSearchPreviewInput" aria-label="Search anime preview"
+                                           inputmode="search" enterkeyhint="search" autocomplete="off" placeholder="Search anime"
+                                           value="Haikyu!!" oninput="onModalSearchPreviewInput()">
+                                    <button type="button" id="modalSearchPreviewClear" aria-label="Clear search preview"
+                                            onclick="clearModalSearchPreview()">
+                                        <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div class="preview-gallery-container">
+                                <div class="preview-grid portrait" id="modalPreviewGrid">
+                                    <!-- 15 poster cards generated in JS matching shape (3 per row portrait, 2 per row landscape) -->
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer border-top border-secondary border-opacity-10 pt-3 pb-3 px-3 px-sm-4 d-flex align-items-center justify-content-between">
+                <button type="button" class="btn-modal-reset" onclick="resetCurrentCatalogConfig()">
+                    <i class="fa-solid fa-rotate-left"></i>Reset all
+                </button>
+                <div class="as-modal-actions">
+                    <button type="button" class="as-btn" id="btnModalCancel" data-bs-dismiss="modal">Cancel</button>
+                    <button type="button" class="btn-modal-done" id="btnModalApply">Apply</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

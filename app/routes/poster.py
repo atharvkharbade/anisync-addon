@@ -1,52 +1,33 @@
 import asyncio
 import io
-import logging
 import os
 import urllib.parse
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 from quart import Blueprint, Response, abort, redirect, request
 
-# Guard against decompression bomb DoS attacks (cap max image dimension at 25MP)
-Image.MAX_IMAGE_PIXELS = 25_000_000
-
+from app.lib.log import get_logger
 from app.routes.utils import is_valid_user_id, rate_limit
 from app.services.http import get_client
+from app.services.spoiler_protection import (
+    MAX_BLUR_IMAGE_BYTES,
+    MAX_BLUR_REDIRECTS,
+    is_trusted_thumbnail_url,
+    render_blurred_thumbnail,
+    verify_blur_signature,
+)
+
+# Guard against decompression bomb DoS attacks (cap max image dimension at 25MP)
+logger = get_logger("meta")
+
+
+Image.MAX_IMAGE_PIXELS = 25_000_000
 
 poster_bp = Blueprint("poster", __name__)
 
 
 def is_trusted_url(url: str) -> bool:
-    try:
-        parsed = urllib.parse.urlparse(url)
-        if parsed.scheme not in ("http", "https"):
-            return False
-        host = parsed.hostname
-        if not host:
-            return False
-        host = host.lower()
-        trusted_domains = (
-            "myanimelist.net",
-            "anilist.co",
-            "simkl.in",
-            "simkl.com",
-            "kitsu.io",
-            "kitsu.app",
-            "fanart.tv",
-            "metahub.space",
-            "ratingposterdb.com",
-            "topposters.com",
-            "top-posters.com",
-            "btttr.cc",
-            "tmdb.org",
-            "thetvdb.com",
-        )
-        for domain in trusted_domains:
-            if host == domain or host.endswith("." + domain):
-                return True
-        return False
-    except Exception:
-        return False
+    return is_trusted_thumbnail_url(url)
 
 
 FONT_CANDIDATES = [
@@ -74,6 +55,56 @@ def _get_truetype_font(size: int):
     return ImageFont.load_default()
 
 
+def _draw_aa_glass_pill(
+    img: Image.Image,
+    overlay: Image.Image,
+    x1: int,
+    y1: int,
+    x2: int,
+    y2: int,
+    blur_radius: int,
+    glass_fill: tuple[int, int, int, int],
+    glass_outline: tuple[int, int, int, int],
+    outline_w: float,
+    resample_filter,
+    ss: int = 4,
+) -> None:
+    """Draw a 4x supersampled anti-aliased frosted-glass capsule pill onto img/overlay."""
+    bw = x2 - x1
+    bh = y2 - y1
+    if bw <= 0 or bh <= 0:
+        return
+    rad = bh / 2.0
+
+    try:
+        mask_hi = Image.new("L", (bw * ss, bh * ss), 0)
+        mask_draw = ImageDraw.Draw(mask_hi)
+        if hasattr(mask_draw, "rounded_rectangle"):
+            mask_draw.rounded_rectangle([(0, 0), (bw * ss - 1, bh * ss - 1)], radius=rad * ss, fill=255)
+        else:
+            mask_draw.rectangle([(0, 0), (bw * ss - 1, bh * ss - 1)], fill=255)
+        mask = mask_hi.resize((bw, bh), resample_filter)
+        crop = img.crop((x1, y1, x2, y2)).filter(ImageFilter.GaussianBlur(radius=blur_radius))
+        img.paste(crop, (x1, y1), mask)
+    except Exception:
+        pass
+
+    pill_hi = Image.new("RGBA", (bw * ss, bh * ss), (0, 0, 0, 0))
+    pill_draw = ImageDraw.Draw(pill_hi)
+    if hasattr(pill_draw, "rounded_rectangle"):
+        pill_draw.rounded_rectangle(
+            [(0, 0), (bw * ss - 1, bh * ss - 1)],
+            radius=rad * ss,
+            fill=glass_fill,
+            outline=glass_outline,
+            width=max(1, int(round(outline_w * ss))),
+        )
+    else:
+        pill_draw.rectangle([(0, 0), (bw * ss - 1, bh * ss - 1)], fill=glass_fill)
+    pill = pill_hi.resize((bw, bh), resample_filter)
+    overlay.alpha_composite(pill, (x1, y1))
+
+
 def _render_modified_poster_sync(
     img_bytes: bytes, tracker: str, badge_style: str, shape: str = "poster", badge_type: str = "episode"
 ) -> bytes:
@@ -87,13 +118,13 @@ def _render_modified_poster_sync(
     w, h = img.size
     aspect_ratio = w / float(h) if h > 0 else 1.0
     is_landscape = (shape == "landscape") or (aspect_ratio >= 1.25)
+    resample_filter = Image.Resampling.LANCZOS if hasattr(Image, "Resampling") else Image.LANCZOS
 
     # When landscape is requested for a portrait poster (e.g. movies without wide fanart),
     # center-crop the poster to 16:9 so it cleanly fills the landscape container without blurred sidebars
     if is_landscape and aspect_ratio < 1.25 and h > 0:
         target_w = max(w, int(h * 16.0 / 9.0))
         target_h = int(target_w * 9.0 / 16.0)
-        resample_filter = Image.Resampling.LANCZOS if hasattr(Image, "Resampling") else Image.LANCZOS
         scale_factor = max(target_w / float(w), target_h / float(h))
         new_w = int(w * scale_factor)
         new_h = int(h * scale_factor)
@@ -103,6 +134,17 @@ def _render_modified_poster_sync(
         img = img.crop((crop_x, crop_y, crop_x + target_w, crop_y + target_h))
         w, h = img.size
         aspect_ratio = 16.0 / 9.0
+
+    # Ensure a crisp HD minimum canvas for Modern glass pill typography & curves
+    if badge_style == "modern" and w > 0 and h > 0:
+        if is_landscape and h < 450:
+            up = 450.0 / float(h)
+            img = img.resize((int(round(w * up)), 450), resample_filter)
+            w, h = img.size
+        elif not is_landscape and w < 450:
+            up = 450.0 / float(w)
+            img = img.resize((450, int(round(h * up))), resample_filter)
+            w, h = img.size
 
     if is_landscape:
         # Scale proportionally to height for 16:9 landscape banners (calibrated for widescreen card height in Stremio/Nuvio)
@@ -123,39 +165,37 @@ def _render_modified_poster_sync(
         draw_mal = "mal" in trackers or "both" in trackers
         draw_al = "anilist" in trackers or "both" in trackers
         draw_simkl = "simkl" in trackers
+        draw_kitsu = "kitsu" in trackers
 
         assets_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets")
-        resample_filter = Image.Resampling.LANCZOS if hasattr(Image, "Resampling") else Image.LANCZOS
 
         if badge_style == "modern":
-            # --- MODERN DESIGN: Liquid Glass Blur (Glassmorphism) & Symmetric Margins ---
+            # --- MODERN DESIGN: Anti-Aliased Liquid Glass Capsule Pills & Symmetric Margins ---
             glass_fill = (15, 23, 42, 175) if is_landscape else (15, 23, 42, 160)
-            glass_outline = (255, 255, 255, 75) if is_landscape else (255, 255, 255, 65)
+            glass_outline = (255, 255, 255, 75)
             text_color = (255, 255, 255, 255)
 
             if is_landscape:
                 font_top_size = max(14, int(13 * scale))
                 font_bottom_size = max(12, int(11 * scale))
-                pad_x = int(24 * scale)
+                pad_x = int(26 * scale)
                 pad_y = int(12 * scale)
                 margin_y = int(14 * (h / 350.0))
-                radius = max(6, int(6 * scale))
                 blur_radius = max(6, int(8 * scale))
-                outline_w = max(1, int(1.2 * (h / 350.0)))
+                outline_w = max(1.0, 1.2 * (h / 350.0))
             else:
                 font_top_size = max(12, int(15 * scale))
                 font_bottom_size = max(11, int(14 * scale))
                 pad_x = int(28 * scale)
                 pad_y = int(14 * scale)
                 margin_y = int(12 * scale)
-                radius = max(4, int(8 * scale))
                 blur_radius = max(5, int(10 * scale))
-                outline_w = 1
+                outline_w = max(1.0, 0.75 * scale)
 
             font_top = _get_truetype_font(font_top_size)
             font_bottom = _get_truetype_font(font_bottom_size)
 
-            # 1. Draw top rounded liquid glass badge ("NEW EPISODE" or "NEWLY RELEASED")
+            # 1. Draw top capsule liquid glass badge ("NEW EPISODE" or "NEWLY RELEASED")
             text_top = "NEWLY RELEASED" if badge_type == "movie" else "NEW EPISODE"
             try:
                 left_t, top_t, right_t, bottom_t = font_top.getbbox(text_top)
@@ -172,32 +212,16 @@ def _render_modified_poster_sync(
             box_x2 = min(w, int(box_x1 + box_w))
             box_y2 = int(box_y1 + box_h)
 
-            # Apply Gaussian Blur to poster background slice under top badge
-            if box_x2 > box_x1 and box_y2 > box_y1:
-                try:
-                    crop_top = img.crop((box_x1, box_y1, box_x2, box_y2))
-                    blur_top = crop_top.filter(ImageFilter.GaussianBlur(radius=blur_radius))
-                    mask_top = Image.new("L", (box_x2 - box_x1, box_y2 - box_y1), 0)
-                    mask_draw_t = ImageDraw.Draw(mask_top)
-                    if hasattr(mask_draw_t, "rounded_rectangle"):
-                        mask_draw_t.rounded_rectangle([(0, 0), (box_x2 - box_x1, box_y2 - box_y1)], radius=radius, fill=255)
-                    else:
-                        mask_draw_t.rectangle([(0, 0), (box_x2 - box_x1, box_y2 - box_y1)], fill=255)
-                    img.paste(blur_top, (box_x1, box_y1), mask_top)
-                except Exception:
-                    pass
-
-            # Draw liquid glass overlay and text
-            if hasattr(draw, "rounded_rectangle"):
-                draw.rounded_rectangle([(box_x1, box_y1), (box_x2, box_y2)], radius=radius, fill=glass_fill, outline=glass_outline, width=outline_w)
-            else:
-                draw.rectangle([(box_x1, box_y1), (box_x2, box_y2)], fill=glass_fill)
+            _draw_aa_glass_pill(
+                img, overlay, box_x1, box_y1, box_x2, box_y2,
+                blur_radius, glass_fill, glass_outline, outline_w, resample_filter,
+            )
 
             tx = (box_x1 + (box_w - tw) / 2) - left_t
             ty = (box_y1 + (box_h - th) / 2) - top_t
             draw.text((tx, ty), text_top, font=font_top, fill=text_color)
 
-            # 2. Bottom Tracker Badge inside matching liquid glass container
+            # 2. Bottom Tracker Badge inside matching capsule liquid glass container
             tracker_names = []
             if draw_mal:
                 tracker_names.append("MAL")
@@ -205,8 +229,12 @@ def _render_modified_poster_sync(
                 tracker_names.append("AL")
             if draw_simkl:
                 tracker_names.append("Simkl")
+            if draw_kitsu:
+                tracker_names.append("Kitsu")
 
             bot_text = " • ".join(tracker_names) if tracker_names else ("NEWLY RELEASED" if badge_type == "movie" else "NEW EPISODE")
+            bot_pad_x = pad_x
+            bot_pad_y = pad_y
 
             try:
                 left_b, top_b, right_b, bottom_b = font_bottom.getbbox(bot_text)
@@ -216,33 +244,36 @@ def _render_modified_poster_sync(
                 btw, bth = int(65 * scale), int(14 * scale)
                 left_b, top_b = 0, 0
 
-            bot_box_w = btw + pad_x
-            bot_box_h = bth + pad_y
+            if not is_landscape and len(tracker_names) >= 3:
+                bot_pad_x = max(12, int(20 * scale))
+                bot_pad_y = max(10, int(12 * scale))
+                max_bot_w = max(40, int(w - 2 * max(8, int(14 * scale))))
+                if btw + bot_pad_x > max_bot_w and btw > 0:
+                    target_text_w = max(20, max_bot_w - bot_pad_x)
+                    fit_size = max(8, int(font_bottom_size * (target_text_w / float(btw))))
+                    while fit_size >= 8:
+                        cand_font = _get_truetype_font(fit_size)
+                        try:
+                            lb, tb, rb, bb = cand_font.getbbox(bot_text)
+                            font_bottom = cand_font
+                            left_b, top_b, btw, bth = lb, tb, rb - lb, bb - tb
+                            if btw + bot_pad_x <= max_bot_w:
+                                break
+                        except Exception:
+                            break
+                        fit_size -= 1
+
+            bot_box_w = btw + bot_pad_x
+            bot_box_h = bth + bot_pad_y
             bot_box_x1 = max(0, int((w - bot_box_w) / 2))
             bot_box_y1 = max(box_y2 + 4, int(h - bot_box_h - margin_y))
             bot_box_x2 = min(w, int(bot_box_x1 + bot_box_w))
             bot_box_y2 = min(h, int(bot_box_y1 + bot_box_h))
 
-            # Apply Gaussian Blur to poster background slice under bottom badge
-            if bot_box_x2 > bot_box_x1 and bot_box_y2 > bot_box_y1:
-                try:
-                    crop_bot = img.crop((bot_box_x1, bot_box_y1, bot_box_x2, bot_box_y2))
-                    blur_bot = crop_bot.filter(ImageFilter.GaussianBlur(radius=blur_radius))
-                    mask_bot = Image.new("L", (bot_box_x2 - bot_box_x1, bot_box_y2 - bot_box_y1), 0)
-                    mask_draw_b = ImageDraw.Draw(mask_bot)
-                    if hasattr(mask_draw_b, "rounded_rectangle"):
-                        mask_draw_b.rounded_rectangle([(0, 0), (bot_box_x2 - bot_box_x1, bot_box_y2 - bot_box_y1)], radius=radius, fill=255)
-                    else:
-                        mask_draw_b.rectangle([(0, 0), (bot_box_x2 - bot_box_x1, bot_box_y2 - bot_box_y1)], fill=255)
-                    img.paste(blur_bot, (bot_box_x1, bot_box_y1), mask_bot)
-                except Exception:
-                    pass
-
-            # Draw liquid glass overlay and text
-            if hasattr(draw, "rounded_rectangle"):
-                draw.rounded_rectangle([(bot_box_x1, bot_box_y1), (bot_box_x2, bot_box_y2)], radius=radius, fill=glass_fill, outline=glass_outline, width=outline_w)
-            else:
-                draw.rectangle([(bot_box_x1, bot_box_y1), (bot_box_x2, bot_box_y2)], fill=glass_fill)
+            _draw_aa_glass_pill(
+                img, overlay, bot_box_x1, bot_box_y1, bot_box_x2, bot_box_y2,
+                blur_radius, glass_fill, glass_outline, outline_w, resample_filter,
+            )
 
             btx = (bot_box_x1 + (bot_box_w - btw) / 2) - left_b
             bty = (bot_box_y1 + (bot_box_h - bth) / 2) - top_b
@@ -286,6 +317,10 @@ def _render_modified_poster_sync(
                 p = os.path.join(assets_dir, "simkl_logo.png")
                 if os.path.exists(p):
                     logos.append(Image.open(p).convert("RGBA").resize((logo_w, logo_h), resample_filter))
+            if draw_kitsu:
+                p = os.path.join(assets_dir, "kitsu_logo.png")
+                if os.path.exists(p):
+                    logos.append(Image.open(p).convert("RGBA").resize((logo_w, logo_h), resample_filter))
 
             total_logos_w = len(logos) * logo_w + (len(logos) - 1) * logo_gap if logos else 0
             total_w = total_logos_w + text_gap + text_w if total_logos_w > 0 else text_w
@@ -308,7 +343,7 @@ def _render_modified_poster_sync(
         final_img = Image.alpha_composite(bg, combined).convert("RGB")
 
     except Exception as ex:
-        logging.error("Failed to dynamically draw overlay: %s. Falling back to solid white bar.", ex)
+        logger.error("Failed to dynamically draw overlay: %s. Falling back to solid white bar.", type(ex).__name__)
         fall_h = max(26, int(35 * scale))
         draw.rectangle([(0, int(h - fall_h)), (w, h)], fill=(255, 255, 255, 255))
         combined = Image.alpha_composite(img, overlay)
@@ -361,6 +396,62 @@ def _render_framed_background_sync(img_bytes: bytes) -> bytes | None:
     return output.read()
 
 
+MAX_POSTER_IMAGE_BYTES = 10 * 1024 * 1024
+
+
+async def _fetch_trusted_image(
+    original_url: str, *, max_bytes: int, timeout: float, log_oversized: bool = False
+) -> bytes | None:
+    """Stream an image through trusted hops up to `max_bytes` without buffering untrusted or oversized responses."""
+    client = get_client()
+    current_url = original_url
+    for hop in range(MAX_BLUR_REDIRECTS + 1):
+        if not is_trusted_url(current_url):
+            if hop > 0:
+                logger.warning("Image redirected to untrusted destination")
+            return None
+        async with client.stream(
+            "GET",
+            current_url,
+            follow_redirects=False,
+            timeout=timeout,
+            headers={"Accept-Encoding": "identity"},
+        ) as resp:
+            if resp.status_code in (301, 302, 303, 307, 308):
+                if hop >= MAX_BLUR_REDIRECTS:
+                    return None
+                location = resp.headers.get("location") or resp.headers.get("Location")
+                if not location:
+                    return None
+                next_url = urllib.parse.urljoin(current_url, location)
+                if not is_trusted_url(next_url):
+                    logger.warning("Image redirected to untrusted destination")
+                    return None
+                current_url = next_url
+                continue
+            if resp.status_code != 200:
+                logger.warning("Failed to fetch image from CDN (status %s)", resp.status_code)
+                return None
+            # Count bytes as received: a compressed body could expand past the cap
+            # before a decoded-chunk check runs, so only accept unencoded bodies.
+            encoding = (resp.headers.get("content-encoding") or "identity").strip().lower()
+            if encoding not in ("", "identity"):
+                return None
+
+            chunks = []
+            total = 0
+            async for chunk in resp.aiter_raw():
+                total += len(chunk)
+                if total > max_bytes:
+                    if log_oversized:
+                        logger.warning("Image from CDN exceeds %d-byte limit (%d bytes read)", max_bytes, total)
+                    return None
+                chunks.append(chunk)
+            raw_bytes = b"".join(chunks)
+            return raw_bytes or None
+    return None
+
+
 @poster_bp.route("/<user_id>/poster/<string:media_id>.jpg")
 @rate_limit(limit=300, period_seconds=60)
 async def serve_modified_poster(user_id: str, media_id: str):
@@ -382,20 +473,10 @@ async def serve_modified_poster(user_id: str, media_id: str):
     badge_type = request.args.get("badge_type", "movie" if badge == "new_movie" else "episode").lower()
 
     try:
-        # Fetch original poster image using pooled client
-        client = get_client()
-        resp = await client.get(original_url, timeout=8, follow_redirects=True)
-        if resp.status_code != 200:
-            logging.warning("Failed to fetch original poster from CDN: %s (status %s)", original_url, resp.status_code)
-            return redirect(original_url)
-
-        # Validate final URL destination after redirects to prevent SSRF
-        if not is_trusted_url(str(resp.url)):
-            logging.warning("Poster redirected to untrusted destination: %s", resp.url)
-            return redirect(original_url)
-
-        if len(resp.content) > 10 * 1024 * 1024:
-            logging.warning("Poster image from CDN exceeds 10MB limit: %s (%d bytes)", original_url, len(resp.content))
+        raw_bytes = await _fetch_trusted_image(
+            original_url, max_bytes=MAX_POSTER_IMAGE_BYTES, timeout=8, log_oversized=True
+        )
+        if not raw_bytes:
             return redirect(original_url)
 
         tracker = request.args.get("tracker", "").lower()
@@ -403,7 +484,7 @@ async def serve_modified_poster(user_id: str, media_id: str):
         shape = request.args.get("shape", "poster").lower()
 
         # Offload CPU-bound Pillow transformation to worker thread
-        jpeg_bytes = await asyncio.to_thread(_render_modified_poster_sync, resp.content, tracker, badge_style, shape, badge_type)
+        jpeg_bytes = await asyncio.to_thread(_render_modified_poster_sync, raw_bytes, tracker, badge_style, shape, badge_type)
 
         response = Response(jpeg_bytes, mimetype="image/jpeg")
         # Aggressive caching to minimize server workload (1 week cache)
@@ -412,7 +493,7 @@ async def serve_modified_poster(user_id: str, media_id: str):
         return response
 
     except Exception as e:
-        logging.error("Pillow poster overlay failed for media_id %s: %s", media_id, e)
+        logger.error("Poster fetch or overlay failed: %s", type(e).__name__)
         return redirect(original_url)
 
 
@@ -432,22 +513,14 @@ async def serve_framed_background(user_id: str, media_id: str):
         return abort(400)
 
     try:
-        client = get_client()
-        resp = await client.get(original_url, timeout=10, follow_redirects=True)
-        if resp.status_code != 200:
-            return redirect(original_url)
-
-        # Validate final URL destination after redirects to prevent SSRF
-        if not is_trusted_url(str(resp.url)):
-            logging.warning("Background redirected to untrusted destination: %s", resp.url)
-            return redirect(original_url)
-
-        if len(resp.content) > 10 * 1024 * 1024:
-            logging.warning("Background image from CDN exceeds 10MB limit: %s (%d bytes)", original_url, len(resp.content))
+        raw_bytes = await _fetch_trusted_image(
+            original_url, max_bytes=MAX_POSTER_IMAGE_BYTES, timeout=10, log_oversized=True
+        )
+        if not raw_bytes:
             return redirect(original_url)
 
         # Offload CPU-bound Pillow transformation to worker thread
-        jpeg_bytes = await asyncio.to_thread(_render_framed_background_sync, resp.content)
+        jpeg_bytes = await asyncio.to_thread(_render_framed_background_sync, raw_bytes)
         if jpeg_bytes is None:
             # If already a standard landscape image (aspect ratio <= 2.0), serve directly
             return redirect(original_url)
@@ -458,6 +531,32 @@ async def serve_framed_background(user_id: str, media_id: str):
         return response
 
     except Exception as e:
-        logging.error("Framed background processing failed for %s: %s", media_id, e)
+        logger.error("Background fetch or framing failed: %s", type(e).__name__)
         return redirect(original_url)
+
+
+@poster_bp.route("/blur/thumb.jpg")
+@rate_limit(limit=300, period_seconds=60)
+async def serve_blurred_thumbnail():
+    """Fetch, downscale, blur, and return an episode thumbnail after verifying HMAC signature."""
+    original_url = request.args.get("url") or ""
+    sig = request.args.get("sig") or ""
+    if not verify_blur_signature(original_url, sig):
+        return "Forbidden", 403
+    if not original_url or not is_trusted_url(original_url):
+        return "Not Found", 404
+
+    try:
+        raw_bytes = await _fetch_trusted_image(original_url, max_bytes=MAX_BLUR_IMAGE_BYTES, timeout=8)
+        if not raw_bytes:
+            return "Not Found", 404
+
+        jpeg_bytes = await asyncio.to_thread(render_blurred_thumbnail, raw_bytes)
+        response = Response(jpeg_bytes, mimetype="image/jpeg")
+        response.headers["Cache-Control"] = "public, max-age=2592000"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+    except Exception as e:
+        logger.warning("Thumbnail blur failed: %s", type(e).__name__)
+        return "Not Found", 404
 

@@ -1,0 +1,259 @@
+{% from "configure/_catalog_row_actions.html" import catalog_row_actions %}
+{% from "configure/_macros.html" import select_row, preference_switch %}
+<section class="anisync-tab-pane as-section" id="tab-catalogs" aria-labelledby="tab-btn-catalogs">
+    <!-- Catalogs Management Card -->
+    {% if catalog_editor_visible %}
+    <div class="as-card" id="catalog-management-card">
+        <div class="as-catalog-card-head">
+            <div>
+                <h2 class="mb-1">Your home screen rows</h2>
+                <p class="as-row-help mb-0">Drag to reorder. To jump a row to the top or bottom, use its ⋯ menu.</p>
+            </div>
+            {% if not user.get('is_guest') %}
+            <div class="as-catalog-head-actions">
+                <button type="button" class="as-btn" id="group-visibility-btn" data-bs-toggle="modal" data-bs-target="#groupVisibilityModal">Group visibility</button>
+                <button id="add-custom-catalog-btn" type="button" class="as-btn as-btn--primary as-add-catalog-btn">Add a catalog</button>
+            </div>
+            {% endif %}
+        </div>
+        <p id="catalog-reorder-status" class="visually-hidden" role="status"></p>
+
+        <!-- Hidden input to store ordered comma-separated IDs -->
+        <input type="hidden" id="sorted_catalogs" name="sorted_catalogs" value="">
+        {% if not user.get('is_guest') %}
+        <input type="hidden" id="custom_catalogs_json" name="custom_catalogs_json" value='{{ (user.get("custom_catalogs") or []) | tojson }}'>
+        <input type="hidden" id="mdblist_api_key" name="mdblist_api_key" disabled>
+        {% endif %}
+        {% set default_order = catalog_editor_rows %}
+        <div class="as-catalog-order-bar" id="catalog-order-reset-bar" hidden>
+            <button type="button" id="reset-catalog-order-btn" class="as-catalog-reset-link">
+                <i class="fa-solid fa-rotate-left" aria-hidden="true"></i>
+                <span>Reset order</span>
+            </button>
+        </div>
+        <div id="drag-drop-catalog-list" class="mb-4" data-default-order='{{ default_order | map(attribute=0) | list | tojson }}'>
+
+            {% set saved_order = user.get('catalogs_order') or user.get('catalogs') or [] %}
+            {% set active_user_order = [] %}
+
+            <!-- 1. Construct user-sorted list first using saved_order -->
+            {% if saved_order %}
+            {% for sorted_id in saved_order %}
+            {% for item_id, item_name, item_source in default_order %}
+            {% if item_id == sorted_id %}
+            {% if (item_source == 'mal' and user.get('mal_access_token')) or
+            (item_source == 'anilist' and user.get('anilist_token')) or
+            (item_source == 'simkl' and user.get('simkl_access_token')) or
+            (item_source == 'kitsu' and kitsu_connected) or
+            (item_source == 'combined' and (user.get('mal_access_token') or user.get('anilist_token') or
+            user.get('simkl_access_token') or kitsu_connected)) or
+            item_source == 'rec' or
+            item_source == 'discovery' or
+            item_source == 'custom' or
+            item_source == 'search' %}
+            {% set _ = active_user_order.append((item_id, item_name, item_source)) %}
+            {% endif %}
+            {% endif %}
+            {% endfor %}
+            {% endfor %}
+            {% endif %}
+
+            <!-- 2. Append any unselected/new catalogs from the source default order -->
+            {% for item_id, item_name, item_source in default_order %}
+            {% if (item_source == 'mal' and user.get('mal_access_token')) or
+            (item_source == 'anilist' and user.get('anilist_token')) or
+            (item_source == 'simkl' and user.get('simkl_access_token')) or
+            (item_source == 'kitsu' and kitsu_connected) or
+            (item_source == 'combined' and (user.get('mal_access_token') or user.get('anilist_token') or
+            user.get('simkl_access_token') or kitsu_connected)) or
+            item_source == 'rec' or
+            item_source == 'discovery' or
+            item_source == 'custom' or
+            (item_source == 'search' and not saved_order) %}
+            {% if not saved_order or item_id not in saved_order %}
+            {% set _ = active_user_order.append((item_id, item_name, item_source)) %}
+            {% endif %}
+            {% endif %}
+            {% endfor %}
+
+            <!-- If returning user had search unselected/disabled and not in saved_order, append search at the very bottom -->
+            {% if saved_order and 'anisync_search' not in saved_order %}
+            {% set _ = active_user_order.append(('anisync_search', 'Search', 'search')) %}
+            {% endif %}
+
+            {# Older forms cleared hidden watchlists, so only those groups need defaults once. #}
+        <input type="hidden" name="preserve_watchlist_rows" value="1">
+        {% set legacy_rows = not user.get('preserve_watchlist_rows') %}
+        {% set lists_off = not user.get('enable_catalogs', true) %}
+        {% set combined = user.get('combine_watchlists', false) %}
+        {% set trackers = ['mal', 'anilist', 'simkl', 'kitsu'] %}
+        <!-- 3. Render the orderable items -->
+            {% for item_id, item_name, item_source in active_user_order %}
+            {% set cur_cfg = user.get('catalog_configs', {}).get(item_id, {}) %}
+            {% set item_slot = item_id.startswith('anisync_item_') or item_id == 'anisync_liked' %}
+            {% set slot_number = item_id.split('_')[-1] | int if item_id.startswith('anisync_item_') else 0 %}
+            {% set slot_above_count = slot_number > user.get('rec_item_slots', 2) %}
+            {% set theme_legacy = item_id == 'anisync_theme' %}
+            {% set theme_number = item_id.split('_')[-1] | int if item_id.startswith('anisync_theme_') else 0 %}
+            {% set theme_above_count = (theme_number > user.get('rec_theme_rows', 1)) or (theme_legacy and user.get('rec_theme_rows', 1) <= 0) %}
+            {% set cur_title = '' if item_slot or theme_number or theme_legacy else cur_cfg.get('title', user.get('catalog_titles', {}).get(item_id, '')) %}
+            {% set item_extra_default_off = item_id in ['anilist_favourites', 'kitsu_favourites'] or item_id.startswith('anilist_custom_') %}
+            <div class="catalog-order-item as-list-row d-flex align-items-center justify-content-between p-2 mb-2 rounded {% if slot_above_count or theme_above_count or (item_source == 'rec' and not user.get('enable_recommendations', False)) %}d-none{% elif item_source == 'discovery' and not user.get('enable_discovery_catalogs', True if user.get('is_guest') else False) %}d-none{% elif item_source == 'combined' and not user.get('combine_watchlists', False) %}d-none{% elif item_source in trackers and combined and not item_extra_default_off %}d-none{% elif item_extra_default_off and item_source == 'anilist' and (not user.get('anilist_enabled', True) or user.get('anilist_token_expired')) %}d-none{% elif item_extra_default_off and item_source == 'kitsu' and (not user.get('kitsu_enabled', True) or kitsu_expired) %}d-none{% elif item_source == 'search' and not user.get('enable_search', True) %}d-none{% endif %}"
+                data-id="{{ item_id }}" data-source="{{ item_source }}"{% if item_extra_default_off %} data-extra-list{% endif %} data-default-name="{{ item_name }}"{% if slot_number %} data-slot-number="{{ slot_number }}"{% endif %}{% if theme_number %} data-theme-number="{{ theme_number }}"{% endif %}>
+                <div class="d-flex align-items-center flex-grow-1 min-w-0 me-2 as-catalog-row-main">
+                    <button type="button" class="grip-handle text-secondary" tabindex="-1" aria-label="Drag to reorder {{ cur_title or item_name }}">
+                        <i class="fa-solid fa-grip-vertical" aria-hidden="true"></i>
+                    </button>
+                    <input class="form-check-input catalog-checkbox flex-shrink-0" type="checkbox"
+                        id="cat_{{ item_id }}" name="cat_{{ item_id }}"
+                        {% if item_source in trackers or item_source == 'combined' %}
+                            {% set was_hidden = lists_off or (combined != (item_source == 'combined')) %}
+                            {% if item_id in (user.get('catalogs') or []) or
+                                (not item_extra_default_off and (user.get('catalogs') is none or (legacy_rows and was_hidden))) %}checked{% endif %}
+                        {% elif user.get('catalogs') is none %}
+                            {% if item_source == 'custom' %}checked{% elif item_source == 'discovery' and user.get('enable_discovery_catalogs', True if user.get('is_guest') else False) %}checked{% elif (item_id == 'anisync_liked') or (slot_number and not slot_above_count) or ((theme_number or theme_legacy) and not theme_above_count) or (not item_slot and not theme_number and not theme_legacy and item_source == 'rec' and user.get('enable_recommendations', False)) %}checked{% elif item_source == 'search' and user.get('enable_search', True) %}checked{% endif %}
+                        {% else %}
+                            {% if item_id in (user.get('catalogs') or []) %}checked{% endif %}
+                        {% endif %}>
+                    <div class="catalog-content-col flex-grow-1 overflow-hidden min-w-0">
+                        <label class="catalog-item-title small fw-medium text-light text-truncate mb-0" for="cat_{{ item_id }}"
+                            style="user-select: none; cursor: pointer;">
+                            <span id="label_text_{{ item_id }}">{{ cur_title if cur_title else item_name }}</span>
+                        </label>
+                        {# Quiet type line under the name; settings.js keeps the dub/placement parts current. #}
+                        <div class="catalog-badges-wrap as-catalog-meta">
+                            <span class="catalog-source-badge">{{ {'rec': 'Recommended', 'discovery': 'Discover', 'search': 'Search', 'combined': 'Your lists', 'custom': 'Custom', 'mal': 'MyAnimeList', 'anilist': 'AniList', 'simkl': 'Simkl', 'kitsu': 'Kitsu'}.get(item_source, item_source|title) }}</span>
+                            {% set is_discover_only = (cur_cfg.get('placement') == 'discover_only' or user.get('catalog_placements', {}).get(item_id) == 'discover_only') %}
+                            <span id="badge_placement_{{ item_id }}" class="catalog-discover-badge {% if not is_discover_only %}d-none{% endif %}">Discover only</span>
+                    {% set is_item_dubbed = (cur_cfg.get('dubbed') or cur_cfg.get('audio') == 'dubbed') %}
+                    {% set cur_dub_lang = (cur_cfg.get('dub_language') or cur_cfg.get('dubbed_language') or user.get('dubbed_language') or user.get('dub_language', 'en'))|lower %}
+                    {% set cur_dub_code = 'EN' if cur_dub_lang in ['en', 'english'] else ('JA' if cur_dub_lang in ['ja', 'japanese'] else ('ES' if cur_dub_lang in ['es', 'spanish'] else ('DE' if cur_dub_lang in ['de', 'german'] else ('FR' if cur_dub_lang in ['fr', 'french'] else ('IT' if cur_dub_lang in ['it', 'italian'] else ('PT' if cur_dub_lang in ['pt', 'portuguese'] else cur_dub_lang[:2]|upper)))))) %}
+                            <span id="badge_dub_{{ item_id }}" class="catalog-dub-badge {% if not is_item_dubbed %}d-none{% endif %}">Dubbed · {{ cur_dub_code }}</span>
+                        </div>
+                    </div>
+                </div>
+                {{ catalog_row_actions(item_id, cur_title or item_name, item_source == 'custom') }}
+            </div>
+            {% endfor %}
+        </div>
+        {% if not user.get('is_guest') %}
+        <template id="imported-catalog-row-actions">{{ catalog_row_actions(imported=true) }}</template>
+        {% endif %}
+    </div>
+    {% endif %}
+    {% if not user.get('is_guest') %}
+    <div class="as-card">
+        <h2>Your lists</h2>
+        {{ preference_switch('enable_catalogs', 'Show my watchlists', 'Show your tracker lists as rows in the app.', user.get('enable_catalogs', true)) }}
+        <div id="watchlist-options-container"{% if not user.get('enable_catalogs', true) %} style="display: none"{% endif %}>
+            {{ preference_switch('combine_watchlists', 'Combine watchlists', 'Show each title once across your trackers. Favourites and custom lists stay separate.', user.get('combine_watchlists', false)) }}
+            <p class="as-row-help text-warning d-none" id="combine-warning-text">Enable two trackers to combine their lists.</p>
+        </div>
+        <details class="as-advanced mt-2">
+            <summary>Advanced</summary>
+            {{ preference_switch('sort_by_new_episodes', 'Pin shows with new episodes', 'Move shows with newly aired episodes to the front of Watching.', user.get('sort_by_new_episodes', false)) }}
+        </details>
+    </div>
+    {% endif %}
+    <div class="as-card as-options-card">
+        <h2>Options</h2>
+        {{ preference_switch('enable_discovery_catalogs', 'Discover rows', 'Trending, Spotlight, Top Airing, Seasonal Showcase and more.', user.get('enable_discovery_catalogs', user.get('is_guest', false))) }}
+        {% set cur_discover_source = (user.get('discover_source') or 'blend')|lower %}
+        {{ select_row('discover_source', 'Discover source', 'Combine AniList and MAL, or choose one for Trending, Top Airing, Highest Rated, Most Popular and Seasonal.', cur_discover_source, [
+            ('blend', 'Blend'),
+            ('anilist', 'AniList only'),
+            ('mal', 'MAL only')
+        ]) }}
+        {% set search_enabled = user.get('enable_search', true) %}
+        {{ preference_switch('enable_search', 'Search', 'Find anime from the search bar in your app.', search_enabled) }}
+        <div id="search-options-container"{% if not search_enabled %} hidden{% endif %}>
+            <div class="as-row as-field-row as-search-subrow">
+                <div class="as-field-label">
+                    <strong>Search results</strong>
+                    <span id="search-customize-summary" class="as-row-help d-block">Sort, title, dub filter, and poster layout.</span>
+                </div>
+                <div class="as-field-control as-search-subrow-control">
+                    <button type="button" id="search-customize-btn" class="as-btn as-switch-action-btn as-field-action" onclick="openCatalogConfigModal('anisync_search', this)" aria-haspopup="dialog">Customize</button>
+                </div>
+            </div>
+        </div>
+        {{ preference_switch('hide_nsfw', 'Hide adult content', 'Applies to search, discovery and recommendations.', user.get('hide_nsfw', true)) }}
+    </div>
+
+    <div class="as-card as-options-card as-content-filters-card">
+        <h2>Content filters</h2>
+        <fieldset class="mb-3">
+            <legend class="fs-6 fw-semibold mb-1">Hide unreleased shows</legend>
+            <p class="as-row-help mb-1">Leave out shows that haven't started airing. Seasonal → Upcoming and Next Season still show them. Your watchlists are never filtered.</p>
+            {{ preference_switch('hide_unreleased_series_catalogs', 'In catalogs', none, user.get('hide_unreleased_series_catalogs', false)) }}
+            {{ preference_switch('hide_unreleased_series_search', 'In search', none, user.get('hide_unreleased_series_search', false)) }}
+        </fieldset>
+        <fieldset class="mb-3">
+            <legend class="fs-6 fw-semibold mb-1">Hide unreleased movies</legend>
+            <p class="as-row-help mb-1">Leave out movies you can't watch at home yet (digital, Blu-ray or TV release).</p>
+            {{ preference_switch('hide_unreleased_movies_catalogs', 'In catalogs', none, user.get('hide_unreleased_movies_catalogs', false)) }}
+            {{ preference_switch('hide_unreleased_movies_search', 'In search', none, user.get('hide_unreleased_movies_search', false)) }}
+        </fieldset>
+        {{ select_row('content_region', 'Release region', 'Used to check when a movie is out to watch at home.', content_region, content_regions) }}
+        {% for field, label, prompt, options in [
+            ('excluded_genres', 'Hide genres', 'Choose genres', anilist_vocab.genres),
+            ('excluded_tags', 'Hide tags', 'Choose tags', anilist_vocab.tags)
+        ] %}
+        {% set selected = options | select('in', user.get(field) or []) | list %}
+        <div class="as-row as-field-row as-exclusion-row" role="group" aria-label="{{ label }}">
+            <strong class="as-field-label" id="{{ field }}-label">{{ label }}</strong>
+            <div class="as-field-control">
+                <input type="hidden" name="{{ field }}__present" value="1">
+                <div class="as-exclusion-picker" data-empty-label="{{ prompt }}">
+                    <button type="button" class="as-btn as-exclusion-trigger" aria-haspopup="dialog" aria-labelledby="{{ field }}-label {{ field }}-selection">
+                        <span class="as-exclusion-selection" id="{{ field }}-selection">{{ selected | join(', ') if selected else prompt }}</span>
+                        <span class="as-exclusion-count"{% if not selected %} hidden{% endif %}>{{ selected | length }} selected</span>
+                        <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
+                    </button>
+                    <dialog class="as-exclusion-dialog" aria-labelledby="{{ field }}-dialog-title">
+                        <div class="as-exclusion-dialog-head">
+                            <div class="as-exclusion-dialog-title-wrap">
+                                <h2 id="{{ field }}-dialog-title" tabindex="-1">{{ label }}</h2>
+                                <span class="as-exclusion-dialog-count"{% if not selected %} hidden{% endif %}>{{ selected | length }} selected</span>
+                            </div>
+                            <button type="button" class="btn-close as-exclusion-close" aria-label="Close"></button>
+                        </div>
+                        <div class="as-exclusion-dialog-body">
+                            {% if field == 'excluded_tags' %}
+                            <input type="search" class="form-control as-input as-exclusion-search" aria-label="Search tags" placeholder="Search tags…">
+                            {% endif %}
+                            <div class="as-chip-group as-exclusion-options" role="group" aria-labelledby="{{ field }}-dialog-title">
+                                {% for value in options %}
+                                <label class="as-chip">
+                                    <input type="checkbox" name="{{ field }}" value="{{ value }}"{% if value in selected %} checked{% endif %}>
+                                    <span>{{ value }}</span>
+                                </label>
+                                {% endfor %}
+                            </div>
+                            {% if field == 'excluded_tags' %}
+                            <p class="as-row-help mb-0 as-exclusion-no-results" role="status" hidden>No matching tags.</p>
+                            {% endif %}
+                        </div>
+                        <div class="as-exclusion-dialog-foot">
+                            <button type="button" class="as-btn as-exclusion-clear"{% if not selected %} hidden{% endif %}>Clear</button>
+                            <button type="button" class="as-btn as-btn--primary as-exclusion-done">Done</button>
+                        </div>
+                    </dialog>
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+        <div class="as-row as-field-row">
+            <label class="as-field-label" for="excluded_keywords">
+                <strong>Hide words</strong>
+                <span class="as-row-help d-block">Leave out titles whose name or description contains these words. Separate with commas.</span>
+            </label>
+            <div class="as-field-control">
+                <input type="hidden" name="excluded_keywords__present" value="1">
+                <input type="text" id="excluded_keywords" name="excluded_keywords" class="form-control as-input"
+                    value="{{ (user.get('excluded_keywords') or [])|join(', ') }}">
+            </div>
+        </div>
+        <p class="as-row-help mb-0">Filters apply to Discover, search, recommendations and custom catalogs. Genre and tag filters only work where the source lists genres and tags; word filters work everywhere.</p>
+    </div>
+</section>

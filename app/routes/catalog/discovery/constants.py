@@ -1,3 +1,7 @@
+import datetime
+
+STALE_SUBGENRE_AFTER = datetime.timedelta(days=2)
+
 DISCOVERY_CAT_IDS = [
     "anisync_trending",
     "anisync_highest_rated",
@@ -9,9 +13,9 @@ DISCOVERY_CAT_IDS = [
 ]
 
 
-def build_anilist_discovery_query(cur_season: str, next_season: str, year: int, next_year: int) -> str:
-    return f"""
-    fragment MediaFields on Media {{
+def build_anilist_discovery_queries(cur_season: str, next_season: str, year: int, next_year: int) -> tuple[str, str]:
+    fragment = """
+    fragment MediaFields on Media {
       id
       idMal
       genres
@@ -20,24 +24,30 @@ def build_anilist_discovery_query(cur_season: str, next_season: str, year: int, 
       averageScore
       popularity
       episodes
-      startDate {{ year }}
+      status
+      tags { name rank }
+      startDate { year month day }
       seasonYear
-      title {{
+      title {
         english
         userPreferred
         romaji
-      }}
-      coverImage {{
+        native
+      }
+      coverImage {
+        extraLarge
         large
-      }}
+      }
       bannerImage
       description
-      nextAiringEpisode {{
+      nextAiringEpisode {
         airingAt
         episode
         timeUntilAiring
-      }}
-    }}
+      }
+    }
+    """
+    first = f"""
     query {{
       trending: Page(page: 1, perPage: 50) {{
         media(type: ANIME, sort: TRENDING_DESC, isAdult: false) {{
@@ -79,6 +89,10 @@ def build_anilist_discovery_query(cur_season: str, next_season: str, year: int, 
           ...MediaFields
         }}
       }}
+    }}
+    """
+    second = f"""
+    query {{
       seasonalSpring: Page(page: 1, perPage: 50) {{
         media(type: ANIME, season: SPRING, seasonYear: {year}, sort: POPULARITY_DESC, isAdult: false) {{
           ...MediaFields
@@ -121,3 +135,4 @@ def build_anilist_discovery_query(cur_season: str, next_season: str, year: int, 
       }}
     }}
     """
+    return fragment + first, fragment + second

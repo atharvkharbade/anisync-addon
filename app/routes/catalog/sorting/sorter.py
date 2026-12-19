@@ -1,7 +1,21 @@
-from functools import cmp_to_key
+import hashlib
 import re
+from datetime import UTC, datetime
+from functools import cmp_to_key
 
-from app.routes.catalog.formatting import get_simkl_display_title, parse_iso_timestamp, prefetch_simkl_cache_titles
+from app.routes.catalog.formatting import (
+    get_kitsu_title,
+    get_simkl_display_title,
+    parse_iso_timestamp,
+    prefetch_simkl_cache_titles,
+)
+
+from .metadata import extract_item_metadata_fields
+
+
+def shuffle_catalog_items(items, user_id, catalog_id, item_id):
+    seed = f"{user_id}:{catalog_id}:{datetime.now(UTC).date()}:".encode()
+    return sorted(items, key=lambda item: hashlib.sha256(seed + str(item_id(item)).encode()).digest())
 
 
 def extract_mal_node_title(node: dict, norm_lang: str) -> str:
@@ -50,7 +64,8 @@ def sort_watchlist_items(items, sort_by, sort_order, tracker_type, bulk_details=
     Sorts watchlist items according to the specified field and direction.
     Supports score, last_updated, airing_date, year/release_date, episodes,
     progress, popularity, added_date/created_date, and title.
-    Missing/zero values always sink to the end, with title as a secondary tie-breaker.
+    Missing/zero values always sink to the end in the default order (recently updated first, then title);
+    equal values fall back to title.
     """
     if not items or sort_by == "default":
         return items
@@ -69,6 +84,46 @@ def sort_watchlist_items(items, sort_by, sort_order, tracker_type, bulk_details=
             if isinstance(it, dict) and it.get("simkl_item") and isinstance(it["simkl_item"], dict)
         ]
         prefetched_simkl_titles = prefetch_simkl_cache_titles(simkl_shows, title_lang)
+
+    prefetched_kitsu_titles = {}
+    if tracker_type == "kitsu" and norm_lang == "english":
+        from app.services.english_titles import read_english_titles_cache
+
+        k_ids = [str(it.get("kitsu_id") or "") for it in items if isinstance(it, dict) and it.get("kitsu_id")]
+        prefetched_kitsu_titles = {k: v for k, v in read_english_titles_cache(k_ids).items() if v}
+    elif tracker_type == "combined" and norm_lang == "english":
+        from app.services.english_titles import read_english_titles_cache
+
+        k_ids = [
+            str(it.get("kitsu_id") or (it.get("kitsu_item") or {}).get("id") or "")
+            for it in items
+            if isinstance(it, dict) and it.get("kitsu_item")
+        ]
+        prefetched_kitsu_titles = {k: v for k, v in read_english_titles_cache(k_ids).items() if v}
+
+    if tracker_type == "kitsu":
+        def title(item):
+            return get_kitsu_title(
+                item.get("anime") or {},
+                norm_lang,
+                kitsu_id=item.get("kitsu_id"),
+                english_titles=prefetched_kitsu_titles,
+            ).casefold()
+
+        if sort_by == "title":
+            return sorted(items, key=title, reverse=reverse)
+        field = {"last_updated": "updated_at", "release_date": "year"}.get(sort_by, sort_by)
+        direction = -1 if reverse else 1
+
+        def kitsu_key(item):
+            value = extract_item_metadata_fields(item, "kitsu").get(field) or 0
+            if not value:
+                # Items without a value go last in the default order: most recently updated first.
+                updated = extract_item_metadata_fields(item, "kitsu").get("updated_at") or 0
+                return (True, 0, -updated, title(item))
+            return (False, value * direction, 0, title(item))
+
+        return sorted(items, key=kitsu_key)
 
     def extract_title(item):
         title = ""
@@ -101,6 +156,14 @@ def sort_watchlist_items(items, sort_by, sort_order, tracker_type, bulk_details=
                 if not isinstance(show_obj, dict):
                     show_obj = {}
                 title = get_simkl_display_title(show_obj, norm_lang, bulk_details=bulk_details, prefetched_titles=prefetched_simkl_titles) or show_obj.get("en_title") or show_obj.get("title", "")
+            if (not title or title == "Unknown") and item.get("kitsu_item"):
+                k_id = item.get("kitsu_id") or (item["kitsu_item"].get("id") if isinstance(item["kitsu_item"], dict) else None)
+                title = get_kitsu_title(
+                    item["kitsu_item"]["anime"],
+                    norm_lang,
+                    kitsu_id=k_id,
+                    english_titles=prefetched_kitsu_titles,
+                )
         if not title and isinstance(item, dict):
             title = str(item.get("name") or item.get("title") or "")
         return str(title or "").strip()
@@ -108,6 +171,12 @@ def sort_watchlist_items(items, sort_by, sort_order, tracker_type, bulk_details=
     def extract_numeric(item):
         if not isinstance(item, dict):
             return 0.0
+        if tracker_type == "combined" and item.get("kitsu_item"):
+            metadata_sort = {
+                "score": "score", "last_updated": "updated_at", "airing_date": "airing_at", "episodes": "episodes",
+            }.get(sort_by)
+            if metadata_sort:
+                return extract_item_metadata_fields(item, "combined", bulk_details)[metadata_sort] or 0
         if sort_by == "score":
             score = 0
             if tracker_type == "mal":
@@ -290,6 +359,10 @@ def sort_watchlist_items(items, sort_by, sort_order, tracker_type, bulk_details=
                     if not isinstance(show_obj, dict):
                         show_obj = {}
                     yr = int(show_obj.get("year", 0) or 0)
+                if not yr and item.get("kitsu_item"):
+                    release = str(item["kitsu_item"]["anime"].get("startDate") or "")
+                    if re.fullmatch(r"[0-9]{4}(?:-[0-9]{2}){0,2}", release):
+                        return int(release.replace("-", "").ljust(8, "0"))
             if isinstance(item, dict):
                 d_val = item.get("date_val")
                 if d_val:
@@ -471,12 +544,17 @@ def sort_watchlist_items(items, sort_by, sort_order, tracker_type, bulk_details=
         a_missing = (val_a is None or val_a <= 0)
         b_missing = (val_b is None or val_b <= 0)
 
-        # Missing/zero values ALWAYS go to the very end regardless of Asc or Desc
+        # Missing/zero values ALWAYS go to the very end regardless of Asc or Desc, in the default order
+        # (most recently updated first, then A-Z). Sorting them by title in the chosen direction made
+        # e.g. "Next airing" on a list with nothing airing look like a reversed A-Z list.
         if a_missing and b_missing:
+            upd_a = extract_item_metadata_fields(a, tracker_type, bulk_details).get("updated_at") or 0
+            upd_b = extract_item_metadata_fields(b, tracker_type, bulk_details).get("updated_at") or 0
+            if upd_a != upd_b:
+                return -1 if upd_a > upd_b else 1
             title_a = extract_title(a).lower()
             title_b = extract_title(b).lower()
-            diff_title = (title_a > title_b) - (title_a < title_b)
-            return -diff_title if reverse else diff_title
+            return (title_a > title_b) - (title_a < title_b)
         if a_missing:
             return 1
         if b_missing:

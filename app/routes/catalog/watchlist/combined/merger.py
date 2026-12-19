@@ -1,3 +1,19 @@
+from collections import defaultdict
+
+from app.routes.catalog.formatting import parse_iso_timestamp
+
+_PRIMARY_IDS = ("mal_id", "anilist_id")
+_EXTERNAL_IDS = ("mal_id", "anilist_id", "simkl_id")
+
+
+def _has_primary_agreement(aliases: dict, matched: list[dict]) -> bool:
+    for field in _PRIMARY_IDS:
+        alias_val = aliases.get(field)
+        if alias_val and any(item.get(field) == alias_val for item in matched):
+            return True
+    return False
+
+
 def get_simkl_ids(item) -> dict:
     """
     Extracts IDs dictionary from a Simkl item regardless of structure (show/anime/direct).
@@ -11,11 +27,9 @@ def get_simkl_ids(item) -> dict:
     return item.get("ids") or {}
 
 
-def merge_tracker_entries(mal_entries, anilist_entries, simkl_entries) -> list[dict]:
+def merge_tracker_entries(mal_entries, anilist_entries, simkl_entries, kitsu_entries=(), kitsu_aliases=None) -> list[dict]:
     """
-    Merges watchlist entries from MAL, AniList, and Simkl into a deduplicated list
-    of unified combined items, cross-referencing entries via MAL ID and AniList ID.
-    Returns: list of dicts with keys (mal_item, anilist_item, simkl_item, mal_id, anilist_id, simkl_id)
+    Deduplicate one status bucket using tracker IDs and authoritative Kitsu aliases.
     """
     # 1. Match AniList entries and MAL entries
     al_by_mal_id = {}
@@ -135,4 +149,95 @@ def merge_tracker_entries(mal_entries, anilist_entries, simkl_entries) -> list[d
             }
         )
 
-    return combined_items
+    return _merge_kitsu_items(combined_items, kitsu_entries, kitsu_aliases or {}) if kitsu_entries else combined_items
+
+
+def _normalize_kitsu_item(entry):
+    if not isinstance(entry, dict):
+        return None
+    kitsu_id = str(entry.get("kitsu_id") or "")
+    if len(kitsu_id) > 12 or not kitsu_id.isascii() or not kitsu_id.isdecimal() or int(kitsu_id) == 0:
+        return None
+    anime = entry.get("anime")
+    anime = anime.copy() if isinstance(anime, dict) else {}
+    for field in ("titles", "posterImage"):
+        if not isinstance(anime.get(field), dict):
+            anime[field] = {}
+    episodes = str(anime.get("episodeCount") or "")
+    anime["episodeCount"] = int(episodes) if episodes.isascii() and episodes.isdecimal() and len(episodes) < 6 else 0
+    progress = str(entry.get("progress") or "")
+    progress = int(progress) if progress.isascii() and progress.isdecimal() and len(progress) < 6 else 0
+    rating = entry.get("ratingTwenty")
+    rating = rating if isinstance(rating, (int, float)) and 0 < rating <= 20 else 0
+    return {**entry, "kitsu_id": str(int(kitsu_id)), "anime": anime, "progress": progress, "ratingTwenty": rating}
+
+
+def _merge_kitsu_items(combined_items, entries, kitsu_aliases):
+    native = {}
+    for raw in entries:
+        item = _normalize_kitsu_item(raw)
+        if item is None:
+            continue
+        kid = item["kitsu_id"]
+        prior = native.get(kid)
+        if prior is None or parse_iso_timestamp(item.get("updatedAt")) > parse_iso_timestamp(prior.get("updatedAt")):
+            native[kid] = item
+
+    by_alias = defaultdict(set)
+    for index, item in enumerate(combined_items):
+        for field in _EXTERNAL_IDS:
+            if item.get(field):
+                by_alias[field, item[field]].add(index)
+    alias_owners = defaultdict(set)
+    group_owners = defaultdict(set)
+    linked = {}
+    for kid in native:
+        keys = tuple(kitsu_aliases.get(kid, {}).items())
+        matches = set()
+        for key in keys:
+            alias_owners[key].add(kid)
+            matches.update(by_alias[key])
+        aliases = kitsu_aliases.get(kid, {})
+        if _has_primary_agreement(aliases, [combined_items[index] for index in matches]):
+            # Simkl groups seasons under one show, so a row reached only through simkl_id may be
+            # another season. Once MAL/AniList agree, drop rows whose own MAL/AniList IDs differ.
+            matches = {
+                index for index in matches
+                if all(
+                    not aliases.get(field) or not combined_items[index].get(field)
+                    or combined_items[index][field] == aliases[field]
+                    for field in _PRIMARY_IDS
+                )
+            }
+        for index in matches:
+            group_owners[index].add(kid)
+        linked[kid] = sorted(matches)
+
+    removed = set()
+    for kid, entry in native.items():
+        aliases = kitsu_aliases.get(kid, {})
+        indexes = linked[kid]
+        matched = [combined_items[index] for index in indexes]
+        ids = [aliases, *matched]
+        primary_agreed = _has_primary_agreement(aliases, matched)
+        # Simkl groups seasons under one show, so a simkl_id mismatch only blocks when MAL/AniList don't agree.
+        conflict_fields = _PRIMARY_IDS if primary_agreed else _EXTERNAL_IDS
+        conflict = (
+            any(
+                len(alias_owners[key]) > 1
+                for key in aliases.items()
+                if not (primary_agreed and key[0] == "simkl_id")
+            )
+            or any(len(group_owners[index]) > 1 for index in indexes)
+            or any(len({item[field] for item in ids if item.get(field)}) > 1 for field in conflict_fields)
+        )
+        combined = dict.fromkeys((*_EXTERNAL_IDS, "mal_item", "anilist_item", "simkl_item"))
+        if not conflict:
+            combined.update({key: value for item in reversed(ids) for key, value in item.items() if value})
+        combined.update(kitsu_item=entry, kitsu_id=kid)
+        if indexes and not conflict:
+            combined_items[indexes[0]] = combined
+            removed.update(indexes[1:])
+        else:
+            combined_items.append(combined)
+    return [item for index, item in enumerate(combined_items) if index not in removed]

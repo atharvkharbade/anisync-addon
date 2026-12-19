@@ -1,8 +1,12 @@
-import logging
 import secrets
-from datetime import UTC, datetime
+
+from pymongo.errors import DuplicateKeyError
+
+from app.lib.log import get_logger
 
 from .connection import users_collection
+
+logger = get_logger("auth")
 
 
 def get_user_by_manifest_token(token: str) -> dict | None:
@@ -14,82 +18,42 @@ def get_user_by_manifest_token(token: str) -> dict | None:
     return user
 
 
-def get_user(user_id: str, for_manifest: bool = False) -> dict | None:
-    if not user_id:
+def lookup_user_key(key: str) -> tuple[dict | None, str | None]:
+    """Resolve a token, exact UID, or supported legacy UID alias in that order."""
+    if not isinstance(key, str) or not key:
+        return None, None
+    user = get_user_by_manifest_token(key)
+    if user:
+        return user, "token"
+
+    user = users_collection.find_one({"uid": key})
+    if user:
+        user.setdefault("metadata_language", "eng")
+        return user, "uid"
+
+    for prefix in ("al_", "simkl_"):
+        if key.startswith(prefix):
+            user = users_collection.find_one({"uid": key.removeprefix(prefix)})
+            if user:
+                user.setdefault("metadata_language", "eng")
+                return user, "prefixed_uid"
+            break
+    return None, None
+
+
+def legacy_uid_allowed(user: dict, lookup: str = "uid") -> bool:
+    return (
+        not user.get("manifest_token")
+        or bool(user.get("allow_legacy_uid", False))
+        or (lookup == "uid" and bool(user.get("is_guest")))
+    )
+
+
+def get_user(user_id: str, for_manifest: bool = False, *, provision_guest: bool = False) -> dict | None:
+    user, lookup = lookup_user_key(user_id)
+    if user and for_manifest and lookup != "token" and not legacy_uid_allowed(user, lookup):
         return None
-
-    # 1. Try secure manifest_token match first (O(1) index lookup)
-    user = users_collection.find_one({"manifest_token": user_id})
-    if user:
-        user.setdefault("metadata_language", "eng")
-        return user
-
-    # 2. Try exact match on uid for legacy users
-    user = users_collection.find_one({"uid": user_id})
-    if user:
-        if for_manifest and user.get("manifest_token") and not user.get("allow_legacy_uid", False) and not user.get("is_guest"):
-            return None
-        user.setdefault("metadata_language", "eng")
-        return user
-
-    # 3. Support stripping prefixes (e.g., al_6613976 -> 6613976)
-    if user_id.startswith("al_"):
-        stripped = user_id[3:]
-        user = users_collection.find_one({"uid": stripped})
-        if user:
-            if for_manifest and user.get("manifest_token") and not user.get("allow_legacy_uid", False):
-                return None
-            user.setdefault("metadata_language", "eng")
-            return user
-    elif user_id.startswith("simkl_"):
-        stripped = user_id[6:]
-        user = users_collection.find_one({"uid": stripped})
-        if user:
-            if for_manifest and user.get("manifest_token") and not user.get("allow_legacy_uid", False):
-                return None
-            user.setdefault("metadata_language", "eng")
-            return user
-
-    # 4. Support guest user auto-provisioning
-    if user_id.startswith("guest_"):
-        guest_user = {
-            "uid": user_id,
-            "manifest_token": secrets.token_urlsafe(16),
-            "allow_legacy_uid": False,
-            "username": "Guest User",
-            "is_guest": True,
-            "enable_discovery_catalogs": True,
-            "enable_catalogs": False,
-            "enable_recommendations": False,
-            "enable_search": True,
-            "hide_nsfw": True,
-            "title_language": "english",
-            "metadata_language": "eng",
-            "metadata_provider": "kitsu",
-            "meta_synopsis_provider": "kitsu",
-            "meta_episodes_provider": "anizp",
-            "meta_poster_provider": "anilist",
-            "meta_backdrop_provider": "cinemeta",
-            "meta_airing_provider": "anilist",
-            "catalogs": [
-                "anisync_search",
-                "anisync_spotlight",
-                "anisync_schedule",
-                "anisync_seasonal",
-                "anisync_top_airing",
-                "anisync_highest_rated",
-                "anisync_most_popular",
-            ],
-            "created_at": datetime.now(UTC).replace(tzinfo=None),
-        }
-        try:
-            users_collection.update_one({"uid": user_id}, {"$setOnInsert": guest_user}, upsert=True)
-            return users_collection.find_one({"uid": user_id}) or guest_user
-        except Exception as e:
-            logging.error("Failed to auto-provision guest user %s: %s", user_id, e)
-            return guest_user
-
-    return None
+    return user
 
 
 def find_user_by_mal_id(mal_id: str) -> dict | None:
@@ -108,7 +72,26 @@ def find_user_by_simkl_id(simkl_id: str) -> dict | None:
     )
 
 
-def update_user_fields(uid: str, set_fields: dict | None = None, unset_fields: list[str] | None = None) -> bool:
+def user_document_selector(user: dict) -> dict:
+    selector = {"uid": str(user["uid"])}
+    if "_id" in user:
+        selector["_id"] = user["_id"]
+    return selector
+
+
+def observed_user_fields(user: dict, fields) -> dict:
+    """Build equality predicates that distinguish a missing field from a stored null."""
+    return {
+        field: {"$exists": False} if field not in user else (
+            {"$eq": None, "$exists": True} if user[field] is None else {"$eq": user[field]}
+        )
+        for field in fields
+    }
+
+
+def update_user_fields(
+    uid: str, set_fields: dict | None = None, unset_fields: list[str] | None = None, *, expected: dict | None = None
+) -> bool:
     """Atomically update specific fields on a user document using $set and $unset.
     Prevents race conditions where full document replace_one clobbers concurrent updates.
     """
@@ -118,18 +101,40 @@ def update_user_fields(uid: str, set_fields: dict | None = None, unset_fields: l
     if set_fields:
         update_doc["$set"] = set_fields
     if unset_fields:
-        update_doc["$unset"] = {f: "" for f in unset_fields}
-    if not update_doc:
-        return True
+        update_doc["$unset"] = dict.fromkeys(unset_fields, "")
     try:
-        res = users_collection.update_one({"uid": str(uid)}, update_doc)
-        return bool(res.acknowledged)
+        selector = {"uid": str(uid), **(expected or {})}
+        if not update_doc:
+            return expected is None or users_collection.find_one(selector, {"_id": 1}) is not None
+        res = users_collection.update_one(selector, update_doc)
+        return bool(res.acknowledged and (expected is None or res.matched_count))
     except Exception as e:
-        logging.error("Failed to update user fields for %s: %s", uid, e)
+        logger.error("Failed to update user fields: %s", type(e).__name__)
+        return False
+
+
+def insert_user(user_details: dict) -> bool:
+    """Create a user once. A UID collision must never overwrite an existing account."""
+    uid = user_details.get("uid") or user_details.get("id")
+    if not uid:
+        return False
+    user_details["uid"] = str(uid)
+    if "manifest_token" not in user_details:
+        user_details["manifest_token"] = secrets.token_urlsafe(16)
+        user_details["allow_legacy_uid"] = False
+    if not user_details.get("is_guest"):
+        if "tracking_events_enabled" not in user_details:
+            user_details["tracking_events_enabled"] = True
+        if not user_details.get("tracking_events_revision"):
+            user_details["tracking_events_revision"] = secrets.token_hex(12)
+    try:
+        return users_collection.insert_one(user_details).acknowledged
+    except DuplicateKeyError:
         return False
 
 
 def store_user(user_details: dict) -> bool:
+    """Legacy fixture/compatibility writer. Request paths should use scoped field updates."""
     uid = user_details.get("uid") or user_details.get("id")
     if not uid:
         return False
@@ -144,7 +149,4 @@ def store_user(user_details: dict) -> bool:
             user_details["allow_legacy_uid"] = existing["allow_legacy_uid"]
         return users_collection.replace_one({"uid": str(uid)}, user_details).acknowledged
 
-    if "manifest_token" not in user_details:
-        user_details["manifest_token"] = secrets.token_urlsafe(16)
-        user_details["allow_legacy_uid"] = False
-    return users_collection.insert_one(user_details).acknowledged
+    return insert_user(user_details)

@@ -1,4 +1,7 @@
-import logging
+from app.lib.art_patterns import is_safe_poster_key
+from app.lib.log import get_logger
+
+logger = get_logger("meta")
 
 
 def build_custom_poster_url(
@@ -46,8 +49,8 @@ def build_custom_poster_url(
             "{simkl_id}": str(simkl_id) if simkl_id else "",
             "{tmdb_id}": str(tmdb_id) if tmdb_id else "",
             "{tvdb_id}": str(tvdb_id) if tvdb_id else "",
-            "{rpdb_key}": rpdb_key or "",
-            "{top_key}": top_key or "",
+            "{rpdb_key}": rpdb_key if is_safe_poster_key(rpdb_key) else "",
+            "{top_key}": top_key if is_safe_poster_key(top_key) else "",
         }
 
         # If pattern requires a placeholder that is empty, fallback
@@ -59,5 +62,5 @@ def build_custom_poster_url(
 
         return url
     except Exception as e:
-        logging.error("Failed to evaluate custom poster pattern: %s", e)
+        logger.error("Failed to evaluate custom poster pattern: %s", type(e).__name__)
         return fallback_poster

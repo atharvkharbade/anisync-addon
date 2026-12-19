@@ -1,0 +1,232 @@
+{% from "configure/_macros.html" import preference_switch, field_row %}
+{% macro rec_stepper(id, min_val, max_val, val, dec_label, inc_label, req=false) -%}
+<div class="as-stepper">
+    <button type="button" class="as-btn as-icon-btn" data-rec-step="-1" aria-label="{{ dec_label }}">−</button>
+    <input type="number" id="{{ id }}" name="{{ id }}" min="{{ min_val }}" max="{{ max_val }}"{% if req %} required{% endif %}
+           value="{{ val }}" class="form-control as-input">
+    <button type="button" class="as-btn as-icon-btn" data-rec-step="1" aria-label="{{ inc_label }}">+</button>
+</div>
+{%- endmacro %}
+
+<section class="anisync-tab-pane as-section" id="tab-recommendations" aria-labelledby="tab-btn-recommendations">
+    {% if not user.get('is_guest') %}
+    {% set default_themes = user.get('rec_theme_rows', 1) %}
+    {% set cur_ai_provider = (user.get('ai_provider') or 'gemini')|lower %}
+    {% if cur_ai_provider not in ['gemini', 'deepseek'] %}{% set cur_ai_provider = 'gemini' %}{% endif %}
+    <div class="as-card as-options-card">
+
+        {{ preference_switch('enable_recommendations', 'Show recommendations', 'Show anime picks based on what you watch.', user.get('enable_recommendations', false)) }}
+
+        <!-- Recommendations Sub-Options (only visible when enabled) -->
+        <div id="recommendations-options" {% if not user.get('enable_recommendations', False) %}style="display: none;"{% endif %}>
+            <div class="as-rec-group">
+                <p class="as-rec-subhead">Recommendation rows</p>
+                {% if rec_live_names %}
+                    {% call field_row('rec_item_slots', 'Because you watched', 'Rows named after shows you recently loved or finished.') %}
+                        {{ rec_stepper('rec_item_slots', 1, 3, user.get('rec_item_slots', 2), 'Fewer recommendation rows', 'More recommendation rows') }}
+                    {% endcall %}
+                {% else %}
+                <div class="as-row">
+                    <div>
+                        <strong>More from your Watchlist</strong>
+                        <span class="as-row-help d-block">Daily picks based on shows you loved or finished. Link Stremio or Nuvio under Accounts to split into per-show rows.</span>
+                    </div>
+                </div>
+                {% endif %}
+
+                {% if rec_live_names %}
+                    {% call field_row('rec_theme_rows', 'Theme rows', 'Rows built around genres and themes you enjoy.') %}
+                        {{ rec_stepper('rec_theme_rows', 0, 3, default_themes, 'Fewer theme rows', 'More theme rows', req=true) }}
+                    {% endcall %}
+                {% else %}
+                {% set theme_row_enabled = default_themes > 0 and (user.get('catalogs') is none or 'anisync_theme' in user.get('catalogs', [])) %}
+                {{ preference_switch('enable_theme_row', 'Theme Picks for You', 'Row built around themes from your taste. Link Stremio or Nuvio under Accounts to split into named theme rows.', theme_row_enabled) }}
+                <input type="hidden" id="rec_theme_rows" name="rec_theme_rows" value="{{ default_themes }}">
+                {% endif %}
+
+                {% if rec_live_names and rec_refresh_csrf and user.get('enable_recommendations') %}
+                <div class="as-row as-field-row" id="rec-refresh-row">
+                    <div class="as-field-label">
+                        <strong>Refresh my rows</strong>
+                        <span class="as-row-help d-block">Get new shows and themes. When row names change, AniSync automatically reinstalls itself in linked profiles it can manage.</span>
+                        <span class="as-row-help as-field-note d-block" id="rec-refresh-status" role="status" aria-live="polite"></span>
+                    </div>
+                    <div class="as-field-control">
+                        <button type="button" class="as-btn as-btn--compact as-field-action" id="rec-refresh-btn" data-csrf="{{ rec_refresh_csrf }}" data-apps="{{ rec_refresh_apps }}">Refresh</button>
+                    </div>
+                </div>
+                {% endif %}
+
+                {{ preference_switch('recommend-top-picks', 'Top Picks for You', 'A single row of anime ranked for your taste.', false) }}
+            </div>
+
+            <div class="as-rec-group">
+                <p class="as-rec-subhead">Filtering &amp; tuning</p>
+                {{ preference_switch('recommendations_filter_watched', 'Hide shows already on my lists', 'Keep titles from your tracker lists out of recommendations.', user.get('recommendations_filter_watched', true)) }}
+
+                <details class="as-advanced">
+                    <summary>Advanced</summary>
+
+                    <!-- AI Recommendations Section -->
+                    <div id="gemini-key-section" class="as-rec-advanced-block">
+                        {{ preference_switch('enable_ai_recommendations', 'AI-boosted recommendations', 'Uses your Gemini or DeepSeek key to rank picks closer to your taste and name theme rows.', user.get('enable_ai_recommendations', user.get('gemini_api_key') or user.get('deepseek_api_key'))) }}
+
+                        <!-- AI Provider & Key Options (only visible when enabled) -->
+                        <div id="ai-recommendations-options" {% if not user.get('enable_ai_recommendations', True if (user.get('gemini_api_key') or user.get('deepseek_api_key')) else False) %}style="display: none;"{% endif %}>
+                            <input type="hidden" id="ai_provider" name="ai_provider" value="{{ cur_ai_provider }}">
+                            <div class="as-ai-provider as-rec-genre-head">
+                                <div>
+                                    <span class="as-rec-genre-title d-block" id="ai-provider-label">AI provider</span>
+                                    <span class="as-row-help d-block">Choose which model ranks picks and names themes.</span>
+                                </div>
+                                <div class="as-rec-seg" role="group" aria-labelledby="ai-provider-label">
+                                    <button type="button" class="as-rec-seg-btn{% if cur_ai_provider == 'gemini' %} active{% endif %}" data-ai-provider="gemini" aria-pressed="{{ 'true' if cur_ai_provider == 'gemini' else 'false' }}">
+                                        <img src="/assets/gemini_logo.png" width="16" height="16" alt="" aria-hidden="true">
+                                        <span>Google Gemini</span>
+                                    </button>
+                                    <button type="button" class="as-rec-seg-btn{% if cur_ai_provider == 'deepseek' %} active{% endif %}" data-ai-provider="deepseek" aria-pressed="{{ 'true' if cur_ai_provider == 'deepseek' else 'false' }}">
+                                        <img src="/assets/deepseek_logo.png" width="16" height="16" alt="" aria-hidden="true">
+                                        <span>DeepSeek</span>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <!-- Google Gemini Key Container -->
+                            <div id="gemini-provider-container" class="as-key-field {% if cur_ai_provider != 'gemini' %}d-none{% endif %}">
+                                <div class="gemini-input-wrapper position-relative">
+                                    <label class="visually-hidden" for="gemini_api_key">Gemini API key</label>
+                                    <input type="text" id="gemini_api_key" name="gemini_api_key" class="gemini-input as-secret-key"
+                                        value="{{ user.get('gemini_api_key', '') }}"
+                                        placeholder="Gemini API key here" autocomplete="off" spellcheck="false" autocapitalize="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
+                                    <button type="button" class="gemini-btn" id="toggle-gemini-visibility" aria-label="Toggle Gemini key visibility">
+                                        <i class="fa-regular fa-eye" id="gemini-eye-icon"></i>
+                                    </button>
+                                    <button type="button" class="gemini-btn gemini-btn--validate" id="validate-gemini-btn" aria-label="Test Gemini key"
+                                        title="Validate Key">
+                                        <i id="gemini-check-icon"
+                                            class="fa-solid {% if user.get('gemini_api_key') %}{% if user.get('gemini_key_valid') == False %}fa-circle-xmark text-danger{% else %}fa-circle-check text-success{% endif %}{% else %}fa-circle-check text-secondary{% endif %}"></i>
+                                    </button>
+                                </div>
+
+                                <div class="d-flex justify-content-between align-items-center flex-wrap gap-1 mt-2">
+                                    <span id="gemini-validation-status"
+                                        class="small text-nowrap {% if user.get('gemini_api_key') %}{% if user.get('gemini_key_valid') == False %}text-danger{% else %}text-success fw-medium{% endif %}{% else %}text-secondary{% endif %}" style="font-size: var(--as-text-xs);">
+                                        {% if user.get('gemini_api_key') %}
+                                        {% if user.get('gemini_key_valid') == False %}
+                                        Invalid Gemini API key
+                                        {% else %}
+                                        API key verified ✓
+                                        {% endif %}
+                                        {% else %}
+                                        Not verified
+                                        {% endif %}
+                                    </span>
+                                    <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer"
+                                        class="small text-info text-decoration-none text-nowrap" style="font-size: var(--as-text-xs);">
+                                        Get Gemini API Key <i class="fa-solid fa-arrow-up-right-from-square ms-1"
+                                            style="font-size: 0.65rem;"></i>
+                                    </a>
+                                </div>
+                            </div>
+
+                            <!-- DeepSeek Key Container -->
+                            <div id="deepseek-provider-container" class="as-key-field {% if cur_ai_provider != 'deepseek' %}d-none{% endif %}">
+                                <div class="gemini-input-wrapper position-relative">
+                                    <label class="visually-hidden" for="deepseek_api_key">DeepSeek API key</label>
+                                    <input type="text" id="deepseek_api_key" name="deepseek_api_key" class="gemini-input as-secret-key"
+                                        value="{{ user.get('deepseek_api_key', '') }}"
+                                        placeholder="DeepSeek API key here" autocomplete="off" spellcheck="false" autocapitalize="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
+                                    <button type="button" class="gemini-btn" id="toggle-deepseek-visibility" aria-label="Toggle DeepSeek key visibility">
+                                        <i class="fa-regular fa-eye" id="deepseek-eye-icon"></i>
+                                    </button>
+                                    <button type="button" class="gemini-btn gemini-btn--validate" id="validate-deepseek-btn" aria-label="Test DeepSeek key"
+                                        title="Validate Key">
+                                        <i id="deepseek-check-icon"
+                                            class="fa-solid {% if user.get('deepseek_api_key') %}{% if user.get('deepseek_key_valid') == False %}fa-circle-xmark text-danger{% else %}fa-circle-check text-success{% endif %}{% else %}fa-circle-check text-secondary{% endif %}"></i>
+                                    </button>
+                                </div>
+
+                                <div class="d-flex justify-content-between align-items-center flex-wrap gap-1 mt-2">
+                                    <span id="deepseek-validation-status"
+                                        class="small text-nowrap {% if user.get('deepseek_api_key') %}{% if user.get('deepseek_key_valid') == False %}text-danger{% else %}text-success fw-medium{% endif %}{% else %}text-secondary{% endif %}" style="font-size: var(--as-text-xs);">
+                                        {% if user.get('deepseek_api_key') %}
+                                        {% if user.get('deepseek_key_valid') == False %}
+                                        Invalid DeepSeek API key
+                                        {% else %}
+                                        API key verified ✓
+                                        {% endif %}
+                                        {% else %}
+                                        Not verified
+                                        {% endif %}
+                                    </span>
+                                    <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener noreferrer"
+                                        class="small text-info text-decoration-none text-nowrap" style="font-size: var(--as-text-xs);">
+                                        Get DeepSeek API Key <i class="fa-solid fa-arrow-up-right-from-square ms-1"
+                                            style="font-size: 0.65rem;"></i>
+                                    </a>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Exclude Genres (dialog pickers matching Content filters) -->
+                    <div id="rec-exclude-genres" class="as-rec-advanced-block">
+                        {% for kind, label, prompt in [
+                            ('movie', 'Exclude movie genres', 'Choose movie genres'),
+                            ('series', 'Exclude series genres', 'Choose series genres'),
+                        ] %}
+                        {% set key = 'rec_excluded_' ~ kind ~ '_genres' %}
+                        {% set selected = anime_genres | select('in', user.get(key) or []) | list %}
+                        <div class="as-row as-field-row as-exclusion-row" role="group" aria-label="{{ label }}">
+                            <div class="as-field-label">
+                                <strong id="{{ key }}-label">{{ label }}</strong>
+                                <span class="as-row-help d-block">Hide selected genres from {{ 'movie' if kind == 'movie' else 'series' }} recommendations.</span>
+                            </div>
+                            <div class="as-field-control">
+                                <input type="hidden" name="{{ key }}__present" value="1">
+                                <div class="as-exclusion-picker" data-empty-label="{{ prompt }}">
+                                    <button type="button" class="as-btn as-exclusion-trigger" aria-haspopup="dialog" aria-labelledby="{{ key }}-label {{ key }}-selection">
+                                        <span class="as-exclusion-selection" id="{{ key }}-selection">{{ selected | join(', ') if selected else prompt }}</span>
+                                        <span class="as-exclusion-count"{% if not selected %} hidden{% endif %}>{{ selected | length }} selected</span>
+                                        <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
+                                    </button>
+                                    <dialog class="as-exclusion-dialog" aria-labelledby="{{ key }}-dialog-title">
+                                        <div class="as-exclusion-dialog-head">
+                                            <div class="as-exclusion-dialog-title-wrap">
+                                                <h2 id="{{ key }}-dialog-title" tabindex="-1">{{ label }}</h2>
+                                                <span class="as-exclusion-dialog-count"{% if not selected %} hidden{% endif %}>{{ selected | length }} selected</span>
+                                            </div>
+                                            <button type="button" class="btn-close as-exclusion-close" aria-label="Close"></button>
+                                        </div>
+                                        <div class="as-exclusion-dialog-body">
+                                            <div class="as-chip-group as-exclusion-options" role="group" aria-labelledby="{{ key }}-dialog-title">
+                                                {% for genre in anime_genres %}
+                                                <label class="as-chip">
+                                                    <input type="checkbox" name="{{ key }}" value="{{ genre }}"{% if genre in selected %} checked{% endif %}>
+                                                    <span>{{ genre }}</span>
+                                                </label>
+                                                {% endfor %}
+                                            </div>
+                                        </div>
+                                        <div class="as-exclusion-dialog-foot">
+                                            <button type="button" class="as-btn as-exclusion-clear"{% if not selected %} hidden{% endif %}>Clear</button>
+                                            <button type="button" class="as-btn as-btn--primary as-exclusion-done">Done</button>
+                                        </div>
+                                    </dialog>
+                                </div>
+                            </div>
+                        </div>
+                        {% endfor %}
+                    </div>
+                </details>
+            </div>
+        </div>
+    </div>
+    {% else %}
+        <div class="as-card">
+            <h2>Personalized recommendations</h2>
+            <p class="as-row-help mb-3">Connect an anime tracker (MAL, AniList, Simkl, Kitsu) or sign in with Stremio or Nuvio in Accounts to unlock personalized recommendations.</p>
+            <button type="button" class="as-btn as-btn--connect fw-semibold" onclick="switchTab('accounts', {focus: true})">Go to Accounts</button>
+        </div>
+    {% endif %}
+</section>

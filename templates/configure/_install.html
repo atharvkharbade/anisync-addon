@@ -1,0 +1,220 @@
+<!-- TAB 5: Install & Danger Zone -->
+{% set stremio_grant = (playback_grants|default({})).get('stremio') %}
+{% set nuvio_grant = (playback_grants|default({})).get('nuvio') %}
+{% set stremio_ready = stremio_grant and not stremio_grant.expired %}
+{% set stremio_direct = stremio_ready and stremio_grant.can_manage_addons %}
+{% set nuvio_ready = nuvio_grant and not nuvio_grant.expired and nuvio_config %}
+{% set only_stremio = stremio_ready and not nuvio_ready %}
+{% set only_nuvio = nuvio_ready and not stremio_ready %}
+
+{% macro delivery_badge(provider) -%}
+{% if install_delivery %}
+{% set status = install_delivery.get(provider, {}).get('status') %}
+{% if status and status != 'not_connected' %}
+<p class="as-row-help as-install-delivery" aria-live="polite">Link reset: {{ install_delivery_labels[status] }}</p>
+{% endif %}
+{% endif %}
+{%- endmacro %}
+
+{% macro stremio_card(hero=false) -%}
+<article class="as-install-card{% if hero %} as-install-card--hero{% endif %}" data-install-app="stremio">
+    <div class="as-install-card-head">
+        <div class="as-install-card-title">
+            <img src="{{ static_asset('img/stremio.png') }}" width="24" height="24" alt="" aria-hidden="true">
+            <h3>Stremio</h3>
+        </div>
+        {% if stremio_ready %}
+        <span class="as-account-status as-account-status--ok">
+            <i class="fa-solid fa-circle-check" aria-hidden="true"></i>
+            {% if stremio_grant.profile_name %}<span class="as-status-word">Connected · </span>{{ stremio_grant.profile_name }}{% else %}Connected{% endif %}
+        </span>
+        {% elif stremio_grant and stremio_grant.expired %}
+        <span class="as-account-status as-account-status--warn">
+            <i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>
+            Session expired
+        </span>
+        {% endif %}
+    </div>
+    {% if stremio_direct %}
+    <p class="as-row-help as-install-card-copy">If already installed, AniSync will be removed and reinstalled in the same position.</p>
+    <div class="as-install-card-actions">
+        <button type="button" class="as-btn as-btn--connect fw-semibold" id="stremio-install-btn">Install to Stremio</button>
+    </div>
+    <p id="stremio-install-status" class="as-row-help as-install-status" role="status"></p>
+    {% else %}
+    <p class="as-row-help as-install-card-copy">
+        {% if stremio_ready %}This Stremio profile can’t manage addons automatically. Use Open in Stremio or Stremio Web below.
+        {% elif stremio_grant and stremio_grant.expired %}Session expired. Reconnect in Accounts for 1-click install, or launch manually below.
+        {% else %}Open AniSync directly in the Stremio desktop app or Stremio Web.{% endif %}
+    </p>
+    <div class="as-install-card-actions">
+        <a class="as-btn as-btn--connect fw-semibold" href="{{ manifest_magnet }}" id="direct_install_btn">Open in Stremio</a>
+        <a class="as-btn" href="https://web.stremio.com/#/addons?addon={{ manifest_url | urlencode }}"
+           id="stremio-web-install" target="_blank" rel="noopener noreferrer">Stremio Web</a>
+    </div>
+    {% endif %}
+    {{ delivery_badge('stremio') }}
+</article>
+{%- endmacro %}
+
+{% macro nuvio_card(hero=false) -%}
+<article class="as-install-card{% if hero %} as-install-card--hero{% endif %}" data-install-app="nuvio">
+    <div class="as-install-card-head">
+        <div class="as-install-card-title">
+            <img src="{{ static_asset('img/nuvio.png') }}" width="24" height="24" alt="" aria-hidden="true">
+            <h3>Nuvio</h3>
+        </div>
+        {% if nuvio_ready %}
+        <span class="as-account-status as-account-status--ok">
+            <i class="fa-solid fa-circle-check" aria-hidden="true"></i>
+            {% if nuvio_grant.profile_name %}<span class="as-status-word">Connected · </span>{{ nuvio_grant.profile_name }}{% else %}Connected{% endif %}
+        </span>
+        {% elif nuvio_grant and nuvio_grant.expired %}
+        <span class="as-account-status as-account-status--warn">
+            <i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>
+            Session expired
+        </span>
+        {% endif %}
+    </div>
+    {% if nuvio_ready %}
+    <p class="as-row-help as-install-card-copy">If already installed, AniSync will be removed and reinstalled in the same position.</p>
+    <div class="as-install-card-actions">
+        <button class="as-btn as-btn--connect fw-semibold" type="button" id="nuvio-install-dialog">Install to Nuvio</button>
+    </div>
+    <p id="nuvio-install-status" class="as-row-help as-install-status" role="status"></p>
+    {% else %}
+    <p class="as-row-help as-install-card-copy">
+        {% if nuvio_grant and nuvio_grant.expired %}Session expired. Reconnect in Accounts for 1-click install, or paste the link in Nuvio → Settings → Content &amp; Discovery → Addons.
+        {% else %}Copy the manifest link below and paste it into Nuvio under Settings → Content &amp; Discovery → Addons.{% endif %}
+    </p>
+    <div class="as-install-card-actions">
+        <button type="button" class="as-btn" data-copy-install>Copy for Nuvio</button>
+    </div>
+    {% endif %}
+    {{ delivery_badge('nuvio') }}
+</article>
+{%- endmacro %}
+
+            <div class="anisync-tab-pane as-section" id="tab-install" role="region" aria-labelledby="tab-btn-install">
+
+                <section class="as-card">
+                    <h2><i class="fa-solid fa-download as-section-icon me-2" aria-hidden="true"></i>Install AniSync</h2>
+                    <p class="as-note as-note--warn as-install-unsaved" role="status">
+                        Save your changes before reinstalling AniSync.
+                    </p>
+                    <p class="as-note" role="status" data-reinstall-banner hidden>
+                        Reinstall AniSync in Stremio or Nuvio to apply your saved changes.
+                    </p>
+
+                    {% if only_stremio %}
+                    {{ stremio_card(hero=true) }}
+                    <div class="as-install-secondary">
+                        <div class="as-install-secondary-copy">
+                            <img src="{{ static_asset('img/nuvio.png') }}" width="20" height="20" alt="" aria-hidden="true">
+                            <span>
+                                <strong>Also use Nuvio?</strong>
+                                {% if nuvio_grant and nuvio_grant.expired %}
+                                Reconnect Nuvio in Accounts for 1-click install, or paste the link below in Settings → Content &amp; Discovery → Addons.
+                                {% else %}
+                                Copy the manifest URL below and paste it in Nuvio under Settings → Content &amp; Discovery → Addons.
+                                {% endif %}
+                            </span>
+                        </div>
+                        <button type="button" class="as-btn as-install-subbtn" data-copy-install>Copy link</button>
+                    </div>
+                    {{ delivery_badge('nuvio') }}
+                    {% elif only_nuvio %}
+                    {{ nuvio_card(hero=true) }}
+                    <div class="as-install-secondary">
+                        <div class="as-install-secondary-copy">
+                            <img src="{{ static_asset('img/stremio.png') }}" width="20" height="20" alt="" aria-hidden="true">
+                            <span>
+                                <strong>Also use Stremio?</strong>
+                                {% if stremio_grant and stremio_grant.expired %}
+                                Reconnect Stremio in Accounts for 1-click install, or launch manually.
+                                {% else %}
+                                Open AniSync in the Stremio app or Stremio Web.
+                                {% endif %}
+                            </span>
+                        </div>
+                        <div class="as-install-sublinks">
+                            <a class="as-btn as-install-subbtn" href="{{ manifest_magnet }}" id="direct_install_btn">Open in Stremio</a>
+                            <a class="as-btn as-install-subbtn" href="https://web.stremio.com/#/addons?addon={{ manifest_url | urlencode }}"
+                               id="stremio-web-install" target="_blank" rel="noopener noreferrer">Stremio Web</a>
+                        </div>
+                    </div>
+                    {{ delivery_badge('stremio') }}
+                    {% else %}
+                    <div class="as-install-grid">
+                        {{ stremio_card() }}
+                        {{ nuvio_card() }}
+                    </div>
+                    {% endif %}
+
+                    <div class="manifest-wrap as-install-url-box">
+                        <label for="manifest_url" class="manifest-label">Manifest URL</label>
+                        <div class="as-url-field">
+                            <input type="text" id="manifest_url" class="form-control as-input" value="{{ manifest_url }}" readonly>
+                            <button type="button" class="as-btn as-url-copy" data-copy-install>
+                                <i class="fa-regular fa-copy" aria-hidden="true"></i>
+                                <span>Copy</span>
+                            </button>
+                        </div>
+                        {% if stremio_direct %}
+                        <p class="as-row-help as-install-manual-links">
+                            Manual Stremio install:
+                            <a href="{{ manifest_magnet }}" id="direct_install_btn">Open in Stremio</a>
+                            <span aria-hidden="true">·</span>
+                            <a href="https://web.stremio.com/#/addons?addon={{ manifest_url | urlencode }}"
+                               id="stremio-web-install" target="_blank" rel="noopener noreferrer">Stremio Web</a>
+                        </p>
+                        {% endif %}
+                        <p class="as-row-help as-install-manual-hint">Installing manually? Place AniSync above other anime metadata addons.</p>
+                    </div>
+
+                    <div class="as-addon-order" id="addon-order"{% if stremio_ready or nuvio_ready %} data-addon-order-check{% endif %}>
+                        <div id="addon-order-warnings"></div>
+                    </div>
+                    <dialog class="as-addon-order-dialog" id="addon-order-dialog" aria-labelledby="addon-order-dialog-title">
+                        <div class="as-addon-order-dialog-head">
+                            <span class="as-addon-order-badge" aria-hidden="true"><i class="fa-solid fa-triangle-exclamation"></i></span>
+                            <h2 id="addon-order-dialog-title" tabindex="-1">Another addon is overriding AniSync</h2>
+                            <button type="button" class="btn-close" data-addon-order-close aria-label="Close"></button>
+                        </div>
+                        <div class="as-addon-order-dialog-body" id="addon-order-dialog-body"></div>
+                        <div class="as-addon-order-dialog-foot">
+                            <button type="button" class="as-btn as-btn--compact" id="addon-order-dialog-dismiss" data-addon-order-close>Not now</button>
+                        </div>
+                    </dialog>
+
+                    {% if install_reset_csrf %}
+                    <div class="as-install-footer">
+                        <div class="as-install-footer-copy">
+                            <strong>Reset install link</strong>
+                            <span class="as-row-help d-block">Generates a new manifest URL and invalidates older links.</span>
+                        </div>
+                        <button type="button" class="as-btn as-install-reset-btn" data-bs-toggle="modal" data-bs-target="#installResetModal">
+                            {{ install_reset_label }}
+                        </button>
+                    </div>
+                    {% endif %}
+                </section>
+
+                {% if playback_owner %}
+                <!-- Danger Zone Card -->
+                <div class="as-card as-card--danger">
+                    <h2>
+                        <i class="fa-solid fa-triangle-exclamation me-2"></i><span>Danger Zone</span>
+                    </h2>
+                    <p class="as-row-help mb-3">
+                        Permanently delete your user records, {% if not user.get('is_guest') %}disconnect connected accounts, and {% endif %}clear all saved catalog preferences.
+                    </p>
+                    <button type="button" class="as-btn as-btn--danger" data-bs-toggle="modal" data-bs-target="#deleteAccountModal">
+                        <i class="fa-solid fa-trash-can me-2"></i><span>Delete User Records</span>
+                    </button>
+                </div>
+
+                {% endif %}
+
+
+            </div>

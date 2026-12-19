@@ -1,0 +1,108 @@
+{% from "configure/_macros.html" import setting_select, preference_switch, select_row, field_row %}
+<div class="anisync-tab-pane as-section" id="tab-metadata" role="region" aria-labelledby="tab-btn-metadata">
+    <div class="as-card as-options-card">
+        <h2>Source</h2>
+        {{ select_row('metadata_provider', 'Metadata provider', 'Where titles, descriptions and scores come from.', user.get('metadata_provider', 'kitsu'), [
+            ('kitsu', 'Kitsu'),
+            ('anilist', 'AniList'),
+            ('mal', 'MyAnimeList'),
+            ('tvdb', 'TheTVDB'),
+            ('custom', 'Custom')
+        ], note='Falls back to Kitsu when something is missing.') }}
+
+        <details id="custom_metadata_options_container" class="as-advanced as-options-nested {% if user.get('metadata_provider', 'kitsu') != 'custom' %}d-none{% endif %}">
+            <summary>Custom sources</summary>
+            {{ select_row('meta_synopsis_provider', 'Series synopsis', 'Descriptions and community scores.', user.get('meta_synopsis_provider', 'kitsu'), [
+                ('kitsu', 'Kitsu'),
+                ('anilist', 'AniList'),
+                ('mal', 'MyAnimeList'),
+                ('tvdb', 'TheTVDB')
+            ]) }}
+            {{ select_row('meta_episodes_provider', 'Episode summaries', 'Episode titles, descriptions and thumbnails.', user.get('meta_episodes_provider', 'anizp'), [
+                ('anizp', 'AniZip'),
+                ('kitsu', 'Kitsu'),
+                ('mal', 'MyAnimeList'),
+                ('tvdb', 'TheTVDB')
+            ]) }}
+            {{ select_row('meta_airing_provider', 'Airing countdowns', 'Weekly release schedule and countdowns.', user.get('meta_airing_provider', 'anilist'), [
+                ('kitsu', 'Kitsu'),
+                ('anilist', 'AniList'),
+                ('mal', 'MyAnimeList')
+            ]) }}
+        </details>
+        {{ select_row('cast_source', 'Cast', 'Who\'s shown in the cast list. AniList and MyAnimeList show the Japanese voice actors with photos.', cast_source|default('anilist'), [
+            ('anilist', 'AniList'),
+            ('mal', 'MyAnimeList'),
+            ('kitsu', 'Kitsu'),
+            ('cinemeta', 'Cinemeta'),
+            ('off', 'Off')
+        ]) }}
+    </div>
+
+    {% set cur_meta_lang = (cur_metadata_language|default(user.get('metadata_language', 'eng')) or 'eng')|lower %}
+    {% set meta_lang_list = supported_metadata_languages if supported_metadata_languages is defined else {
+        'eng': {'label': 'English'},
+        'fra': {'label': 'French (Français)'},
+        'spa': {'label': 'Spanish (Español)'},
+        'deu': {'label': 'German (Deutsch)'},
+        'ita': {'label': 'Italian (Italiano)'},
+        'pt': {'label': 'Portuguese - Brazil (Português BR)'},
+        'por': {'label': 'Portuguese - Portugal (Português)'},
+        'rus': {'label': 'Russian (Русский)'},
+        'kor': {'label': 'Korean (한국어)'},
+        'zho': {'label': 'Chinese - Simplified (简体中文)'},
+        'jpn': {'label': 'Japanese (日本語)'}
+    } %}
+    {% if cur_meta_lang not in meta_lang_list %}{% set cur_meta_lang = 'eng' %}{% endif %}
+
+    <div class="as-card as-options-card">
+        <h2>Language</h2>
+        {{ select_row('title_language', 'Catalog titles', 'Title language on catalog cards and search results.', user.get('title_language', 'english'), catalog_title_languages, note='Uses the romanized Japanese title when yours is unavailable.') }}
+        {% call field_row('metadata_language', 'Detail pages', 'Language for titles, synopses and episode summaries.', note='Falls back to English when a translation is missing.') %}
+        <select id="metadata_language" name="metadata_language" aria-label="Metadata language" class="form-select as-select">
+            {% for code, language in meta_lang_list.items() %}
+            <option value="{{ code }}"{% if code == cur_meta_lang %} selected{% endif %}>{{ language['label'] }}</option>
+            {% endfor %}
+        </select>
+        {% endcall %}
+    </div>
+
+    <div class="as-card as-options-card">
+        <h2>Episode and description extras</h2>
+        {{ preference_switch('show_filler_tags', 'Label filler episodes', 'Add [Filler] before filler episodes and [Mixed] before episodes that mix canon and filler.', user.get('show_filler_tags', false)) }}
+        {{ preference_switch('show_recap_tags', 'Label recap episodes', 'Add [Recap] before recap episode titles.', user.get('show_recap_tags', false)) }}
+        {{ preference_switch('skip_filler_episodes', 'Hide filler episodes', 'Leave filler episodes out of the episode list.', user.get('skip_filler_episodes', false)) }}
+        {{ preference_switch('skip_mixed_episodes', 'Hide mixed episodes', 'Leave out episodes that mix canon and filler.', user.get('skip_mixed_episodes', false)) }}
+        {{ preference_switch('skip_recap_episodes', 'Hide recap episodes', 'Leave recap episodes out of the episode list.', user.get('skip_recap_episodes', false)) }}
+        <p class="as-row-help"><strong>Stremio:</strong> turning these on or off can move watched checkmarks on shows you've already started. Choose your settings before starting a show. Nuvio isn't affected.</p>
+        {{ select_row('spoiler_protection', 'Spoiler protection', "Blurs thumbnails and hides descriptions of episodes you haven't watched yet, based on your tracker progress.", spoiler_protection|default('off'), [
+            ('off', 'Off'),
+            ('airing', 'Airing shows'),
+            ('finished', 'Finished shows'),
+            ('all', 'All shows')
+        ]) }}
+        {% if not user.get('is_guest') %}
+        {# Point at real app checkmarks ("Mark watched" in Tracking & Sync) so the label isn't the only option people know about. #}
+        {% set app_names = {'stremio': 'Stremio', 'nuvio': 'Nuvio'} %}
+        {% set live_apps = [] %}{% set marking_apps = [] %}
+        {% for provider, grant in (playback_grants or {}).items() if grant and not grant.get('expired') %}
+            {% set _ = live_apps.append(app_names.get(provider, provider|title)) %}
+            {% if grant.get('watched_sync_enabled') is sameas true %}{% set _ = marking_apps.append(app_names.get(provider, provider|title)) %}{% endif %}
+        {% endfor %}
+        {% set watched_note %}
+            {%- if marking_apps -%}
+                {{ marking_apps|join(' and ') }} already {{ 'shows' if marking_apps|length == 1 else 'show' }} checkmarks for these, so you may not need this.
+            {%- elif live_apps -%}
+                {{ live_apps|join(' and ') }} can show real checkmarks instead.
+                <a href="#tracking" onclick="switchTab('tracking'); setTimeout(() => document.getElementById('playback-watched')?.scrollIntoView({block: 'start', behavior: 'smooth'}), 50); return false;" class="text-info text-decoration-none fw-medium">Turn on Mark watched →</a>
+            {%- else -%}
+                Want real checkmarks instead? Connect Stremio or Nuvio, then turn on Mark watched.
+                <a href="#accounts" onclick="switchTab('accounts'); return false;" class="text-info text-decoration-none fw-medium">Go to Accounts →</a>
+            {%- endif -%}
+        {% endset %}
+        {{ preference_switch('show_watched_tags', 'Label watched episodes', 'Add [Watched] before episode titles you’ve finished.', user.get('show_watched_tags', false), watched_note) }}
+        {{ preference_switch('show_tracking_in_synopsis', 'Show my progress in descriptions', 'Example: [Watching · Progress: 9/12 Ep]', user.get('show_tracking_in_synopsis', false)) }}
+        {% endif %}
+        {{ preference_switch('show_airing_in_synopsis', 'Show when the next episode airs', 'Example: [Next Airing: Ep 10 in 23h]', user.get('show_airing_in_synopsis', false)) }}
+    </div>
+</div>

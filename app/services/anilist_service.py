@@ -1,7 +1,11 @@
-import logging
+from datetime import UTC, datetime
 from enum import Enum
 
 from app.api import anilist as al_api
+from app.lib.log import get_logger
+from app.services.sync_result import TrackerResult
+
+logger = get_logger("sync")
 
 
 class UpdateStatus(Enum):
@@ -12,41 +16,50 @@ class UpdateStatus(Enum):
 
 
 async def sync_anilist(user: dict, anilist_id: str, episode: int, sync_unlisted: bool) -> UpdateStatus:
+    result = await sync_anilist_result(user, anilist_id, episode, sync_unlisted)
+    return result.raw_status
+
+
+async def sync_anilist_result(
+    user: dict, anilist_id: str, episode: int, sync_unlisted: bool, *, allow_rewatch=True, before_write=None
+) -> TrackerResult:
     if user.get("anilist_token_expired"):
-        logging.info("Skipping AniList sync for user %s: token is expired", user.get("uid"))
-        return UpdateStatus.FAIL
+        logger.debug("Skipping AniList sync: token is expired")
+        return TrackerResult.from_status(UpdateStatus.FAIL, reason="token expired", skipped=True)
 
     from app.services.db import is_anilist_in_cooldown, reset_anilist_error_counter
     if is_anilist_in_cooldown(user):
-        logging.info("Skipping AniList sync for user %s due to temporary auth error cooldown", user.get("uid"))
-        return UpdateStatus.FAIL
+        logger.debug("Skipping AniList sync due to temporary auth error cooldown")
+        return TrackerResult.from_status(UpdateStatus.FAIL, reason="temporary auth cooldown", skipped=True)
 
     token = user.get("anilist_token", "")
     try:
         media = await al_api.get_media_status(token, int(anilist_id), use_cache=False)
     except al_api.AnilistTokenInvalidError as e:
-        logging.warning("AniList token invalid during get_media_status for user %s: %s", user.get("uid"), e)
+        logger.warning("AniList token invalid during get_media_status: %s", type(e).__name__)
         from app.services.db import handle_invalid_anilist_token
         handle_invalid_anilist_token(user.get("uid"))
-        return UpdateStatus.FAIL
+        return TrackerResult.from_status(UpdateStatus.FAIL, reason="token rejected")
     except Exception as e:
-        logging.error("AniList get_media_status failed: %s", e)
-        return UpdateStatus.FAIL
+        logger.warning("AniList get_media_status failed: %s", type(e).__name__)
+        return TrackerResult.from_status(UpdateStatus.FAIL, reason=f"error {type(e).__name__}")
 
     if not media:
-        logging.warning("AniList returned no media for anilist_id=%s (deleted or invalid)", anilist_id)
-        return UpdateStatus.FAIL
+        logger.warning("AniList returned no media for anilist_id=%s (deleted or invalid)", anilist_id)
+        return TrackerResult.from_status(UpdateStatus.FAIL, reason="media not found")
 
     if user.get("anilist_consecutive_auth_errors", 0) > 0:
         reset_anilist_error_counter(user.get("uid"))
 
+    titles = media.get("title")
+    title = (titles.get("english") or titles.get("romaji")) if isinstance(titles, dict) else titles
     total_episodes = media.get("episodes") or 0
     list_entry = media.get("mediaListEntry")
     current_al_status = list_entry.get("status", "") if list_entry else ""
     progress = list_entry.get("progress", 0) if list_entry else 0
     repeat = list_entry.get("repeat", 0) if list_entry else 0
 
-    logging.info(
+    logger.debug(
         "AniList sync: id=%s ep=%d progress=%d status=%s total=%d repeat=%d",
         anilist_id,
         episode,
@@ -57,13 +70,17 @@ async def sync_anilist(user: dict, anilist_id: str, episode: int, sync_unlisted:
     )
 
     if not list_entry and not sync_unlisted:
-        return UpdateStatus.NOT_LIST
+        return TrackerResult.from_status(UpdateStatus.NOT_LIST, title=title)
+
+    # With rewatches off, a completed entry is never reopened (matches Kitsu).
+    if not allow_rewatch and current_al_status == "COMPLETED":
+        return TrackerResult.from_status(UpdateStatus.NULL, title=title)
 
     # Determine if we are starting a new rewatch or in the middle of one (ignore movies)
-    is_rewatching = (current_al_status == "REPEATING") or (current_al_status == "COMPLETED" and episode == 1 and total_episodes != 1)
+    is_rewatching = (current_al_status == "REPEATING") or (allow_rewatch and current_al_status == "COMPLETED" and episode == 1 and total_episodes != 1)
 
     # Bypass the regression check if we are explicitly resetting/starting a rewatch
-    is_starting_rewatch = (total_episodes != 1) and (
+    is_starting_rewatch = allow_rewatch and (total_episodes != 1) and (
         (current_al_status == "COMPLETED" and episode == 1) or
         (current_al_status == "REPEATING" and episode == 1 and progress == total_episodes)
     )
@@ -71,8 +88,8 @@ async def sync_anilist(user: dict, anilist_id: str, episode: int, sync_unlisted:
     if not is_starting_rewatch:
         # No regression
         if episode <= progress:
-            logging.info("AniList no update needed: ep=%d already at progress=%d", episode, progress)
-            return UpdateStatus.NULL
+            logger.debug("AniList no update needed: ep=%d already at progress=%d", episode, progress)
+            return TrackerResult.from_status(UpdateStatus.NULL, title=title)
 
     # Determine new status & repeat count
     media_format = (media.get("format") or "").upper()
@@ -92,17 +109,33 @@ async def sync_anilist(user: dict, anilist_id: str, episode: int, sync_unlisted:
         else:
             new_status = "CURRENT"
 
+    send_started_at = None
+    started_at = list_entry.get("startedAt") if isinstance(list_entry, dict) else None
+    if (
+        new_status == "COMPLETED"
+        and not is_rewatching
+        and progress == 0
+        and not (isinstance(started_at, dict) and started_at.get("year"))
+    ):
+        today = datetime.now(UTC).date()
+        send_started_at = {"year": today.year, "month": today.month, "day": today.day}
+
     try:
-        await al_api.save_entry(token, int(anilist_id), episode, new_status, repeat=send_repeat)
-        logging.info("AniList updated: id=%s ep=%d status=%s repeat=%s", anilist_id, episode, new_status, send_repeat)
+        if before_write:
+            before_write(token)
+        save_kwargs = {"repeat": send_repeat}
+        if send_started_at is not None:
+            save_kwargs["started_at"] = send_started_at
+        await al_api.save_entry(token, int(anilist_id), episode, new_status, **save_kwargs)
+        logger.debug("AniList updated: id=%s ep=%d status=%s repeat=%s", anilist_id, episode, new_status, send_repeat)
         if user.get("anilist_consecutive_auth_errors", 0) > 0:
             reset_anilist_error_counter(user.get("uid"))
-        return UpdateStatus.OK
+        return TrackerResult.from_status(UpdateStatus.OK, title=title)
     except al_api.AnilistTokenInvalidError as e:
-        logging.warning("AniList token invalid during save_entry for user %s: %s", user.get("uid"), e)
+        logger.warning("AniList token invalid during save_entry: %s", type(e).__name__)
         from app.services.db import handle_invalid_anilist_token
         handle_invalid_anilist_token(user.get("uid"))
-        return UpdateStatus.FAIL
+        return TrackerResult.from_status(UpdateStatus.FAIL, reason="token rejected")
     except Exception as e:
-        logging.error("AniList save_entry failed: %s", e)
-        return UpdateStatus.FAIL
+        logger.warning("AniList save_entry failed: %s", type(e).__name__)
+        return TrackerResult.from_status(UpdateStatus.FAIL, reason=f"error {type(e).__name__}", title=title)

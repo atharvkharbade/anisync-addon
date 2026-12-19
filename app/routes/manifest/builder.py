@@ -1,13 +1,14 @@
 from config import Config
+
 from .catalogs import CATALOGS, filter_user_catalogs
 
 MANIFEST = {
     "id": "com.anisync.stremio",
-    "version": "1.5.3",
+    "version": Config.APP_VERSION,
     "name": "AniSync",
     "logo": f"{Config.PROTOCOL}://{Config.REDIRECT_URL}/logo.png",
     "icon": f"{Config.PROTOCOL}://{Config.REDIRECT_URL}/logo.png",
-    "description": "An anime addon offering tracking, rich metadata, recommendations, and much more!",
+    "description": "Sync your anime with MyAnimeList, AniList, Simkl and Kitsu, with your watchlists, personal recommendations and rich show pages.",
     "types": ["anime", "series", "movie"],
     "resources": ["subtitles", "catalog", "meta"],
     "idPrefixes": ["kitsu", "mal", "anilist", "simkl"],
@@ -30,34 +31,30 @@ def build_base_manifest() -> dict:
     return unconfigured_manifest
 
 
-def build_user_manifest(user_id: str, user: dict | None) -> dict:
+def build_user_manifest(user_id: str, user: dict | None, *, schedule_recommendations: bool = True) -> dict:
     """Builds user-tailored manifest based on active integrations and catalog settings."""
     if not user:
         return build_base_manifest()
 
-    if user.get("is_guest"):
-        enable_catalogs = False
-        enable_recommendations = False
-    else:
-        enable_catalogs = user.get("enable_catalogs", True)
-        enable_recommendations = user.get("enable_recommendations", False)
+    enable_recommendations = not user.get("is_guest") and user.get("enable_recommendations", False)
 
-    enable_search = user.get("enable_search", True)
-    enable_discovery_catalogs = user.get("enable_discovery_catalogs", True if user.get("is_guest") else False)
+    from app.services.db.events import tracking_events_enabled
 
     user_manifest_data = MANIFEST.copy()
-    if not enable_catalogs and not enable_search and not enable_recommendations and not enable_discovery_catalogs:
-        user_manifest_data["catalogs"] = []
-        user_manifest_data["resources"] = ["subtitles"]
-        return user_manifest_data
-
-    user_manifest_data["resources"] = ["subtitles", "catalog", "meta"]
+    resources = ["subtitles"]
+    if tracking_events_enabled(user):
+        resources.extend(
+            {"name": name, "types": MANIFEST["types"].copy(), "idPrefixes": ["kitsu:", "mal:", "anilist:", "simkl:"]}
+            for name in ("player", "library")
+        )
+    # Show-page link catalogs are always listed, so the catalog and meta resources are always served.
+    user_manifest_data["resources"] = ["subtitles", "catalog", "meta", *resources[1:]]
 
     # Trigger background recommendations update if enabled
-    if enable_recommendations:
+    if enable_recommendations and schedule_recommendations:
         from app.services.recommendations import trigger_recommendation_update_background
 
-        trigger_recommendation_update_background(user_id)
+        trigger_recommendation_update_background(str(user.get("uid") or user_id))
 
     user_manifest_data["catalogs"] = filter_user_catalogs(user)
     return user_manifest_data

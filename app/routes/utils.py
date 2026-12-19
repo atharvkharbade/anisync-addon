@@ -1,5 +1,4 @@
 import ipaddress
-import logging
 import re
 import threading
 import time
@@ -7,6 +6,10 @@ from collections import defaultdict
 from functools import wraps
 
 from quart import Response, jsonify, request
+
+from app.lib.log import get_logger
+
+logger = get_logger("http")
 
 
 async def respond_with(data: dict, max_age: int | None = None, stale_while_revalidate: int | None = None) -> Response:
@@ -31,10 +34,6 @@ def _is_trusted_proxy(ip_str: str | None) -> bool:
         return ip.is_loopback or ip.is_private
     except ValueError:
         return False
-
-
-def log_error(label: str, message: str, hint: str = "", code: int = 0):
-    logging.error("%s [%s] %s | %s", label, code, message, hint)
 
 
 def get_remote_ip() -> str:
@@ -94,7 +93,7 @@ def rate_limit(limit: int, period_seconds: int = 60):
 
                 if len(valid_timestamps) >= limit:
                     _rate_limit_buckets[key] = valid_timestamps
-                    logging.warning("Rate limit exceeded for IP %s on %s: %d/%d", ip, route, len(valid_timestamps), limit)
+                    logger.warning("Rate limit exceeded for IP %s on %s: %d/%d", ip, route, len(valid_timestamps), limit)
                     return jsonify(
                         {"error": "Too Many Requests", "message": "Rate limit exceeded. Please try again later."}
                     ), 429

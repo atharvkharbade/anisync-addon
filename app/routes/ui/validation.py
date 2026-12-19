@@ -2,9 +2,19 @@ import asyncio
 
 from quart import request
 
+from app.lib.art_patterns import is_safe_poster_key
 from app.routes.utils import rate_limit
 
 from .blueprint import ui_bp
+
+
+def _extract_api_key(data) -> str | None:
+    if not isinstance(data, dict):
+        return None
+    raw = data.get("api_key")
+    if not isinstance(raw, str):
+        return None
+    return raw.strip() or None
 
 
 async def check_gemini_api_key_valid(api_key: str) -> tuple[bool, str]:
@@ -13,15 +23,8 @@ async def check_gemini_api_key_valid(api_key: str) -> tuple[bool, str]:
     if not api_key:
         return False, "Key cannot be empty"
 
-    models = [
-        "gemini-3.5-flash-lite",
-        "gemini-3.1-flash-lite",
-        "gemini-3.6-flash",
-        "gemini-3.5-flash",
-        "gemini-2.5-flash",
-        "gemini-3.8-flash",
-        "gemini-3.7-flash",
-    ]
+    from app.services.recommendations.ai_enhancer import GEMINI_MODELS as models
+
     payload = {"contents": [{"parts": [{"text": "Hello, respond with OK if you read this."}]}]}
     last_error = "Invalid API key"
 
@@ -81,8 +84,10 @@ async def check_deepseek_api_key_valid(api_key: str) -> tuple[bool, str]:
 @ui_bp.route("/gemini/validation", methods=["POST"])
 @rate_limit(limit=10, period_seconds=60)
 async def validate_gemini_key():
-    data = await request.get_json() or {}
-    api_key = data.get("api_key", "").strip()
+    data = await request.get_json(silent=True)
+    api_key = _extract_api_key(data)
+    if not api_key:
+        return {"status": "error", "message": "Key cannot be empty"}, 400
     is_valid, msg = await check_gemini_api_key_valid(api_key)
     if is_valid:
         return {"status": "success", "message": msg}
@@ -92,8 +97,8 @@ async def validate_gemini_key():
 @ui_bp.route("/deepseek/validation", methods=["POST"])
 @rate_limit(limit=10, period_seconds=60)
 async def validate_deepseek_key():
-    data = await request.get_json() or {}
-    api_key = data.get("api_key", "").strip()
+    data = await request.get_json(silent=True)
+    api_key = _extract_api_key(data)
     if not api_key:
         return {"status": "error", "message": "Key cannot be empty"}, 400
     is_valid, msg = await check_deepseek_api_key_valid(api_key)
@@ -105,10 +110,12 @@ async def validate_deepseek_key():
 @ui_bp.route("/rpdb/validation", methods=["POST"])
 @rate_limit(limit=10, period_seconds=60)
 async def validate_rpdb_key():
-    data = await request.get_json() or {}
-    api_key = data.get("api_key", "").strip()
+    data = await request.get_json(silent=True)
+    api_key = _extract_api_key(data)
     if not api_key:
         return {"status": "error", "message": "Key cannot be empty"}, 400
+    if not is_safe_poster_key(api_key):
+        return {"status": "error", "message": "Invalid RPDB API key"}, 400
     try:
         from app.services.poster import validate_rpdb_api_key
 
@@ -124,10 +131,12 @@ async def validate_rpdb_key():
 @ui_bp.route("/top_poster/validation", methods=["POST"])
 @rate_limit(limit=10, period_seconds=60)
 async def validate_top_poster_key():
-    data = await request.get_json() or {}
-    api_key = data.get("api_key", "").strip()
+    data = await request.get_json(silent=True)
+    api_key = _extract_api_key(data)
     if not api_key:
         return {"status": "error", "message": "Key cannot be empty"}, 400
+    if not is_safe_poster_key(api_key):
+        return {"status": "error", "message": "Invalid TOP Posters API key"}, 400
     try:
         from app.services.poster import validate_top_poster_api_key
 
@@ -144,7 +153,6 @@ async def check_fanart_api_key_valid(api_key: str) -> tuple[bool, str]:
     if not api_key or not api_key.strip():
         return False, "Key cannot be empty"
 
-    import httpx
     clean_key = api_key.strip()
     try:
         from app.services.http import get_client
@@ -174,8 +182,8 @@ async def check_fanart_api_key_valid(api_key: str) -> tuple[bool, str]:
 @ui_bp.route("/fanart/validation", methods=["POST"])
 @rate_limit(limit=10, period_seconds=60)
 async def validate_fanart_key():
-    data = await request.get_json() or {}
-    api_key = data.get("api_key", "").strip()
+    data = await request.get_json(silent=True)
+    api_key = _extract_api_key(data)
     if not api_key:
         return {"status": "error", "message": "Key cannot be empty"}, 400
     is_valid, msg = await check_fanart_api_key_valid(api_key)

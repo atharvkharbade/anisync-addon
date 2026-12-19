@@ -1,9 +1,18 @@
-import logging
+import asyncio
 from enum import Enum
 
 from app.api import simkl as simkl_api
+from app.lib.log import get_logger
+from app.services.simkl_auth import call_with_simkl_token
+from app.services.simkl_membership import (
+    SimklMembershipBusyError,
+    SimklMembershipRateLimitError,
+    get_simkl_membership,
+)
+from app.services.simkl_writes import SimklWriteBusyError, simkl_write_lease
+from app.services.sync_result import TrackerResult
 
-logger = logging.getLogger("anisync")
+logger = get_logger("sync")
 
 
 class UpdateStatus(Enum):
@@ -13,9 +22,30 @@ class UpdateStatus(Enum):
     FAIL = "SIMKL=FAILED"
 
 
+def _matching_items(items: list, ids: dict):
+    for item in items:
+        media = item.get("show") or item.get("anime") or item
+        listed_ids = media.get("ids") or {}
+        if any(str(listed_ids.get(key)) == str(value) for key, value in ids.items() if value):
+            yield item
+
+
+def matches_membership(items: list, ids: dict) -> bool:
+    return next(_matching_items(items, ids), None) is not None
+
+
+def is_completed_on_list(items: list, ids: dict) -> bool:
+    return any(str(item.get("status") or "").lower() == "completed" for item in _matching_items(items, ids))
+
+
+def rewatch_completed_enabled(user: dict) -> bool:
+    """False when the user asked AniSync to leave completed shows alone."""
+    return user.get("rewatch_completed", True) is not False
+
+
 async def sync_simkl(
     user: dict,
-    kitsu_id: str,
+    kitsu_id: str | None,
     mal_id: str | None,
     anilist_id: str | None,
     episode: int,
@@ -25,80 +55,84 @@ async def sync_simkl(
     season: int = 1,
     total_episodes: int | None = None,
 ) -> UpdateStatus:
+    result = await sync_simkl_result(
+        user, kitsu_id, mal_id, anilist_id, episode, content_type, sync_unlisted,
+        simkl_id=simkl_id, season=season, total_episodes=total_episodes,
+    )
+    return result.raw_status
+
+
+async def sync_simkl_result(
+    user: dict,
+    kitsu_id: str | None,
+    mal_id: str | None,
+    anilist_id: str | None,
+    episode: int,
+    content_type: str,
+    sync_unlisted: bool,
+    simkl_id: str | None = None,
+    season: int = 1,
+    total_episodes: int | None = None,
+    *,
+    episodes: list[tuple[int, int]] | None = None,
+    before_write=None,
+    allow_rewatch: bool = True,
+) -> TrackerResult:
     """Sync watch progress for a movie or show episode to Simkl."""
     user_id = user.get("uid")
     if user.get("simkl_token_expired"):
-        logger.info("Skipping Simkl sync for user %s: token is expired", user_id)
-        return UpdateStatus.FAIL
+        logger.debug("Skipping Simkl sync: token is expired")
+        return TrackerResult.from_status(UpdateStatus.FAIL, reason="token expired", skipped=True)
 
-    from app.services.db import handle_invalid_simkl_token, reset_simkl_error_counter
     from app.api.simkl import SimklTokenInvalidError
 
     token = user.get("simkl_access_token", "")
     if not token:
-        logger.warning("Simkl token not found for user %s", user_id)
-        return UpdateStatus.FAIL
+        logger.warning("Simkl token not found")
+        return TrackerResult.from_status(UpdateStatus.FAIL, reason="not connected", skipped=True)
 
     # If sync_unlisted is False, we check if the show exists in the user's Simkl watchlist.
-    if not sync_unlisted:
+    # With rewatches off, a show already completed on the list is left alone.
+    if not sync_unlisted or not allow_rewatch:
         try:
-            watchlist = await simkl_api.get_user_anime_list(token)
-            reset_simkl_error_counter(user_id)
-            found = False
-            for item in watchlist:
-                # Resolve ids dictionary
-                if "show" in item and isinstance(item["show"], dict):
-                    show_ids = item["show"].get("ids") or {}
-                elif "anime" in item and isinstance(item["anime"], dict):
-                    show_ids = item["anime"].get("ids") or {}
-                else:
-                    show_ids = item.get("ids") or {}
-
-                # Match against any of the provided IDs
-                if simkl_id and str(show_ids.get("simkl")) == str(simkl_id):
-                    found = True
-                    break
-                if mal_id and str(show_ids.get("mal")) == str(mal_id):
-                    found = True
-                    break
-                if anilist_id and str(show_ids.get("anilist")) == str(anilist_id):
-                    found = True
-                    break
-                if kitsu_id and str(show_ids.get("kitsu")) == str(kitsu_id):
-                    found = True
-                    break
-
-            if not found:
-                logger.info(
+            watchlist = await get_simkl_membership(user_id, token)
+            ids = {"simkl": simkl_id, "mal": mal_id, "anilist": anilist_id, "kitsu": kitsu_id}
+            if not allow_rewatch and is_completed_on_list(watchlist, ids):
+                return TrackerResult("skipped", "completed, rewatch off")
+            if not sync_unlisted and not matches_membership(watchlist, ids):
+                logger.debug(
                     "Simkl sync skipped: item kitsu:%s / mal:%s / al:%s / simkl:%s not in user watchlist.",
                     kitsu_id,
                     mal_id,
                     anilist_id,
                     simkl_id,
                 )
-                return UpdateStatus.NOT_LIST
+                return TrackerResult.from_status(UpdateStatus.NOT_LIST)
+        except SimklMembershipRateLimitError:
+            return TrackerResult.from_status(UpdateStatus.FAIL, reason="rate limited", skipped=True)
+        except SimklMembershipBusyError:
+            return TrackerResult.from_status(UpdateStatus.FAIL, reason="watchlist check in progress", skipped=True)
         except Exception as e:
             if isinstance(e, SimklTokenInvalidError):
-                logger.warning("Simkl token invalid during watchlist check for user %s: %s", user_id, e)
-                handle_invalid_simkl_token(user_id)
-            logger.error("Failed to check Simkl watchlist: %s", e)
-            return UpdateStatus.FAIL
+                logger.warning("Simkl token invalid during watchlist check: %s", type(e).__name__)
+                return TrackerResult.from_status(UpdateStatus.FAIL, reason="token rejected")
+            logger.error("Failed to check Simkl watchlist: %s", type(e).__name__)
+            return TrackerResult.from_status(UpdateStatus.FAIL, reason=f"error {type(e).__name__}")
 
     try:
-        # Perform the history update to Simkl
-        success = await simkl_api.sync_history(
-            token=token,
-            kitsu_id=kitsu_id,
-            mal_id=mal_id,
-            anilist_id=anilist_id,
-            simkl_id=simkl_id,
-            episode=episode,
-            content_type=content_type,
-            season=season,
-        )
+        async def write_history(access_token):
+            if before_write:
+                before_write(access_token)
+            return await simkl_api.sync_history(
+                token=access_token, kitsu_id=kitsu_id, mal_id=mal_id, anilist_id=anilist_id,
+                simkl_id=simkl_id, episode=episode, content_type=content_type, season=season,
+                raise_on_failure=True, **({"episodes": episodes} if episodes is not None else {}),
+            )
+
+        async with simkl_write_lease(user):
+            success = await call_with_simkl_token(user_id, write_history, token_hint=token)
         if success:
-            reset_simkl_error_counter(user_id)
-            logger.info(
+            logger.debug(
                 "Simkl updated: kitsu=%s mal=%s al=%s simkl=%s ep=%d type=%s", kitsu_id, mal_id, anilist_id, simkl_id, episode, content_type
             )
 
@@ -135,26 +169,33 @@ async def sync_simkl(
                     ids["simkl"] = int(simkl_id) if isinstance(simkl_id, (int, str)) and str(simkl_id).isdigit() else simkl_id
 
                 try:
-                    added = await simkl_api.add_to_list(
-                        token=token,
-                        ids=ids,
-                        status="completed",
-                        content_type=content_type,
-                    )
+                    # Simkl permits one POST per second per quota bucket.
+                    await asyncio.sleep(1.1)
+                    async def write_completed(access_token):
+                        if before_write:
+                            before_write(access_token)
+                        return await simkl_api.add_to_list(
+                            token=access_token, ids=ids, status="completed", content_type=content_type,
+                        )
+
+                    async with simkl_write_lease(user):
+                        added = await call_with_simkl_token(user_id, write_completed, token_hint=token)
                     if added:
-                        logger.info("Simkl marked as completed: %s", ids)
+                        logger.debug("Simkl marked as completed: %s", ids)
                 except SimklTokenInvalidError:
                     raise
                 except Exception as list_err:
                     logger.warning("Simkl add_to_list failed (best-effort): %s", list_err)
 
-            return UpdateStatus.OK
+            return TrackerResult.from_status(UpdateStatus.OK)
         else:
-            return UpdateStatus.FAIL
+            return TrackerResult.from_status(UpdateStatus.FAIL, reason="history update failed")
+    except SimklWriteBusyError:
+        return TrackerResult("skipped", "busy")
     except Exception as e:
         if isinstance(e, SimklTokenInvalidError):
-            logger.warning("Simkl token invalid during sync_history for user %s: %s", user_id, e)
-            handle_invalid_simkl_token(user_id)
-        logger.error("Failed to sync Simkl: %s", e)
-        return UpdateStatus.FAIL
+            logger.warning("Simkl token invalid during sync_history: %s", type(e).__name__)
+            return TrackerResult.from_status(UpdateStatus.FAIL, reason="token rejected")
+        logger.error("Failed to sync Simkl: %s", type(e).__name__)
+        return TrackerResult.from_status(UpdateStatus.FAIL, reason=f"error {type(e).__name__}")
 

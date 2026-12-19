@@ -1,21 +1,25 @@
 import datetime
-import logging
 import time
 import urllib.parse
 
 from quart import request
 
+from app.lib.catalog_defaults import new_episode_badge_enabled
+from app.lib.log import get_logger
 from app.routes.catalog.formatting import (
+    POSTER_PATH_SEGMENT,
     format_catalog_metas_async,
     get_mal_title,
     parse_iso_timestamp,
 )
 from app.routes.catalog.sorting import (
     apply_catalog_dub_filter,
+    prefilter_dubbed_entries,
     extract_item_metadata_fields,
     get_catalog_sorting,
     is_catalog_shuffle_enabled,
     resolve_title_lang,
+    shuffle_catalog_items,
     sort_watchlist_items,
 )
 from app.routes.utils import respond_with
@@ -27,6 +31,8 @@ from .common import (
     schedule_watchlist_kitsu_resolution,
 )
 
+logger = get_logger("catalog")
+
 
 async def handle_mal_catalog(user, user_id, catalog_type, catalog_id, filters, extras=""):
     if not user.get("mal_access_token") or not user.get("mal_enabled") or user.get("mal_token_expired"):
@@ -34,6 +40,7 @@ async def handle_mal_catalog(user, user_id, catalog_type, catalog_id, filters, e
 
     mal_status = catalog_id.split("mal_")[1]
     metas = []
+    dub_prefiltered = False
     title_lang = user.get("title_language", "english")
 
     try:
@@ -72,7 +79,7 @@ async def handle_mal_catalog(user, user_id, catalog_type, catalog_id, filters, e
 
         # Fetch AniList next-airing-episode data in bulk ONLY for airing shows
         bulk_details = {}
-        enable_new_ep_badge = user.get("enable_new_episodes_badge", user.get("sort_by_new_episodes", True))
+        enable_new_ep_badge = new_episode_badge_enabled(user)
         sort_by_new_ep = user.get("sort_by_new_episodes", False)
         needs_bulk = (mal_status in ["watching", "plan_to_watch"] and data_items) and (
             (enable_new_ep_badge or sort_by_new_ep) or (custom_sort_enabled and sort_by in ["airing_date", "score"])
@@ -212,12 +219,17 @@ async def handle_mal_catalog(user, user_id, catalog_type, catalog_id, filters, e
 
             return is_new_ep, has_unwatched, latest_aired_at, latest_aired_num, recently_finished
 
+        # Dub filter before paging, so a page isn't emptied after slicing
+        data_items, dub_prefiltered = await prefilter_dubbed_entries(
+            data_items, user, catalog_id,
+            lambda item: {"id": f"mal:{(item.get('node') or {}).get('id')}"} if isinstance(item, dict) else {},
+        )
+
         # Sorting & Shuffle
         if is_catalog_shuffle_enabled(user, catalog_id):
-            import random
-
-            data_items = list(data_items)
-            random.shuffle(data_items)
+            data_items = shuffle_catalog_items(
+                data_items, user_id, catalog_id, lambda item: (item.get("node") or {}).get("id"),
+            )
             paged_data_items = data_items[offset : offset + page_limit]
         elif custom_sort_enabled and sort_by != "default":
             sorted_data_items = sort_watchlist_items(
@@ -326,7 +338,7 @@ async def handle_mal_catalog(user, user_id, catalog_type, catalog_id, filters, e
                     encoded_url = urllib.parse.quote_plus(poster)
                     badge_style = user.get("badge_style", "modern")
                     badge_type = "movie" if is_movie else "episode"
-                    poster = f"{Config.PROTOCOL}://{Config.REDIRECT_URL}/{user_id}/poster/{mal_id}_m_22.jpg?url={encoded_url}&badge=new&badge_type={badge_type}&tracker=mal&style={badge_style}&v=hd_poster_v1"
+                    poster = f"{Config.PROTOCOL}://{Config.REDIRECT_URL}/{POSTER_PATH_SEGMENT}/poster/{mal_id}_m_22.jpg?url={encoded_url}&badge=new&badge_type={badge_type}&tracker=mal&style={badge_style}&v=hd_poster_v3"
 
                 kitsu_id = kitsu_mappings.get(f"mal:{mal_id}")
                 stremio_id = f"kitsu:{kitsu_id}" if kitsu_id else f"mal:{mal_id}"
@@ -354,12 +366,13 @@ async def handle_mal_catalog(user, user_id, catalog_type, catalog_id, filters, e
                     }
                 )
             except Exception as item_err:
-                logging.warning("Skipping malformed MAL item in status %s: %s", mal_status, item_err)
+                logger.debug("Skipping malformed MAL item in status %s: %s", mal_status, type(item_err).__name__)
                 continue
     except Exception as e:
-        logging.error("MAL catalog load failed for status %s: %s", mal_status, e)
+        logger.warning("MAL catalog load failed for status %s: %s", mal_status, type(e).__name__)
 
-    metas = await apply_catalog_dub_filter(metas, user, catalog_id)
+    if not dub_prefiltered:
+        metas = await apply_catalog_dub_filter(metas, user, catalog_id)
 
     formatted_metas = await format_catalog_metas_async(metas, user, catalog_type, catalog_id)
     return await respond_with(

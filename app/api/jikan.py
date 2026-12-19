@@ -1,53 +1,118 @@
 import asyncio
-import logging
+import time
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlsplit
 
+import httpx
+
+from app.lib.log import get_logger
 from app.services.http import get_client
 from config import Config
 
-JIKAN_PRIMARY_URL = getattr(Config, "JIKAN_PRIMARY_URL", "https://jikanfortheweebs.midnightignite.me/v4")
-JIKAN_FALLBACK_URL = getattr(Config, "JIKAN_FALLBACK_URL", "https://api.jikan.moe/v4")
+logger = get_logger("catalog")
+
+
+class JikanRequestError(Exception):
+    """Raised when every Jikan endpoint fails or errors and raise_on_error is set."""
+
 
 _jikan_semaphore: Optional[asyncio.Semaphore] = None
+_warned_bad_urls: set[tuple[str, str]] = set()
+_warned_unconfigured = False
+
+# A mirror that can't be reached (timeout, refused connection) is skipped for this long, so one
+# dead mirror doesn't add a timeout to every request that falls through to it.
+UNREACHABLE_COOLDOWN_SECONDS = 300
+_unreachable_until: dict[str, float] = {}
+
+
+def _reachable(endpoints: List[str]) -> List[str]:
+    now = time.monotonic()
+    live = [url for url in endpoints if _unreachable_until.get(url, 0) <= now]
+    # All cooling down: try them anyway rather than fail without asking.
+    return live or endpoints
+
+
+def _valid_jikan_url(raw_url: str, var_name: str) -> str | None:
+    cleaned = str(raw_url or "").strip().rstrip("/")
+    if not cleaned:
+        return None
+    try:
+        parsed = urlsplit(cleaned)
+    except ValueError:
+        parsed = None
+    if parsed is None or parsed.scheme not in ("http", "https") or not parsed.hostname:
+        key = (var_name, cleaned)
+        if key not in _warned_bad_urls:
+            _warned_bad_urls.add(key)
+            logger.warning("Ignoring invalid %s URL: %s", var_name, cleaned)
+        return None
+    return cleaned
+
+
+def _raw_public_urls() -> List[str]:
+    raw = getattr(Config, "JIKAN_PUBLIC_URLS", ())
+    if isinstance(raw, str):
+        return [part.strip() for part in raw.split(",") if part.strip()]
+    return [str(part).strip() for part in (raw or ()) if str(part).strip()]
 
 
 def get_jikan_semaphore() -> asyncio.Semaphore:
     global _jikan_semaphore
     if _jikan_semaphore is None:
-        custom_url = getattr(Config, "CUSTOM_JIKAN_URL", "").strip()
+        custom_url = _valid_jikan_url(getattr(Config, "CUSTOM_JIKAN_URL", ""), "CUSTOM_JIKAN_URL")
         limit = 15 if custom_url else 3
         _jikan_semaphore = asyncio.Semaphore(limit)
     return _jikan_semaphore
 
 
 def get_jikan_endpoints() -> List[str]:
-    """Build an ordered list of Jikan API endpoints.
-
-    If CUSTOM_JIKAN_URL (or JIKAN_API_URL) env var is set, it becomes Primary (Tier 1).
-    Followed by MidnightIgnite instance (Tier 2) and official Jikan API (Tier 3).
-    """
-    endpoints = []
-    custom_url = getattr(Config, "CUSTOM_JIKAN_URL", "").strip()
+    """Build an ordered list of Jikan API endpoints from CUSTOM_JIKAN_URL and JIKAN_PUBLIC_URLS."""
+    endpoints: List[str] = []
+    custom_url = _valid_jikan_url(getattr(Config, "CUSTOM_JIKAN_URL", ""), "CUSTOM_JIKAN_URL")
     if custom_url:
         endpoints.append(custom_url)
-    endpoints.append(JIKAN_PRIMARY_URL)
-    endpoints.append(JIKAN_FALLBACK_URL)
+    for entry in _raw_public_urls():
+        valid = _valid_jikan_url(entry, "JIKAN_PUBLIC_URLS")
+        if valid:
+            endpoints.append(valid)
 
     seen = set()
     unique_endpoints = []
-    for ep in endpoints:
-        cleaned = ep.rstrip("/")
-        if cleaned and cleaned not in seen:
+    for cleaned in endpoints:
+        if cleaned not in seen:
             seen.add(cleaned)
             unique_endpoints.append(cleaned)
 
     return unique_endpoints
 
 
-async def _jikan_request(endpoint: str, params: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+def warn_if_jikan_unconfigured() -> bool:
+    """Log one startup warning if neither CUSTOM_JIKAN_URL nor JIKAN_PUBLIC_URLS yields an endpoint."""
+    global _warned_unconfigured
+    if get_jikan_endpoints():
+        return False
+    if not _warned_unconfigured:
+        _warned_unconfigured = True
+        logger.warning(
+            "Jikan is not configured (CUSTOM_JIKAN_URL / JIKAN_PUBLIC_URLS). "
+            "AniSync works, but MAL cast and people lists, episode lists and fillers, "
+            "MAL recommendations and the Seasonal / Schedule / Top catalogs may be missing data."
+        )
+    return True
+
+
+async def _jikan_request(
+    endpoint: str,
+    params: Optional[Dict[str, Any]] = None,
+    *,
+    raise_on_error: bool = False,
+) -> Optional[Dict[str, Any]]:
     """Execute a rate-limited request to Jikan API using ordered fallback endpoints."""
+    endpoints = _reachable(get_jikan_endpoints())
+    if not endpoints:
+        return None
     clean_endpoint = endpoint.lstrip("/")
-    endpoints = get_jikan_endpoints()
 
     sem = get_jikan_semaphore()
     client = get_client()
@@ -64,46 +129,43 @@ async def _jikan_request(endpoint: str, params: Optional[Dict[str, Any]] = None)
                         items = data_json.get("data")
                         is_catalog_query = clean_endpoint.startswith("top") or clean_endpoint.startswith("seasons")
                         if isinstance(items, list) and is_catalog_query and len(items) < 15 and idx < len(endpoints) - 1:
-                            logging.warning(
-                                "Jikan endpoint %s returned sparse catalog data list (%s items) for %s, trying next fallback...",
-                                base_url,
-                                len(items),
-                                full_url,
-                            )
+                            logger.debug("Jikan endpoint %s returned sparse catalog data list (%s items), trying next fallback...", base_url, len(items))
                             continue
                         return data_json
                     elif idx < len(endpoints) - 1:
-                        logging.warning(
-                            "Jikan endpoint %s returned empty data list for %s, trying next fallback...",
-                            base_url,
-                            full_url,
-                        )
+                        logger.debug("Jikan endpoint %s returned empty data list, trying next fallback...", base_url)
                         continue
                     return data_json
                 elif resp.status_code == 404:
-                    logging.warning("Jikan endpoint %s returned 404 for %s", base_url, full_url)
+                    logger.debug("Jikan endpoint %s returned 404", base_url)
                     return None
                 else:
-                    logging.warning(
-                        "Jikan endpoint %s returned status %s for %s, trying next fallback...",
-                        base_url,
-                        resp.status_code,
-                        full_url,
-                    )
+                    logger.debug("Jikan endpoint %s returned status %s, trying next fallback...", base_url, resp.status_code)
             except Exception as e:
-                logging.warning(
-                    "Jikan endpoint %s exception for %s: %s, trying next fallback...",
-                    base_url,
-                    full_url,
-                    e,
-                )
+                if isinstance(e, (httpx.TimeoutException, httpx.NetworkError)):
+                    _unreachable_until[base_url] = time.monotonic() + UNREACHABLE_COOLDOWN_SECONDS
+                logger.debug("Jikan endpoint %s exception: %s, trying next fallback...", base_url, type(e).__name__)
 
+    if raise_on_error:
+        raise JikanRequestError(f"All Jikan endpoints failed for {clean_endpoint}")
     return None
 
 
 async def get_anime_by_id(mal_id: int | str) -> Optional[Dict[str, Any]]:
     """Fetch anime metadata by MAL ID."""
     res = await _jikan_request(f"/anime/{mal_id}")
+    return res.get("data") if res else None
+
+
+async def get_anime_characters(mal_id: int | str, *, raise_on_error: bool = False) -> list[dict[str, Any]] | None:
+    """Fetch character and voice actor credits for an anime by MAL ID."""
+    res = await _jikan_request(f"/anime/{mal_id}/characters", raise_on_error=raise_on_error)
+    return res.get("data") if res else None
+
+
+async def get_person_full(person_id: int | str, *, raise_on_error: bool = False) -> dict[str, Any] | None:
+    """Fetch full person profile and anime credits by MAL person ID."""
+    res = await _jikan_request(f"/people/{person_id}/full", raise_on_error=raise_on_error)
     return res.get("data") if res else None
 
 

@@ -1,0 +1,48 @@
+name: Bug report
+description: Something in AniSync isn't working as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please don't paste your manifest URL, tokens, or passwords here: they give access to your account.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What went wrong, and what did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. See ...
+    validations:
+      required: true
+  - type: dropdown
+    id: app
+    attributes:
+      label: App
+      multiple: true
+      options: [Stremio (desktop), Stremio (web), Stremio (Android / Android TV), Stremio (iOS), Nuvio, Configuration page]
+    validations:
+      required: true
+  - type: dropdown
+    id: trackers
+    attributes:
+      label: Connected trackers
+      multiple: true
+      options: [MyAnimeList, AniList, Simkl, Kitsu, None (Guest)]
+  - type: input
+    id: show
+    attributes:
+      label: Anime affected (if any)
+      placeholder: e.g. Frieren, or a MAL/AniList link
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or anything else

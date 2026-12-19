@@ -1,10 +1,17 @@
 import asyncio
 import html
 import re
+import urllib.parse
 from datetime import UTC, date, datetime
 
+from app.lib.anilist_covers import stable_image
+from app.lib.anilist_vocab import ANILIST_GENRE_SET
+from app.lib.art_patterns import entry_art_season, fill_art_pattern
+from app.lib.episode_release import ReleaseDate, schedule_overrides
 from app.lib.languages import get_anizp_language_key, normalize_metadata_language
 from app.lib.meta_providers import pick_backdrop
+from app.services.episode_skip import SkipOptions, is_hidden
+from app.services.show_details import normalize_cast_source, valid_youtube_id
 
 from .fetchers import clean_imdb_id
 
@@ -21,6 +28,7 @@ _RE_YEAR = re.compile(r"^(\d{4})$")
 _RE_YEAR_MONTH = re.compile(r"^(\d{4})[-/](\d{1,2})$")
 _RE_YMD = re.compile(r"^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$")
 _RE_ISO_MS_Z = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+Z$")
+_RE_IMDB_ID = re.compile(r"^tt\d{5,12}$")
 
 
 def _normalize_iso_released(val) -> str | None:
@@ -57,6 +65,24 @@ def _normalize_iso_released(val) -> str | None:
     if dt.tzinfo is not None:
         dt = dt.astimezone(UTC)
     return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _episode_release_date(fallback: str | None, air_date_utc: str | None) -> ReleaseDate | None:
+    normalized = _normalize_iso_released(fallback)
+    try:
+        baseline = datetime.fromisoformat(normalized) if normalized else None
+    except ValueError:
+        baseline = None
+    if isinstance(air_date_utc, str) and "T" in air_date_utc:
+        try:
+            exact = datetime.fromisoformat(air_date_utc)
+            if exact.tzinfo and exact.year > 1:
+                exact = exact.astimezone(UTC)
+                if baseline is None or abs((exact.date() - baseline.date()).days) <= 1:
+                    return ReleaseDate(exact, original=_normalize_iso_released(air_date_utc))
+        except (ValueError, OverflowError):
+            pass
+    return ReleaseDate(baseline, False, normalized) if baseline else None
 
 
 def _parse_date(value) -> date | None:
@@ -195,6 +221,42 @@ def _index_tvdb_episodes(
     return by_id, by_se, by_abs
 
 
+def _match_tvdb_episode_with_source(
+    anizp_ep: dict,
+    ep_num: int,
+    ep_season: int | None,
+    is_likely_sequel: bool,
+    by_id: dict[int, dict],
+    by_se: dict[tuple[int, int], dict],
+    by_abs: dict[int, dict],
+    *,
+    allow_season_one_fallback: bool,
+    episode_airdate: str | None,
+) -> tuple[dict | None, bool]:
+    tvdb_ep_id = anizp_ep.get("tvdbId")
+    if by_id and tvdb_ep_id is not None:
+        try:
+            matched = by_id.get(int(tvdb_ep_id))
+            if matched is not None:
+                return matched, True
+        except (ValueError, TypeError):
+            pass
+    return (
+        _match_tvdb_episode(
+            anizp_ep,
+            ep_num,
+            ep_season,
+            is_likely_sequel,
+            by_id,
+            by_se,
+            by_abs,
+            allow_season_one_fallback=allow_season_one_fallback,
+            episode_airdate=episode_airdate,
+        ),
+        False,
+    )
+
+
 def _match_tvdb_episode(
     anizp_ep: dict,
     ep_num: int,
@@ -258,6 +320,27 @@ def _match_tvdb_episode(
                     return candidate
 
     return None
+
+
+def _anilist_air_times(show_details: dict | None) -> dict[int, datetime]:
+    """AniList airingSchedule (episode -> unix time) as UTC datetimes."""
+    raw = (show_details or {}).get("aired") if isinstance(show_details, dict) else None
+    out = {}
+    for key, at in (raw or {}).items():
+        try:
+            out[int(key)] = datetime.fromtimestamp(int(at), UTC)
+        except (TypeError, ValueError, OverflowError, OSError):
+            continue
+    return out
+
+
+def _tvdb_episode_by_air_date(by_se: dict, aired_at: datetime | None) -> dict | None:
+    """The one regular TVDB episode that aired within a day of ``aired_at``; None if none or several."""
+    if aired_at is None:
+        return None
+    target = aired_at.date()
+    found = [ep for ep in by_se.values() if (d := _parse_date(ep.get("aired"))) and abs((d - target).days) <= 1]
+    return found[0] if len(found) == 1 else None
 
 
 def _resolve_single_tvdb_season(
@@ -416,6 +499,24 @@ def map_kitsu_to_stremio(
     tvdb_translation: dict | None = None,
     tvdb_posters: dict | None = None,
     tvdb_episodes: list[dict] | None = None,
+    *,
+    show_recap_tags: bool = False,
+    pending_episode_flags: set[int] | None = None,
+    afl_types: dict[int, str] | None = None,
+    skip_options: SkipOptions | None = None,
+    art_patterns: dict | None = None,
+    art_ids: dict | None = None,
+    episode_schedule: list[dict] | None = None,
+    release_times: list[datetime] | None = None,
+    show_details: dict | None = None,
+    cast_source: str | None = None,
+    cast_items: list[dict] | None = None,
+    mal_data: dict | None = None,
+    show_page_links: bool = False,
+    transport_url: str | None = None,
+    tvdb_title_plan: dict | None = None,
+    tmdb_logos: list[dict] | None = None,
+    english_title: str | None = None,
 ) -> dict:
     data = kitsu_data.get("data", {})
     if not data:
@@ -430,9 +531,12 @@ def map_kitsu_to_stremio(
     titles = attributes.get("titles", {})
     subtype = (attributes.get("subtype") or "tv").lower()
     anizp_episodes = anizp_data.get("episodes", {}) if anizp_data else {}
+    from app.services.english_titles import tidy_english_title
+
+    english_title = tidy_english_title(english_title)
 
     if title_language == "english":
-        title = titles.get("en") or titles.get("en_us") or attributes.get("canonicalTitle") or titles.get("en_jp") or "Unknown Title"
+        title = english_title or titles.get("en") or titles.get("en_us") or attributes.get("canonicalTitle") or titles.get("en_jp") or "Unknown Title"
     elif title_language == "romaji":
         title = titles.get("en_jp") or attributes.get("canonicalTitle") or titles.get("en") or "Unknown Title"
     elif title_language == "japanese":
@@ -464,17 +568,17 @@ def map_kitsu_to_stremio(
             if "/icons/" not in img_url and "/icon/" not in img_url:
                 anizp_logo = img_url
 
-    poster_data = attributes.get("posterImage") or {}
-    kitsu_poster = poster_data.get("original") or poster_data.get("large") or poster_data.get("medium") or ""
+    # Kitsu's newer uploads are 15-minute signed links; skip them so cached metas never point at dead art.
+    kitsu_poster = stable_image(attributes.get("posterImage"), "original", "large", "medium")
+    al_art = show_details if isinstance(show_details, dict) else {}
     tvdb_poster = None
     if poster_provider == "tvdb" and tvdb_posters:
         from app.services.tvdb import pick_tvdb_poster
 
         single_season = _resolve_single_tvdb_season(subtype, anizp_episodes, attributes, cinemeta_data)
         tvdb_poster = pick_tvdb_poster(tvdb_posters, lang=norm_lang, season_number=single_season)
-    poster = tvdb_poster or kitsu_poster or anizp_poster or ""
-    cover_data = attributes.get("coverImage") or {}
-    kitsu_cover = cover_data.get("original") or cover_data.get("large") or cover_data.get("medium")
+    poster = tvdb_poster or kitsu_poster or anizp_poster or al_art.get("cover") or ""
+    kitsu_cover = stable_image(attributes.get("coverImage"), "original", "large", "medium") or al_art.get("banner") or None
 
     cin_bg = cinemeta_data.get("background") if cinemeta_data else None
     fanarttv_bg = None
@@ -501,11 +605,18 @@ def map_kitsu_to_stremio(
 
     imdb_id = clean_imdb_id(anizp_data.get("mappings", {}).get("imdb_id") if anizp_data else None)
 
-    logo = anizp_logo
-    if not logo and cinemeta_data:
-        logo = cinemeta_data.get("logo")
-    if not logo and imdb_id:
-        logo = f"https://images.metahub.space/logo/medium/{imdb_id}/img"
+    from app.services.tmdb_images import resolve_logo_url
+
+    metahub_logo = f"https://images.metahub.space/logo/medium/{imdb_id}/img" if imdb_id else None
+    cinemeta_logo = cinemeta_data.get("logo") if cinemeta_data else None
+    logo = resolve_logo_url(
+        tmdb_logos,
+        title_language=title_language,
+        metadata_language=metadata_language,
+        anizp_logo=anizp_logo,
+        cinemeta_logo=cinemeta_logo,
+        metahub_logo=metahub_logo,
+    )
 
     average_rating = attributes.get("averageRating")
     rating = str(round(float(average_rating) / 10.0, 1)) if average_rating else None
@@ -528,6 +639,10 @@ def map_kitsu_to_stremio(
     anime_status = (attributes.get("status") or "").lower()
 
     # Videos / Episodes List
+    patterns = art_patterns or {}
+    values = dict(art_ids or {})
+    entry_season = None
+    thumbnail_pattern = patterns.get("thumbnail")
     videos = []
     included = kitsu_data.get("included") or []
 
@@ -546,7 +661,7 @@ def map_kitsu_to_stremio(
                 "season": 1,
                 "released": _normalize_iso_released(start_date),
                 "overview": synopsis,
-                "thumbnail": background or poster,
+                "thumbnail": fill_art_pattern(thumbnail_pattern, {**values, "entry_episode": 1}) or background or poster,
             }
         )
     else:
@@ -556,15 +671,22 @@ def map_kitsu_to_stremio(
         max_kitsu_ep = 0
         if episodes_data:
             ep_nums = []
+            real_nums = []
             for x in episodes_data:
-                raw_n = x.get("attributes", {}).get("number")
+                ep_attrs = x.get("attributes") or {}
+                raw_n = ep_attrs.get("number")
                 if raw_n is not None:
                     try:
-                        ep_nums.append(int(raw_n))
+                        number = int(raw_n)
                     except (ValueError, TypeError):
-                        pass
+                        continue
+                    ep_nums.append(number)
+                    if ep_attrs.get("airdate") or ep_attrs.get("canonicalTitle") or any((ep_attrs.get("titles") or {}).values()):
+                        real_nums.append(number)
+            # Kitsu pre-creates empty records far ahead for long runners (One Piece: 1421 for ~1180 aired),
+            # so count only episodes with a date or title when there are any.
             if ep_nums:
-                max_kitsu_ep = max(ep_nums)
+                max_kitsu_ep = max(real_nums or ep_nums)
 
         max_anizp_ep = 0
         if anizp_episodes:
@@ -573,7 +695,16 @@ def map_kitsu_to_stremio(
             except ValueError:
                 pass
 
+        anizp_ep_count = anizp_data.get("episodeCount") if isinstance(anizp_data, dict) else None
         total_ep = max(kitsu_ep_count, max_kitsu_ep, max_anizp_ep)
+        if (
+            type(kitsu_ep_count) is int
+            and kitsu_ep_count > 0
+            and type(anizp_ep_count) is int
+            and anizp_ep_count == kitsu_ep_count
+            and anime_status == "finished"
+        ):
+            total_ep = min(total_ep, kitsu_ep_count)
         if total_ep == 0:
             total_ep = canonical_total_episodes if (canonical_total_episodes and canonical_total_episodes > 0) else 12
         elif canonical_total_episodes and canonical_total_episodes > 0:
@@ -653,7 +784,14 @@ def map_kitsu_to_stremio(
         elif anime_start_year and cin_s1_year and (anime_start_year - cin_s1_year >= 2):
             is_likely_sequel = True
 
+        if patterns:
+            mapped_season = values.get("tvdb_season")
+            entry_season = entry_art_season(
+                mapped_season, canonical_title, likely_sequel=is_likely_sequel or subtype in {"ova", "special"},
+            )
+
         tvdb_by_id, tvdb_by_se, tvdb_by_abs = _index_tvdb_episodes(tvdb_episodes)
+        anilist_air_times = _anilist_air_times(show_details)
         allow_season_one_fallback = False
         if subtype == "tv" and detected_season is None and not is_likely_sequel:
             tvdb_premiere = _parse_date(tvdb_by_se.get((1, 1), {}).get("aired"))
@@ -663,7 +801,53 @@ def map_kitsu_to_stremio(
             else:
                 allow_season_one_fallback = {season for season, _ in tvdb_by_se} == {1}
 
-        last_valid_ep_date = None
+        episode_context = {}
+        baseline_dates = {}
+        for ep_num in range(1, total_ep + 1):
+            anizp_ep = anizp_episodes.get(str(ep_num)) or {}
+            attrs = kitsu_ep_map.get(ep_num, {}).get("attributes", {})
+            # Determine season for this specific episode (falling back to show-level detected_season)
+            ep_season = None
+            if anizp_ep.get("seasonNumber") is not None:
+                try:
+                    s_candidate = int(anizp_ep["seasonNumber"])
+                    if s_candidate > 0:
+                        ep_season = s_candidate
+                except (ValueError, TypeError):
+                    pass
+            if ep_season is None:
+                ep_season = detected_season
+
+            # Match Cinemeta episode thumbnail and release date safely
+            cinemeta_thumb = None
+            cin_released = None
+            if cinemeta_ep_thumbs or cinemeta_ep_released:
+                if ep_season is not None:
+                    cinemeta_thumb = cinemeta_ep_thumbs.get((ep_season, ep_num))
+                    cin_released = cinemeta_ep_released.get((ep_season, ep_num))
+                elif not is_likely_sequel and cin_seasons == {1}:
+                    # Only fall back to Season 1 if Cinemeta has ONLY 1 season and start years align
+                    if anime_start_year is None or (cin_s1_year and abs(anime_start_year - cin_s1_year) <= 1):
+                        cinemeta_thumb = cinemeta_ep_thumbs.get((1, ep_num))
+                        cin_released = cinemeta_ep_released.get((1, ep_num))
+
+            episode_context[ep_num] = (ep_season, cinemeta_thumb)
+            al_time = anilist_air_times.get(ep_num)
+            baseline_dates[ep_num] = _episode_release_date(
+                attrs.get("airdate") or anizp_ep.get("airdate") or cin_released,
+                anizp_ep.get("airDateUtc") or (al_time.strftime("%Y-%m-%dT%H:%M:%S+00:00") if al_time else None),
+            )
+
+        now = datetime.now(UTC)
+        releases = schedule_overrides(
+            episode_schedule or (), baseline_dates, now,
+        ) if episode_schedule else {}
+        unreleased = anime_status in {"upcoming", "unreleased", "not_yet_released"}
+        now_release = ReleaseDate(now)
+        last_release = None
+        hide_options = skip_options if skip_options and total_ep > 1 else SkipOptions()
+        need_recap = show_recap_tags or hide_options.recap
+        hidden_numbers = set()
         for i in range(1, total_ep + 1):
             ep_num = i
             kitsu_ep = kitsu_ep_map.get(i)
@@ -702,19 +886,9 @@ def map_kitsu_to_stremio(
                     or f"Episode {ep_num}"
                 )
 
-            # Determine season for this specific episode (falling back to show-level detected_season)
-            ep_season = None
-            if anizp_ep.get("seasonNumber") is not None:
-                try:
-                    s_candidate = int(anizp_ep["seasonNumber"])
-                    if s_candidate > 0:
-                        ep_season = s_candidate
-                except (ValueError, TypeError):
-                    pass
-            if ep_season is None:
-                ep_season = detected_season
+            ep_season, cinemeta_thumb = episode_context[ep_num]
 
-            tvdb_ep = _match_tvdb_episode(
+            tvdb_ep, tvdb_matched_by_id = _match_tvdb_episode_with_source(
                 anizp_ep,
                 ep_num,
                 ep_season,
@@ -725,67 +899,49 @@ def map_kitsu_to_stremio(
                 allow_season_one_fallback=allow_season_one_fallback,
                 episode_airdate=attrs.get("airdate") or anizp_ep.get("airdate"),
             )
+            planned_tvdb = False
+            if tvdb_title_plan and not anizp_ep:
+                # The season-number guess above can't see split cours (Part 2 ep 1 = TVDB ep 13), so the plan wins.
+                tvdb_ep = tvdb_by_se.get((tvdb_title_plan["season"], tvdb_title_plan["offset"] + ep_num))
+                planned_tvdb = tvdb_ep is not None
+                tvdb_matched_by_id = False
+            if not planned_tvdb and not anizp_ep:
+                # No plan (TVDB numbering differs, or more episodes than TVDB lists): pair by AniList air date.
+                dated = _tvdb_episode_by_air_date(tvdb_by_se, anilist_air_times.get(ep_num))
+                if dated is not None:
+                    tvdb_ep, planned_tvdb, tvdb_matched_by_id = dated, True, False
 
-            # Match Cinemeta episode thumbnail and release date safely
-            cinemeta_thumb = None
-            cin_released = None
-            if cinemeta_ep_thumbs or cinemeta_ep_released:
-                if ep_season is not None:
-                    cinemeta_thumb = cinemeta_ep_thumbs.get((ep_season, ep_num))
-                    cin_released = cinemeta_ep_released.get((ep_season, ep_num))
-                elif not is_likely_sequel and cin_seasons == {1}:
-                    # Only fall back to Season 1 if Cinemeta has ONLY 1 season and start years align
-                    if anime_start_year is None or (cin_s1_year and abs(anime_start_year - cin_s1_year) <= 1):
-                        cinemeta_thumb = cinemeta_ep_thumbs.get((1, ep_num))
-                        cin_released = cinemeta_ep_released.get((1, ep_num))
+            release_date, delayed = releases.get(ep_num, (baseline_dates[ep_num], False))
+            if release_date and (
+                (anime_start_year and release_date.at.year < anime_start_year)
+                or (last_release and release_date.precedes(last_release))
+                or (unreleased and release_date.precedes(now_release))
+            ):
+                release_date = None
 
-            candidate_released = attrs.get("airdate") or anizp_ep.get("airdate") or cin_released
-
-            # Validate episode release date against anime start date and chronological ordering
-            released = None
-            normalized_released = _normalize_iso_released(candidate_released)
-            if normalized_released:
-                ep_date = datetime.strptime(normalized_released[:10], "%Y-%m-%d").date()
-                is_date_valid = True
-
-                # 1. Episode air date cannot precede the anime premiere year
-                if anime_start_year and ep_date.year < anime_start_year:
-                    is_date_valid = False
-
-                # 2. Monotonicity: episode N cannot air prior to episode N-1
-                if last_valid_ep_date and ep_date < last_valid_ep_date:
-                    is_date_valid = False
-
-                # 3. Unreleased anime status check: cannot have episodes in the past
-                if anime_status in ["unreleased", "not_yet_released"]:
-                    now_date = datetime.now(UTC).date()
-                    if ep_date < now_date:
-                        is_date_valid = False
-
-                if is_date_valid:
-                    released = normalized_released
-                    last_valid_ep_date = ep_date
+            released = release_date.isoformat() if release_date else None
+            if release_date and not delayed:
+                last_release = release_date
+            if release_times is not None and release_date and release_date.exact and not delayed:
+                release_times.append(release_date.at)
 
             # If the anime or episode is unreleased (air date in future), Cinemeta's Metahub
             # thumbnail link is pre-computed and guaranteed to 404 on Metahub/TMDB.
             # Suppress cinemeta_thumb so it falls back to backdrop (background) or real preview stills.
             if cinemeta_thumb:
-                if anime_status in ["unreleased", "not_yet_released"]:
+                if unreleased or (release_date and release_date.at.date() > now.date()):
                     cinemeta_thumb = None
-                elif released:
-                    ep_date = datetime.strptime(released[:10], "%Y-%m-%d").date()
-                    now_date = datetime.now(UTC).date()
-                    if ep_date > now_date:
-                        cinemeta_thumb = None
-                elif not released and is_likely_sequel:
+                elif release_date is None and (delayed or is_likely_sequel):
                     cinemeta_thumb = None
 
+            # A matched TVDB screencap beats Cinemeta's Metahub link, which is guessed and 404s on new seasons.
+            tvdb_thumb = (tvdb_ep.get("image") or None) if (tvdb_ep and (planned_tvdb or tvdb_matched_by_id)) else None
             if episodes_provider == "kitsu":
                 base_overview = attrs.get("synopsis") or anizp_ep.get("overview") or anizp_ep.get("summary") or ""
                 thumbnail = (
-                    (attrs.get("thumbnail") or {}).get("original")
-                    or (attrs.get("thumbnail") or {}).get("large")
+                    stable_image(attrs.get("thumbnail"), "original", "large")
                     or anizp_ep.get("image")
+                    or tvdb_thumb
                     or cinemeta_thumb
                     or background
                 )
@@ -793,11 +949,26 @@ def map_kitsu_to_stremio(
                 base_overview = anizp_ep.get("overview") or anizp_ep.get("summary") or attrs.get("synopsis") or ""
                 thumbnail = (
                     anizp_ep.get("image")
-                    or (attrs.get("thumbnail") or {}).get("original")
-                    or (attrs.get("thumbnail") or {}).get("large")
+                    or stable_image(attrs.get("thumbnail"), "original", "large")
+                    or tvdb_thumb
                     or cinemeta_thumb
                     or background
                 )
+
+            if thumbnail_pattern:
+                season = anizp_ep.get("seasonNumber")
+                episode = anizp_ep.get("episodeNumber")
+                if str(season) == "0" or str(values.get("tvdb_season")) == "0":
+                    season = episode = None
+                elif season is None and episode:
+                    season = entry_season
+                thumbnail = fill_art_pattern(thumbnail_pattern, {
+                    **values,
+                    "season": season,
+                    "episode": episode,
+                    "absolute_episode": anizp_ep.get("absoluteEpisodeNumber"),
+                    "entry_episode": ep_num,
+                }) or thumbnail
 
             ep_title, overview = _resolve_localized_episode_text(
                 norm_lang,
@@ -809,57 +980,176 @@ def map_kitsu_to_stremio(
                 episodes_provider,
                 title_language,
             )
+            ep_title = tidy_english_title(ep_title) or ep_title
+            # Last-resort TVDB text only fills blanks; Kitsu/ani.zip titles always win once they exist.
+            if planned_tvdb and norm_lang == "eng":
+                tvdb_name = (tvdb_ep.get("name") or "").strip()
+                if tvdb_name and title_language == "english" and ep_title == f"Episode {ep_num}":
+                    ep_title = tvdb_name
+                if not overview:
+                    overview = (tvdb_ep.get("overview") or "").strip()
 
-            # Check filler status
-            is_filler = False
-            if mal_id and show_filler_tags:
-                from app.services.db import get_jikan_filler_cache
+            afl_type = afl_types.get(ep_num) if afl_types else None
+            flags = None
+            need_filler = afl_type is None and (show_filler_tags or hide_options.filler)
+            if mal_id and (need_recap or need_filler):
+                from app.services.db import get_jikan_episode_flags
 
-                cached = get_jikan_filler_cache(mal_id, ep_num)
-                if cached is not None:
-                    is_filler = cached
-                else:
-                    from app.routes.catalog import background_fetch_and_cache_filler, currently_fetching_pairs
+                flags = get_jikan_episode_flags(mal_id, ep_num)
+                if flags is None or (need_recap and flags["recap"] is None):
+                    if pending_episode_flags is not None:
+                        pending_episode_flags.add(ep_num)
+                    if loop and loop.is_running():
+                        from app.routes.catalog import background_fetch_and_cache_filler, currently_fetching_pairs
 
-                    pair = (str(mal_id), ep_num)
-                    if pair not in currently_fetching_pairs:
-                        currently_fetching_pairs.add(pair)
-                        if loop and loop.is_running():
+                        pair = (str(mal_id), ep_num)
+                        if pair not in currently_fetching_pairs:
+                            currently_fetching_pairs.add(pair)
+                            fetch = background_fetch_and_cache_filler(mal_id, ep_num)
                             try:
-                                asyncio.run_coroutine_threadsafe(
-                                    background_fetch_and_cache_filler(mal_id, ep_num), loop
-                                )
-                            except Exception:
-                                pass
-
-            if is_filler:
-                ep_title = f"[Filler] {ep_title}"
+                                asyncio.run_coroutine_threadsafe(fetch, loop)
+                            except RuntimeError:
+                                fetch.close()
+                                currently_fetching_pairs.discard(pair)
+            if hide_options.any and is_hidden(hide_options, afl_type, flags) is True:
+                hidden_numbers.add(ep_num)
+            label_flags = None if show_recap_tags and flags and flags["recap"] is None else flags
+            if show_recap_tags and label_flags and label_flags["recap"]:
+                ep_title = f"[Recap] {ep_title}"
+            elif show_filler_tags:
+                if afl_type == "mixed":
+                    ep_title = f"[Mixed] {ep_title}"
+                elif afl_type == "filler" or (afl_type is None and label_flags and label_flags["filler"]):
+                    ep_title = f"[Filler] {ep_title}"
             if show_watched_tags and ep_num <= watched_progress:
                 ep_title = f"[Watched] {ep_title}"
 
+            delayed_without_date = delayed and released is None
+            if delayed_without_date:
+                ep_title = f"[Delayed] {ep_title}"
             videos.append(
                 {
                     "id": f"{video_base}:{ep_num}",
                     "title": ep_title,
                     "episode": ep_num,
                     "season": 1,
-                    "released": released,
+                    **({} if delayed_without_date else {"released": released}),
                     "overview": overview,
                     "thumbnail": thumbnail,
                 }
             )
 
-    genres = ["Anime"]
-    if cinemeta_data and cinemeta_data.get("genres"):
-        for g in cinemeta_data["genres"]:
-            if g not in genres:
-                genres.append(g)
+        if hidden_numbers and len(hidden_numbers) < len(videos):
+            videos = [video for video in videos if video["episode"] not in hidden_numbers]
 
+    genres = ["Anime"]
+    raw_genres = (show_details.get("genres") if isinstance(show_details, dict) else None) or (
+        cinemeta_data.get("genres") if cinemeta_data else None
+    ) or []
+    for g in raw_genres:
+        if g and g not in genres:
+            genres.append(g)
+
+    enc_manifest = urllib.parse.quote(transport_url, safe="") if (show_page_links and transport_url) else None
+
+    def _search_link(name: str, category: str) -> dict:
+        return {
+            "name": name,
+            "category": category,
+            "url": f"stremio:///search?search={urllib.parse.quote(name, safe='')}",
+        }
+
+    def _person_link(name: str, category: str, person_id: str | None = None) -> dict:
+        if enc_manifest and person_id:
+            link_id = str(person_id).replace(":", "-", 1)
+            return {
+                "name": name,
+                "category": category,
+                "url": f"stremio:///discover/{enc_manifest}/anime/anisync_person?genre={urllib.parse.quote(link_id, safe='')}",
+            }
+        return _search_link(name, category)
+
+    cinemeta_cast_links = [
+        link for link in ((cinemeta_data or {}).get("links") or [])
+        if isinstance(link, dict) and link.get("category") == "Cast"
+    ]
+    cinemeta_app_cast = [{"name": link["name"]} for link in cinemeta_cast_links[:12] if link.get("name")]
+
+    norm_cast = normalize_cast_source(cast_source)
     links = []
-    if cinemeta_data and "links" in cinemeta_data:
-        for link in cinemeta_data["links"]:
-            if link.get("category") == "Cast":
-                links.append(link)
+    app_extras = {}
+
+    if enc_manifest:
+        for genre in genres:
+            if genre in ANILIST_GENRE_SET:
+                links.append({
+                    "name": genre,
+                    "category": "Genres",
+                    "url": f"stremio:///discover/{enc_manifest}/anime/anisync_genre?genre={urllib.parse.quote(genre, safe='')}",
+                })
+        for studio in (show_details or {}).get("studios") or []:
+            if isinstance(studio, dict) and studio.get("id") and studio.get("name"):
+                studio_val = f"al-{studio['id']}"
+                links.append({
+                    "name": studio["name"],
+                    "category": "Studios",
+                    "url": f"stremio:///discover/{enc_manifest}/anime/anisync_studio?genre={urllib.parse.quote(studio_val, safe='')}",
+                })
+
+    if norm_cast == "cinemeta":
+        links.extend(cinemeta_cast_links)
+        if cinemeta_app_cast:
+            app_extras["cast"] = cinemeta_app_cast
+    elif norm_cast != "off":
+        raw_cast = (show_details.get("characters") if isinstance(show_details, dict) else None) if norm_cast == "anilist" else cast_items
+        valid_cast = [
+            c for c in (raw_cast or [])
+            if isinstance(c, dict) and isinstance(c.get("va_name"), str) and c["va_name"].strip()
+        ][:12]
+        if valid_cast:
+            app_extras["cast"] = [
+                {
+                    "name": c["va_name"].strip(),
+                    "character": c.get("character") or "",
+                    "photo": c.get("va_image"),
+                }
+                for c in valid_cast
+            ]
+            # One actor can voice several characters; Stremio shows each name once.
+            seen_names = set()
+            for c in valid_cast:
+                name = c["va_name"].strip()
+                if name.casefold() not in seen_names:
+                    seen_names.add(name.casefold())
+                    links.append(_person_link(name, "Cast", c.get("va_id")))
+        else:
+            links.extend(cinemeta_cast_links)
+            if cinemeta_app_cast:
+                app_extras["cast"] = cinemeta_app_cast
+
+    staff = (show_details.get("staff") if isinstance(show_details, dict) else None) or []
+    directors = [s for s in staff if isinstance(s, dict) and s.get("role") == "Director" and s.get("name")]
+    writers = [s for s in staff if isinstance(s, dict) and s.get("role") == "Original Creator" and s.get("name")]
+    if directors:
+        app_extras["directors"] = [{"name": d["name"]} for d in directors]
+        links.extend(_person_link(d["name"], "Directors", f"al-{d['id']}" if d.get("id") else None) for d in directors)
+    if writers:
+        app_extras["writers"] = [{"name": w["name"]} for w in writers]
+        links.extend(_person_link(w["name"], "Writers", f"al-{w['id']}" if w.get("id") else None) for w in writers)
+
+    resolved_kitsu_id = str(data.get("id") or "").strip()
+    if enc_manifest and resolved_kitsu_id:
+        links.append({
+            "name": "More like this",
+            "category": "Similar",
+            "url": f"stremio:///discover/{enc_manifest}/{media_type}/anisync_similar?similar={urllib.parse.quote(f'kitsu:{resolved_kitsu_id}', safe=':')}",
+        })
+
+    trailer_id = (
+        valid_youtube_id(attributes.get("youtubeVideoId"))
+        or valid_youtube_id((show_details or {}).get("trailer") if isinstance(show_details, dict) else None)
+        or valid_youtube_id(((mal_data or {}).get("trailer") or {}).get("youtube_id"))
+    )
 
     meta_obj = {
         "id": meta_id,
@@ -873,8 +1163,19 @@ def map_kitsu_to_stremio(
         "genres": genres,
         "links": links,
     }
+    if meta_obj.get("type") == "movie" and imdb_id and _RE_IMDB_ID.match(imdb_id):
+        meta_obj["imdb_id"] = imdb_id
+    if trailer_id:
+        meta_obj["trailers"] = [{"source": trailer_id, "type": "Trailer"}]
+        meta_obj["trailerStreams"] = [{"title": "Trailer", "ytId": trailer_id}]
+    if app_extras:
+        meta_obj["app_extras"] = app_extras
     if release_info:
         meta_obj["releaseInfo"] = release_info
+    if patterns:
+        values["season"] = entry_season
+        meta_obj["background"] = fill_art_pattern(patterns.get("background"), values) or background
+        logo = fill_art_pattern(patterns.get("logo"), values) or logo
     if logo:
         meta_obj["logo"] = logo
 

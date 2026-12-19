@@ -1,23 +1,39 @@
-import asyncio
-import secrets
-from datetime import datetime
-
 import httpx
 from quart import flash, redirect, render_template, request, session, url_for
 
 from app.api import anilist as al_api
+from app.lib.log import get_logger
+from app.lib.notices import SIGN_IN_TO_LINK, TRACKER_ACCOUNT_CONFLICT
+from app.routes.auth.access import owning_user, refresh_proof_after_disconnect
 from app.routes.auth.blueprint import auth_bp
-from app.routes.auth.helpers import resolve_or_create_user
-from app.routes.utils import log_error, rate_limit
-from app.services.db import find_user_by_anilist_id, get_user, invalidate_user_watchlist_cache, store_user
+from app.routes.auth.helpers import (
+    TrackerAccountConflict,
+    TrackerLinkCollision,
+    TrackerSignInRequired,
+    apply_verified_tracker,
+    consume_tracker_attempt,
+    resolve_or_create_user,
+    save_tracker_connection,
+    start_tracker_attempt,
+    store_tracker_claim,
+)
+from app.routes.utils import rate_limit
+from app.services.db import invalidate_user_watchlist_cache
+from app.services.db.kitsu_grants import get_kitsu_grant
+from app.services.db.playback_grants import has_login
 from config import Config
+
+logger = get_logger("auth")
 
 
 @auth_bp.route("/authorize-anilist")
 @rate_limit(limit=10, period_seconds=60)
 async def authorize_anilist():
-    state = secrets.token_urlsafe(32)
-    session["anilist_oauth_state"] = state
+    try:
+        state = start_tracker_attempt(session, "anilist", request.args.get("intent", "signin"))
+    except TrackerSignInRequired:
+        await flash(SIGN_IN_TO_LINK, "warning")
+        return redirect(url_for("ui.configure", _anchor="accounts"))
     anilist_url = (
         f"https://anilist.co/api/v2/oauth/authorize"
         f"?client_id={Config.ANILIST_CLIENT_ID}"
@@ -30,7 +46,9 @@ async def authorize_anilist():
 @auth_bp.route("/anilist-callback")
 @rate_limit(limit=10, period_seconds=60)
 async def anilist_callback():
-    return await render_template("anilist_callback.html")
+    return await render_template("anilist_callback.html"), 200, {
+        "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+    }
 
 
 @auth_bp.route("/anilist-save", methods=["POST"])
@@ -39,9 +57,8 @@ async def anilist_save():
     form = await request.form
     token = form.get("token", "").strip()
     req_state = form.get("state", "").strip()
-    saved_state = session.pop("anilist_oauth_state", None)
-
-    if not saved_state or not req_state or req_state != saved_state:
+    attempt = consume_tracker_attempt(session, "anilist", req_state)
+    if not attempt:
         return {"ok": False, "error": "Invalid OAuth state (CSRF check failed)"}, 403
 
     if not token:
@@ -49,61 +66,46 @@ async def anilist_save():
 
     try:
         viewer = await al_api.get_viewer(token)
-        anilist_uid = str(viewer["id"])
+        anilist_uid = str(viewer.get("id") or "")
         anilist_username = viewer.get("name", "")
         anilist_picture = viewer.get("avatar", {}).get("large", "")
 
-        uid, user = resolve_or_create_user(session, anilist_uid, find_user_by_anilist_id)
-
-        user.pop("is_guest", None)
-        user["enable_catalogs"] = True
-        user.setdefault("enable_recommendations", False)
-        user.setdefault("enable_discovery_catalogs", False)
-        user.setdefault("sync_unlisted", True)
-        user.setdefault("show_filler_tags", False)
-        user.setdefault("show_airing_in_synopsis", False)
-        user.setdefault("show_tracking_in_synopsis", False)
-
-        user.update(
-            {
-                "uid": uid,
-                "anilist_id": anilist_uid,
-                "anilist_token": token,
-                "anilist_username": anilist_username,
-                "anilist_enabled": True if user.get("anilist_token_expired") else user.get("anilist_enabled", True),
-                "anilist_picture": anilist_picture,
-                "picture": anilist_picture or user.get("mal_picture") or user.get("picture") or "",
-                "last_profile_sync": datetime.utcnow(),
-                "anilist_consecutive_auth_errors": 0,
-            }
-        )
-        user.pop("anilist_last_auth_error_at", None)
-        user.pop("anilist_token_expired", None)
-        user.pop("anilist_expired_at", None)
-        store_user(user)
+        fields = {
+            "anilist_id": anilist_uid, "anilist_token": token,
+            "anilist_username": anilist_username, "anilist_picture": anilist_picture,
+        }
+        with resolve_or_create_user(session, attempt, "anilist", anilist_uid) as (uid, user):
+            user["uid"] = uid
+            apply_verified_tracker(user, "anilist", fields)
+        invalidate_user_watchlist_cache(uid)
         return {"ok": True, "username": anilist_username}
 
+    except TrackerSignInRequired:
+        return {"ok": False, "error": SIGN_IN_TO_LINK}, 403
+    except TrackerLinkCollision as collision:
+        store_tracker_claim(session, collision, "anilist", anilist_uid, fields)
+        return {"ok": False, "claim_url": url_for("ui.configure", _anchor="accounts")}, 409
+    except TrackerAccountConflict:
+        return {"ok": False, "error": TRACKER_ACCOUNT_CONFLICT}, 409
+
     # Order matters: AnilistTokenInvalidError is a custom Exception, caught first before httpx errors
-    except al_api.AnilistTokenInvalidError as e:
-        log_error("ANILIST_SAVE", f"AnilistTokenInvalidError: {str(e) or 'Invalid token'}")
+    except al_api.AnilistTokenInvalidError:
+        logger.error("AniList rejected the token")
         return {"ok": False, "error": "Your AniList session token is invalid or expired. Please authorize again."}, 401
 
     # TimeoutException is a subclass of RequestError; must be caught before generic RequestError
-    except (httpx.TimeoutException, asyncio.TimeoutError) as e:
-        err_msg = f"{type(e).__name__}: {str(e) or 'Request timed out'}"
-        log_error("ANILIST_SAVE", err_msg)
+    except (TimeoutError, httpx.TimeoutException) as e:
+        logger.error("AniList authorization failed: %s", type(e).__name__)
         return {"ok": False, "error": "Connection to AniList timed out. Please try again."}, 504
 
     # ConnectError is a subclass of RequestError; must be caught before generic RequestError
     except httpx.ConnectError as e:
-        err_msg = f"ConnectError: {str(e) or 'Connection or DNS lookup failed'}"
-        log_error("ANILIST_SAVE", err_msg)
+        logger.error("AniList authorization failed: %s", type(e).__name__)
         return {"ok": False, "error": "Unable to connect to AniList. Connection or DNS lookup failed."}, 502
 
     except httpx.HTTPStatusError as e:
         status = e.response.status_code
-        err_msg = f"HTTPStatusError: {status} - {str(e) or 'HTTP error'}"
-        log_error("ANILIST_SAVE", err_msg)
+        logger.error("AniList authorization failed: HTTP %d", status)
         if status == 429:
             return {"ok": False, "error": "AniList rate limit reached. Please wait a moment and try again."}, 429
         if status in (401, 403):
@@ -114,48 +116,55 @@ async def anilist_save():
 
     # Catches all remaining transport / protocol RequestErrors
     except httpx.RequestError as e:
-        err_msg = f"{type(e).__name__}: {str(e) or 'Request error'}"
-        log_error("ANILIST_SAVE", err_msg)
+        logger.error("AniList authorization failed: %s", type(e).__name__)
         return {"ok": False, "error": "Unable to communicate with AniList. Network or proxy connection error."}, 502
 
     # Fallback for unexpected internal errors
     except Exception as e:
-        err_msg = f"{type(e).__name__}: {str(e) or 'Unknown error'}"
-        log_error("ANILIST_SAVE", err_msg)
+        logger.error("AniList authorization failed: %s", type(e).__name__)
         return {"ok": False, "error": "Failed to complete AniList authorization. Please try again."}, 500
 
 
 @auth_bp.route("/disconnect-anilist", methods=["GET", "POST"])
 @rate_limit(limit=10, period_seconds=60)
 async def disconnect_anilist():
-    user_session = session.get("user")
-    if not user_session:
+    if request.method == "POST":
+        from app.routes.auth.helpers import same_origin
+
+        if not same_origin():
+            return "Forbidden", 403
+    user = owning_user(session)
+    if not user:
         return redirect(url_for("ui.index"))
 
-    if request.method == "GET" and request.args.get("confirm") != "1":
+    if request.method == "GET":  # a link (e.g. from another site) must never disconnect a tracker
         await flash("Confirmation required to disconnect tracker.", "warning")
-        return redirect(url_for("ui.configure"))
+        return redirect(url_for("ui.configure", _anchor="accounts"))
 
-    user = get_user(user_session["uid"])
     if user:
+        original = user.copy()
         user.pop("anilist_token", None)
         user.pop("anilist_username", None)
         user.pop("anilist_picture", None)
         user.pop("anilist_token_expired", None)
         user.pop("anilist_expired_at", None)
 
-        if not user.get("mal_access_token") and not user.get("simkl_access_token"):
-            user.pop("picture", None)
-            session.pop("user", None)
-            store_user(user)
-            invalidate_user_watchlist_cache(user_session["uid"])
-            await flash("Disconnected from AniList and logged out.", "info")
-            return redirect(url_for("ui.index"))
+        kitsu_linked = get_kitsu_grant(user, {"_id": 1}) is not None
+        still_connected = user.get("mal_access_token") or user.get("simkl_access_token") or kitsu_linked or has_login(user["uid"])
+        if still_connected:
+            user["picture"] = user.get("mal_picture") or user.get("simkl_avatar") or (user.get("kitsu_avatar") if kitsu_linked else "") or ""
         else:
-            user["picture"] = user.get("mal_picture") or user.get("simkl_avatar") or ""
-            store_user(user)
-            invalidate_user_watchlist_cache(user_session["uid"])
-            await flash("Disconnected from AniList.", "info")
-            return redirect(url_for("ui.configure"))
+            user.pop("picture", None)
 
+        if not save_tracker_connection("anilist", original, user):
+            await flash("Failed to disconnect from AniList.", "danger")
+            return redirect(url_for("ui.configure", _anchor="accounts"))
+        invalidate_user_watchlist_cache(user["uid"])
+        if still_connected:
+            refresh_proof_after_disconnect(session, user)
+            await flash("Disconnected from AniList.", "info")
+            return redirect(url_for("ui.configure", _anchor="accounts"))
+        session.pop("user", None)
+        session.pop("playback_auth", None)
+        await flash("Disconnected from AniList and logged out.", "info")
     return redirect(url_for("ui.index"))

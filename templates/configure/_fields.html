@@ -1,0 +1,67 @@
+                <!-- Global Hidden Configuration Inputs -->
+                <input type="hidden" name="user_id" value="{{ user.get('uid', '') }}">
+                <input type="hidden" name="manifest_token" value="{{ user.get('manifest_token', '') }}">
+                <input type="hidden" id="mal_enabled_val" name="mal_enabled"
+                    value="{{ 'true' if user.get('mal_enabled', True) else 'false' }}">
+                <input type="hidden" id="mal_sync_progress_val" name="mal_sync_progress"
+                    value="{{ 'true' if user.get('mal_sync_progress', True) else 'false' }}">
+                <input type="hidden" id="anilist_enabled_val" name="anilist_enabled"
+                    value="{{ 'true' if user.get('anilist_enabled', True) else 'false' }}">
+                <input type="hidden" id="anilist_sync_progress_val" name="anilist_sync_progress"
+                    value="{{ 'true' if user.get('anilist_sync_progress', True) else 'false' }}">
+                <input type="hidden" id="simkl_enabled_val" name="simkl_enabled"
+                    value="{{ 'true' if user.get('simkl_enabled', True) else 'false' }}">
+                <input type="hidden" id="simkl_sync_progress_val" name="simkl_sync_progress"
+                    value="{{ 'true' if user.get('simkl_sync_progress', True) else 'false' }}">
+                {% if kitsu_connected %}
+                <input type="hidden" name="kitsu_prefs_link_id" value="{{ user.get('kitsu_link_id') }}">
+                <input type="hidden" id="kitsu_enabled_val" name="kitsu_enabled" value="{{ 'true' if user.get('kitsu_enabled', True) else 'false' }}">
+                <input type="hidden" id="kitsu_sync_progress_val" name="kitsu_sync_progress" value="{{ 'true' if user.get('kitsu_sync_progress', True) else 'false' }}">
+                {% endif %}
+                <input type="hidden" id="tracking_events_enabled_val" name="tracking_events_enabled"
+                    value="{{ 'true' if (not user.get('is_guest')) and (user.get('tracking_events_enabled') is sameas true) else 'false' }}">
+                <input type="hidden" id="sync_unlisted_val" name="sync_unlisted"
+                    value="{{ 'true' if user.get('sync_unlisted', True) else 'false' }}">
+                <input type="hidden" id="rewatch_completed_val" name="rewatch_completed"
+                    value="{{ 'true' if user.get('rewatch_completed', True) else 'false' }}">
+                <input type="hidden" id="enable_new_episodes_badge_val" name="enable_new_episodes_badge"
+                    value="{{ 'true' if new_episode_badge_enabled else 'false' }}">
+                <input type="hidden" id="sort_by_new_episodes_val" name="sort_by_new_episodes"
+                    value="{{ 'true' if user.get('sort_by_new_episodes', False) else 'false' }}">
+                <input type="hidden" id="enable_catalogs_val" name="enable_catalogs"
+                    value="{{ 'true' if user.get('enable_catalogs', True) else 'false' }}">
+                <input type="hidden" id="enable_recommendations_val" name="enable_recommendations"
+                    value="{{ 'true' if user.get('enable_recommendations', False) else 'false' }}">
+                <input type="hidden" id="recommendations_filter_watched_val" name="recommendations_filter_watched"
+                    value="{{ 'true' if user.get('recommendations_filter_watched', True) else 'false' }}">
+                <input type="hidden" id="enable_ai_recommendations_val" name="enable_ai_recommendations"
+                    value="{{ 'true' if user.get('enable_ai_recommendations', True if (user.get('gemini_api_key') or user.get('deepseek_api_key')) else False) else 'false' }}">
+                <input type="hidden" id="enable_search_val" name="enable_search"
+                    value="{{ 'true' if user.get('enable_search', True) else 'false' }}">
+                <input type="hidden" id="rpdb_in_search_val" name="rpdb_in_search"
+                    value="{{ 'true' if user.get('rpdb_in_search', True) else 'false' }}">
+                <input type="hidden" id="show_filler_tags_val" name="show_filler_tags"
+                    value="{{ 'true' if user.get('show_filler_tags', False) else 'false' }}">
+                {% for field in ('hide_unreleased_series_catalogs', 'hide_unreleased_series_search', 'hide_unreleased_movies_catalogs', 'hide_unreleased_movies_search') %}
+                <input type="hidden" id="{{ field }}_val" name="{{ field }}" value="{{ 'true' if user.get(field, false) else 'false' }}">
+                {% endfor %}
+                <input type="hidden" id="show_recap_tags_val" name="show_recap_tags"
+                    value="{{ 'true' if user.get('show_recap_tags', False) else 'false' }}">
+                {% for field in ('skip_filler_episodes', 'skip_mixed_episodes', 'skip_recap_episodes') %}
+                <input type="hidden" id="{{ field }}_val" name="{{ field }}" value="{{ 'true' if user.get(field, false) else 'false' }}">
+                {% endfor %}
+                <input type="hidden" id="hide_nsfw_val" name="hide_nsfw"
+                    value="{{ 'true' if user.get('hide_nsfw', True) else 'false' }}">
+                <input type="hidden" id="show_watched_tags_val" name="show_watched_tags"
+                    value="{{ 'true' if user.get('show_watched_tags', False) else 'false' }}">
+                <input type="hidden" id="show_tracking_in_synopsis_val" name="show_tracking_in_synopsis"
+                    value="{{ 'true' if user.get('show_tracking_in_synopsis', False) else 'false' }}">
+                <input type="hidden" id="show_airing_in_synopsis_val" name="show_airing_in_synopsis"
+                    value="{{ 'true' if user.get('show_airing_in_synopsis', False) else 'false' }}">
+                <input type="hidden" id="combine_watchlists_val" name="combine_watchlists"
+                    value="{{ 'true' if user.get('combine_watchlists', False) else 'false' }}">
+                <input type="hidden" id="enable_discovery_catalogs_val" name="enable_discovery_catalogs"
+                    value="{{ 'true' if user.get('enable_discovery_catalogs', True if user.get('is_guest') else False) else 'false' }}">
+                <input type="hidden" id="enable_dubbed_catalogs_val" name="enable_dubbed_catalogs"
+                    value="{{ 'true' if user.get('enable_dubbed_catalogs', False) else 'false' }}">
+                <input type="hidden" id="catalog_configs_val" name="catalog_configs" value="">

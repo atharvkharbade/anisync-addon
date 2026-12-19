@@ -1,15 +1,20 @@
-import logging
 from datetime import UTC, datetime, timedelta
+
+from app.lib.anilist_covers import hd_cover_url
+from app.lib.log import get_logger
 
 from .connection import db, jikan_cache_collection
 
 # ── Jikan episode filler cache ────────────────────────────────────────────────
 
+logger = get_logger("catalog")
+
+
 JIKAN_CACHE_TTL_HOURS = 168
 
 
-def get_jikan_filler_cache(mal_id: str, episode: int) -> bool | None:
-    """Return cached filler status for an episode, or None if not cached / expired."""
+def get_jikan_episode_flags(mal_id: str, episode: int) -> dict[str, bool | None] | None:
+    """Return fresh episode flags; older entries may lack a recap flag."""
     try:
         doc = jikan_cache_collection.find_one({"mal_id": str(mal_id), "episode": int(episode)})
         if doc:
@@ -21,29 +26,38 @@ def get_jikan_filler_cache(mal_id: str, episode: int) -> bool | None:
                 now = datetime.now(UTC).replace(tzinfo=None)
             age = now - cached_at
             if age < timedelta(hours=JIKAN_CACHE_TTL_HOURS):
-                return bool(doc["filler"])
+                return {"filler": bool(doc["filler"]), "recap": doc.get("recap")}
     except Exception as e:
-        logging.error("Jikan cache read error: %s", e)
+        logger.error("Jikan cache read error: %s", type(e).__name__)
     return None
 
 
+def get_jikan_filler_cache(mal_id: str, episode: int) -> bool | None:
+    flags = get_jikan_episode_flags(mal_id, episode)
+    return flags["filler"] if flags is not None else None
+
+
 def set_jikan_filler_cache(mal_id: str, episode: int, filler: bool):
-    """Cache the Jikan filler result for an episode."""
+    set_jikan_episode_flags(mal_id, episode, filler)
+
+
+def set_jikan_episode_flags(mal_id: str, episode: int, filler: bool | None, recap: bool | None = None):
+    fields = {"cached_at": datetime.now(UTC).replace(tzinfo=None)}
+    if recap is not None:
+        fields["recap"] = recap
+    update = {"$set": fields}
+    if filler is None:
+        update["$setOnInsert"] = {"filler": False}
+    else:
+        fields["filler"] = filler
     try:
         jikan_cache_collection.update_one(
             {"mal_id": str(mal_id), "episode": int(episode)},
-            {
-                "$set": {
-                    "mal_id": str(mal_id),
-                    "episode": int(episode),
-                    "filler": filler,
-                    "cached_at": datetime.now(UTC).replace(tzinfo=None),
-                }
-            },
+            update,
             upsert=True,
         )
     except Exception as e:
-        logging.error("Jikan cache write error: %s", e)
+        logger.error("Jikan cache write error: %s", type(e).__name__)
 
 
 # ── AniList media cache ───────────────────────────────────────────────────────
@@ -74,7 +88,7 @@ def get_cached_anilist_media(anilist_id: int) -> dict | None:
 
         return media_data
     except Exception as e:
-        logging.error("Failed to read from anilist_meta_cache for anilist_id=%s: %s", anilist_id, e)
+        logger.error("Failed to read from anilist_meta_cache for anilist_id=%s: %s", anilist_id, type(e).__name__)
         return None
 
 
@@ -120,7 +134,7 @@ def cache_anilist_media(anilist_id: int, media_data: dict) -> None:
             upsert=True,
         )
     except Exception as e:
-        logging.error("Failed to write to anilist_meta_cache for anilist_id=%s: %s", anilist_id, e)
+        logger.error("Failed to write to anilist_meta_cache for anilist_id=%s: %s", anilist_id, type(e).__name__)
 
 
 def get_al_cover(aid: str | int | None) -> str:
@@ -131,7 +145,7 @@ def get_al_cover(aid: str | int | None) -> str:
         col = db.get_collection("anilist_airing_cache")
         doc = col.find_one({"anilist_id": int(aid)})
         if doc and doc.get("coverImage"):
-            return str(doc["coverImage"])
+            return hd_cover_url(str(doc["coverImage"]))
     except Exception:
         pass
     return ""

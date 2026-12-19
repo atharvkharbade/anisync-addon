@@ -1,0 +1,43 @@
+<script id="catalog-init-data" type="application/json">
+{
+  "userId": {{ (user.get('manifest_token') or user.get('uid') or '') | tojson }},
+  "isGuest": {{ (user.get('is_guest') or False) | tojson }},
+  "isNewUser": {{ (session.pop('is_new_user', False) or False) | tojson }},
+  "hasTrackers": {{ (kitsu_connected or ((user.get('mal_access_token') or user.get('mal_token') or user.get('mal_username') or user.get('name') or user.get('anilist_token') or user.get('anilist_username') or user.get('simkl_access_token') or user.get('simkl_token') or user.get('simkl_username')) is not none and (user.get('mal_access_token') or user.get('mal_token') or user.get('mal_username') or user.get('name') or user.get('anilist_token') or user.get('anilist_username') or user.get('simkl_access_token') or user.get('simkl_token') or user.get('simkl_username')) != '')) | tojson }},
+  "userTrackers": [
+    {% set trackers_list = [] %}
+    {% if (user.get('mal_access_token') or user.get('mal_token') or user.get('mal_username') or user.get('name')) and user.get('mal_enabled', True) and not user.get('mal_token_expired') %}{% set _ = trackers_list.append('mal') %}{% endif %}
+    {% if (user.get('anilist_token') or user.get('anilist_username')) and user.get('anilist_enabled', True) and not user.get('anilist_token_expired') %}{% set _ = trackers_list.append('anilist') %}{% endif %}
+    {% if (user.get('simkl_access_token') or user.get('simkl_token') or user.get('simkl_username')) and user.get('simkl_enabled', True) and not user.get('simkl_token_expired') %}{% set _ = trackers_list.append('simkl') %}{% endif %}
+    {% if kitsu_connected and not kitsu_expired and user.get('kitsu_enabled', True) %}{% set _ = trackers_list.append('kitsu') %}{% endif %}
+    {% for t in trackers_list %}{{ t | tojson }}{% if not loop.last %},{% endif %}{% endfor %}
+  ],
+  "catalogConfigs": {{ (user.get('catalog_configs') or {}) | tojson }},
+  "legacyShapes": {{ (user.get('catalog_shapes') or {}) | tojson }},
+  "legacyTitles": {{ (user.get('catalog_titles') or {}) | tojson }},
+  "legacyPlacements": {{ (user.get('catalog_placements') or {}) | tojson }},
+  "legacySorts": {{ (user.get('catalog_sorts') or {}) | tojson }},
+  "legacyShuffles": {{ (user.get('catalog_shuffles') or {}) | tojson }},
+  {% set init_legacy_arts = (user.get('catalog_poster_arts') or {}).copy() %}
+  {% if not user.get('rpdb_in_search', True) and 'anisync_search' not in init_legacy_arts %}
+    {% set _ = init_legacy_arts.update({'anisync_search': False}) %}
+  {% endif %}
+  "legacyPosterArts": {{ init_legacy_arts | tojson }},
+  "trackerConnections": {
+    "mal": {{ (true if user.get('mal_access_token') else false) | tojson }},
+    "anilist": {{ (true if user.get('anilist_token') else false) | tojson }},
+    "simkl": {{ (true if user.get('simkl_access_token') else false) | tojson }},
+    "kitsu": {{ (kitsu_connected or false) | tojson }}
+  },
+  "trackerExpired": {
+    "mal": {{ (user.get('mal_token_expired') or false) | tojson }},
+    "anilist": {{ (user.get('anilist_token_expired') or false) | tojson }},
+    "simkl": {{ (user.get('simkl_token_expired') or false) | tojson }},
+    "kitsu": {{ (kitsu_expired or false) | tojson }}
+  },
+  "globalPosterProvider": {{ (user.get('poster_provider') or 'none') | tojson }}
+}
+</script>
+{% if starter %}
+<script id="starter-lineups" type="application/json">{{ starter | tojson }}</script>
+{% endif %}

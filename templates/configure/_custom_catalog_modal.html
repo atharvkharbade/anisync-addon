@@ -1,0 +1,342 @@
+<!-- Add Imported Catalog Modal (signed-in users only) -->
+<div class="modal fade" id="customCatalogModal" tabindex="-1" aria-labelledby="customCatalogModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg catalog-modal-dialog as-fit-modal">
+        <div class="modal-content as-modal catalog-modal-content">
+            <div class="modal-header border-0 pb-2 pt-3 px-4 d-flex align-items-center justify-content-between">
+                <h5 class="modal-title fw-bold mb-0" id="customCatalogModalLabel">Add a catalog</h5>
+                <button type="button" class="btn-close btn-close-white opacity-75" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body px-4 py-3">
+                <!-- Step 1: Pick a catalog kind -->
+                <div id="cc-step-1">
+                    <p class="as-row-help mb-3">Choose a source for your new row.</p>
+                    <div class="as-cc-kind-grid">
+                        <button type="button" class="as-cc-kind-btn" data-cc-kind="anilist_user">
+                            <span class="as-cc-kind-icon" aria-hidden="true">
+                                <img src="/assets/anilist_logo.png" width="22" height="22" alt="">
+                            </span>
+                            <span class="as-cc-kind-copy">
+                                <strong class="as-cc-kind-title">AniList user list</strong>
+                                <span class="as-row-help">Import any public AniList status or custom list.</span>
+                            </span>
+                            <i class="fa-solid fa-chevron-right as-cc-kind-arrow" aria-hidden="true"></i>
+                        </button>
+                        <button type="button" class="as-cc-kind-btn" data-cc-kind="mal_user">
+                            <span class="as-cc-kind-icon" aria-hidden="true">
+                                <img src="/assets/mal_logo.png" width="22" height="22" alt="">
+                            </span>
+                            <span class="as-cc-kind-copy">
+                                <strong class="as-cc-kind-title">MAL user list</strong>
+                                <span class="as-row-help">Import any public MyAnimeList anime list.</span>
+                            </span>
+                            <i class="fa-solid fa-chevron-right as-cc-kind-arrow" aria-hidden="true"></i>
+                        </button>
+                        <button type="button" class="as-cc-kind-btn" data-cc-kind="anilist_search">
+                            <span class="as-cc-kind-icon" aria-hidden="true">
+                                <img src="/assets/anilist_logo.png" width="22" height="22" alt="">
+                                <span class="as-cc-kind-badge">
+                                    <i class="fa-solid fa-magnifying-glass"></i>
+                                </span>
+                            </span>
+                            <span class="as-cc-kind-copy">
+                                <strong class="as-cc-kind-title">AniList search</strong>
+                                <span class="as-row-help">Build a filtered row by genres, tags, year, or score.</span>
+                            </span>
+                            <i class="fa-solid fa-chevron-right as-cc-kind-arrow" aria-hidden="true"></i>
+                        </button>
+                        <button type="button" class="as-cc-kind-btn" data-cc-kind="mdblist">
+                            <span class="as-cc-kind-icon" aria-hidden="true">
+                                <img src="/assets/mdblist_logo.png" width="22" height="22" alt="">
+                            </span>
+                            <span class="as-cc-kind-copy">
+                                <strong class="as-cc-kind-title">MDBList</strong>
+                                <span class="as-row-help">Import an MDBList and match its anime titles.</span>
+                            </span>
+                            <i class="fa-solid fa-chevron-right as-cc-kind-arrow" aria-hidden="true"></i>
+                        </button>
+                        {% if tmdb_streaming_available %}
+                        <button type="button" class="as-cc-kind-btn" data-cc-kind="tmdb_streaming">
+                            <span class="as-cc-kind-icon" aria-hidden="true">
+                                <i class="fa-solid fa-tv"></i>
+                            </span>
+                            <span class="as-cc-kind-copy">
+                                <strong class="as-cc-kind-title">Streaming service</strong>
+                                <span class="as-row-help">Browse anime available on streaming platforms in your region.</span>
+                            </span>
+                            <i class="fa-solid fa-chevron-right as-cc-kind-arrow" aria-hidden="true"></i>
+                        </button>
+                        {% endif %}
+                    </div>
+                    <div class="as-cc-builtin">
+                        <p class="as-cc-builtin-label">Built-in</p>
+                        <div class="as-cc-builtin-list">
+                            <div class="as-cc-builtin-row form-check form-switch">
+                                <label class="form-check-label" for="cc-builtin-discover">
+                                    <strong>Discover rows</strong>
+                                    <span class="as-row-help d-block">Trending, Top Airing, Seasonal and more.</span>
+                                </label>
+                                <div class="as-cc-builtin-ctrl">
+                                    <input class="form-check-input as-switch" type="checkbox" role="switch" id="cc-builtin-discover">
+                                </div>
+                            </div>
+                            <div class="as-cc-builtin-row form-check form-switch">
+                                <div class="as-cc-builtin-copy">
+                                    <label class="form-check-label" for="cc-builtin-recs">
+                                        <strong>Recommendations</strong>
+                                        <span class="as-row-help d-block">Because you watched, Theme rows and Top Picks.</span>
+                                    </label>
+                                    <button type="button" class="as-cc-builtin-link" id="cc-builtin-rec-customize" hidden>Customize &rarr;</button>
+                                </div>
+                                <div class="as-cc-builtin-ctrl">
+                                    <input class="form-check-input as-switch" type="checkbox" role="switch" id="cc-builtin-recs">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Step 2: Configure selected kind -->
+                <div id="cc-step-2" hidden>
+                    <div class="d-flex align-items-center justify-content-between gap-2 mb-3">
+                        <button type="button" class="as-btn" id="cc-back-btn">‹ Back</button>
+                        <span class="as-row-help" id="cc-kind-label"></span>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label small fw-semibold" for="cc-name">Row name</label>
+                        <input type="text" class="form-control as-input" id="cc-name" maxlength="60" placeholder="e.g. Cozy Fantasy">
+                    </div>
+
+                    <!-- Kind: anilist_user -->
+                    <div class="cc-kind-fields" data-cc-fields="anilist_user" hidden>
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold" for="cc-al-username">AniList username</label>
+                            <input type="text" class="form-control as-input" id="cc-al-username" maxlength="20" placeholder="Username">
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold" for="cc-al-list-mode">List</label>
+                            <select class="form-select as-select as-field-control" id="cc-al-list-mode">
+                                <option value="CURRENT">Watching</option>
+                                <option value="PLANNING">Planning</option>
+                                <option value="COMPLETED">Completed</option>
+                                <option value="PAUSED">Paused</option>
+                                <option value="DROPPED">Dropped</option>
+                                <option value="REPEATING">Repeating</option>
+                                <option value="custom">Custom list name</option>
+                            </select>
+                        </div>
+                        <div class="mb-3" id="cc-al-custom-name-wrap" hidden>
+                            <label class="form-label small fw-semibold" for="cc-al-custom-name">Custom list name</label>
+                            <input type="text" class="form-control as-input" id="cc-al-custom-name" maxlength="80" placeholder="Exact list name on AniList">
+                        </div>
+                    </div>
+
+                    <!-- Kind: mal_user -->
+                    <div class="cc-kind-fields" data-cc-fields="mal_user" hidden>
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold" for="cc-mal-username">MAL username</label>
+                            <input type="text" class="form-control as-input" id="cc-mal-username" maxlength="20" placeholder="Username">
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold" for="cc-mal-status">List</label>
+                            <select class="form-select as-select as-field-control" id="cc-mal-status">
+                                <option value="watching">Watching</option>
+                                <option value="plan_to_watch">Plan to Watch</option>
+                                <option value="completed">Completed</option>
+                                <option value="on_hold">On Hold</option>
+                                <option value="dropped">Dropped</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <!-- Kind: anilist_search -->
+                    <div class="cc-kind-fields" data-cc-fields="anilist_search" hidden>
+                        <p class="as-row-help mb-2">Each extra genre or tag narrows results (matches all selected).</p>
+                        <div class="row g-2 mb-3">
+                            {% for picker_id, label, empty_label, dialog_title, attr_name, values, show_search in [
+                                ('cc-genre-picker', 'Genres (up to 3)', 'Choose genres', 'Genres (up to 3)', 'data-cc-genre', anilist_vocab.genres if anilist_vocab else [], false),
+                                ('cc-tag-picker', 'Tags (up to 3)', 'Choose tags', 'Tags (up to 3)', 'data-cc-tag', anilist_vocab.tags if anilist_vocab else [], true),
+                            ] %}
+                            <div class="col-12 col-sm-6">
+                                <label class="form-label small fw-semibold" id="{{ picker_id }}-label">{{ label }}</label>
+                                <div class="as-cc-picker" id="{{ picker_id }}" data-empty-label="{{ empty_label }}" data-max="3">
+                                    <button type="button" class="as-btn as-exclusion-trigger" aria-haspopup="dialog" aria-labelledby="{{ picker_id }}-label {{ picker_id }}-selection">
+                                        <span class="as-exclusion-selection" id="{{ picker_id }}-selection">{{ empty_label }}</span>
+                                        <span class="as-exclusion-count" hidden></span>
+                                        <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
+                                    </button>
+                                    <dialog class="as-exclusion-dialog" aria-labelledby="{{ picker_id }}-dialog-title">
+                                        <div class="as-exclusion-dialog-head">
+                                            <div class="as-exclusion-dialog-title-wrap">
+                                                <h2 id="{{ picker_id }}-dialog-title" tabindex="-1">{{ dialog_title }}</h2>
+                                                <span class="as-exclusion-dialog-count" hidden></span>
+                                            </div>
+                                            <button type="button" class="btn-close as-exclusion-close" aria-label="Close"></button>
+                                        </div>
+                                        <div class="as-exclusion-dialog-body">
+                                            {% if show_search %}
+                                            <input type="search" class="form-control as-input as-exclusion-search" aria-label="Search tags" placeholder="Search tags…">
+                                            {% endif %}
+                                            <p class="as-row-help text-warning mb-2 as-cc-picker-limit" role="status" hidden>You can pick up to 3 items.</p>
+                                            <div class="as-chip-group as-exclusion-options" role="group" aria-labelledby="{{ picker_id }}-dialog-title">
+                                                {% for val in values %}
+                                                <label class="as-chip">
+                                                    <input type="checkbox" value="{{ val }}" {{ attr_name }}="{{ val }}">
+                                                    <span>{{ val }}</span>
+                                                </label>
+                                                {% endfor %}
+                                            </div>
+                                            {% if show_search %}
+                                            <p class="as-row-help mb-0 as-exclusion-no-results" role="status" hidden>No matching tags.</p>
+                                            {% endif %}
+                                        </div>
+                                        <div class="as-exclusion-dialog-foot">
+                                            <button type="button" class="as-btn as-exclusion-clear" hidden>Clear</button>
+                                            <button type="button" class="as-btn as-btn--primary as-exclusion-done">Done</button>
+                                        </div>
+                                    </dialog>
+                                </div>
+                            </div>
+                            {% endfor %}
+                        </div>
+                        <div class="row g-2 mb-3">
+                            <div class="col-12 col-sm-6">
+                                <label class="form-label small fw-semibold" for="cc-al-sort">Sort by</label>
+                                <select class="form-select as-select as-field-control" id="cc-al-sort">
+                                    <option value="POPULARITY_DESC">Most Popular</option>
+                                    <option value="TRENDING_DESC">Trending</option>
+                                    <option value="SCORE_DESC">Highest Rated</option>
+                                    <option value="START_DATE_DESC">Newest</option>
+                                </select>
+                            </div>
+                            <div class="col-12 col-sm-6">
+                                <label class="form-label small fw-semibold" for="cc-al-status">Airing status</label>
+                                <select class="form-select as-select as-field-control" id="cc-al-status">
+                                    <option value="">Any</option>
+                                    <option value="FINISHED">Finished</option>
+                                    <option value="RELEASING">Airing</option>
+                                    <option value="NOT_YET_RELEASED">Upcoming</option>
+                                    <option value="HIATUS">Hiatus</option>
+                                </select>
+                            </div>
+                            <div class="col-6 col-sm-3">
+                                <label class="form-label small fw-semibold" for="cc-al-year-from">Year from</label>
+                                <input type="number" class="form-control as-input" id="cc-al-year-from" min="1950" max="2100" placeholder="2015">
+                            </div>
+                            <div class="col-6 col-sm-3">
+                                <label class="form-label small fw-semibold" for="cc-al-year-to">Year to</label>
+                                <input type="number" class="form-control as-input" id="cc-al-year-to" min="1950" max="2100" placeholder="2026">
+                            </div>
+                            <div class="col-6 col-sm-3">
+                                <label class="form-label small fw-semibold" for="cc-al-season">Season</label>
+                                <select class="form-select as-select as-field-control" id="cc-al-season">
+                                    <option value="">Any</option>
+                                    <option value="WINTER">Winter</option>
+                                    <option value="SPRING">Spring</option>
+                                    <option value="SUMMER">Summer</option>
+                                    <option value="FALL">Fall</option>
+                                </select>
+                            </div>
+                            <div class="col-6 col-sm-3">
+                                <label class="form-label small fw-semibold" for="cc-al-min-score">Min score</label>
+                                <input type="number" class="form-control as-input" id="cc-al-min-score" min="1" max="100" placeholder="75">
+                            </div>
+                            <div class="col-6 col-sm-3">
+                                <label class="form-label small fw-semibold" for="cc-al-season-year">Season year</label>
+                                <input type="number" class="form-control as-input" id="cc-al-season-year" min="1950" max="2100">
+                            </div>
+                            <div class="col-12 col-sm-6">
+                                <label class="form-label small fw-semibold" for="cc-al-date-range">Date range</label>
+                                <select class="form-select as-select as-field-control" id="cc-al-date-range">
+                                    <option value="">Any time</option>
+                                    <option value="startedLastDays">Started in the last…</option>
+                                    <option value="startingNextDays">Starting in the next…</option>
+                                </select>
+                            </div>
+                            <div class="col-6 col-sm-3" id="cc-al-range-days-wrap" hidden>
+                                <label class="form-label small fw-semibold" for="cc-al-range-days">days</label>
+                                <input type="number" class="form-control as-input" id="cc-al-range-days" min="1" max="365" placeholder="30">
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <span class="form-label small fw-semibold d-block" id="cc-al-format-label">Formats</span>
+                            <div class="as-chip-group cc-format-chips" id="cc-al-format" role="group" aria-labelledby="cc-al-format-label">
+                                {% for format in anilist_vocab.formats %}
+                                <label class="as-chip">
+                                    <input type="checkbox" value="{{ format }}">
+                                    <span>{{ format | replace('_', ' ') | title | replace('Tv', 'TV') | replace('Ova', 'OVA') | replace('Ona', 'ONA') }}</span>
+                                </label>
+                                {% endfor %}
+                            </div>
+                            <div class="form-text">Leave all off to include every format.</div>
+                        </div>
+                    </div>
+
+                    <!-- Kind: mdblist -->
+                    <div class="cc-kind-fields" data-cc-fields="mdblist" hidden>
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold" for="cc-mdb-target">MDBList URL, user/list, or ID</label>
+                            <input type="text" class="form-control as-input" id="cc-mdb-target" placeholder="https://mdblist.com/lists/user/my-list or 12345">
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold" for="cc-mdb-apikey">MDBList API key</label>
+                            <input type="text" class="form-control as-input as-secret-key" id="cc-mdb-apikey" autocomplete="off" spellcheck="false" autocapitalize="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"
+                                   maxlength="256" placeholder="Paste your MDBList API key">
+                            <p class="as-row-help mt-1 mb-0">Stored securely on your account when you save.</p>
+                            <div id="cc-mdb-saved" class="mt-2" {% if not user.get('mdblist_api_key') %}hidden{% endif %}>
+                                <p class="as-row-help mb-1" role="status">
+                                    <span id="cc-mdb-key-present">A key is saved.</span>
+                                    <span id="cc-mdb-key-removing" hidden>The key will be removed when you save.</span>
+                                </p>
+                                <button type="button" class="as-btn" id="cc-mdb-remove-key">
+                                    <span id="cc-mdb-remove-label">Remove key</span>
+                                    <span id="cc-mdb-keep-label" hidden>Keep key</span>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Kind: tmdb_streaming -->
+                    <div class="cc-kind-fields" data-cc-fields="tmdb_streaming" hidden>
+                        <div class="row g-2 mb-2">
+                            <div class="col-12 col-sm-4">
+                                <label class="form-label small fw-semibold" for="cc-tmdb-region">Region</label>
+                                <select class="form-select as-select as-field-control" id="cc-tmdb-region">
+                                    {% for code, label in content_regions %}
+                                    <option value="{{ code }}"{% if code == content_region %} selected{% endif %}>{{ label }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            <div class="col-12 col-sm-5">
+                                <label class="form-label small fw-semibold" for="cc-tmdb-provider">Service</label>
+                                <select class="form-select as-select as-field-control" id="cc-tmdb-provider"></select>
+                            </div>
+                            <div class="col-12 col-sm-3">
+                                <label class="form-label small fw-semibold" for="cc-tmdb-media">Type</label>
+                                <select class="form-select as-select as-field-control" id="cc-tmdb-media">
+                                    <option value="both" selected>Both</option>
+                                    <option value="series">Series</option>
+                                    <option value="movie">Movies</option>
+                                </select>
+                            </div>
+                        </div>
+                        <p class="as-row-help mb-3">Changing Region also updates Release region in Content filters.</p>
+                    </div>
+
+                    <div id="cc-error" class="as-note as-note--warn mb-3" role="alert" hidden></div>
+
+                    <!-- Preview Strip -->
+                    <div id="cc-preview-box" class="mb-3" hidden>
+                        <p class="as-row-help mb-2" id="cc-preview-msg" role="status"></p>
+                        <div class="as-cc-preview-strip" id="cc-preview-posters"></div>
+                    </div>
+
+                    <div class="d-flex flex-wrap justify-content-end gap-2 pt-2">
+                        <button type="button" class="as-btn" id="cc-preview-btn">Preview</button>
+                        <button type="button" class="as-btn as-btn--primary" id="cc-add-btn">Add</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

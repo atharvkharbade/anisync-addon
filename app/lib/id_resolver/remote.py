@@ -1,14 +1,17 @@
 import difflib
-import logging
 import re
 
 import httpx
 
+from app.lib.log import get_logger
 from app.services.db import cache_ids, db
 from app.services.http import get_client
+from config import Config
 
 from .constants import ANIZP_API, ARM_API, TIMEOUT
 from .fribb import ensure_fribb_mappings
+
+logger = get_logger("idmap")
 
 
 async def _try_arm(client: httpx.AsyncClient, kitsu_id: str) -> tuple[str | None, str | None]:
@@ -55,7 +58,7 @@ async def _try_fribb(client: httpx.AsyncClient, kitsu_id: str) -> tuple[str | No
             anilist_id = doc.get("anilist_id")
             return mal_id, anilist_id
     except Exception as e:
-        logging.error("Error looking up kitsu_id in Fribb mappings: %s", e)
+        logger.error("Error looking up kitsu_id in Fribb mappings: %s", type(e).__name__)
     return None, None
 
 
@@ -242,7 +245,7 @@ async def search_kitsu_by_title(info_or_title: dict | str) -> str | None:
             break
 
     client = get_client()
-    url = "https://kitsu.io/api/edge/anime"
+    url = f"{Config.KITSU_API_BASE}/anime"
     headers = {
         "Accept": "application/vnd.api+json",
         "Content-Type": "application/vnd.api+json",
@@ -259,7 +262,7 @@ async def search_kitsu_by_title(info_or_title: dict | str) -> str | None:
                     if item_id and item_id not in candidates_by_id:
                         candidates_by_id[item_id] = item
         except Exception as e:
-            logging.warning("Kitsu title search failed for '%s': %s", sq, e)
+            logger.debug("Kitsu title search failed for '%s': %s", sq, type(e).__name__)
 
     if not candidates_by_id:
         return None
@@ -273,7 +276,7 @@ async def search_kitsu_by_title(info_or_title: dict | str) -> str | None:
         # Gate 1: Format
         kitsu_format = attr.get("subtype") or attr.get("showType")
         if not check_format_gate(query_format, kitsu_format):
-            logging.debug(
+            logger.debug(
                 "Kitsu candidate %s ('%s') rejected by Format Gate (%s != %s)",
                 item_id,
                 cand_title,
@@ -288,7 +291,7 @@ async def search_kitsu_by_title(info_or_title: dict | str) -> str | None:
         if start_date and len(start_date) >= 4 and start_date[:4].isdigit():
             cand_year = int(start_date[:4])
         if not check_year_gate(query_year, cand_year):
-            logging.debug(
+            logger.debug(
                 "Kitsu candidate %s ('%s') rejected by Year Gate (%s vs %s)",
                 item_id,
                 cand_title,
@@ -300,7 +303,7 @@ async def search_kitsu_by_title(info_or_title: dict | str) -> str | None:
         # Gate 3: Episode count
         cand_eps = attr.get("episodeCount")
         if not check_episode_gate(query_episodes, cand_eps):
-            logging.debug(
+            logger.debug(
                 "Kitsu candidate %s ('%s') rejected by Episode Gate (%s vs %s)",
                 item_id,
                 cand_title,
@@ -320,7 +323,7 @@ async def search_kitsu_by_title(info_or_title: dict | str) -> str | None:
 
         passed_title, is_exact, reason = check_title_gate(query_titles, [t for t in cand_titles if t])
         if not passed_title:
-            logging.debug("Kitsu candidate %s ('%s') rejected by Title Gate: %s", item_id, cand_title, reason)
+            logger.debug("Kitsu candidate %s ('%s') rejected by Title Gate: %s", item_id, cand_title, reason)
             continue
 
         passing_candidates.append((item_id, is_exact, cand_title))
@@ -331,16 +334,16 @@ async def search_kitsu_by_title(info_or_title: dict | str) -> str | None:
 
     if len(passing_candidates) == 1:
         kid, is_ex, ctitle = passing_candidates[0]
-        logging.info("Kitsu title search verified candidate kitsu_id=%s ('%s', exact=%s)", kid, ctitle, is_ex)
+        logger.debug("Kitsu title search verified candidate kitsu_id=%s ('%s', exact=%s)", kid, ctitle, is_ex)
         return kid
 
     exact_candidates = [c for c in passing_candidates if c[1]]
     if len(exact_candidates) == 1:
         kid, is_ex, ctitle = exact_candidates[0]
-        logging.info("Kitsu title search resolved single exact candidate kitsu_id=%s ('%s')", kid, ctitle)
+        logger.debug("Kitsu title search resolved single exact candidate kitsu_id=%s ('%s')", kid, ctitle)
         return kid
 
-    logging.warning(
+    logger.warning(
         "Kitsu title search ambiguous: multiple candidates passed without single exact match: %s",
         [c[0] for c in passing_candidates],
     )
@@ -407,7 +410,7 @@ async def fetch_anime_info_by_mal_id(mal_id: str) -> dict | None:
                 "episodes": media.get("episodes"),
             }
     except Exception as e:
-        logging.warning("fetch_anime_info_by_mal_id: AniList query failed for mal_id=%s: %s", mal_id, e)
+        logger.warning("fetch_anime_info_by_mal_id: AniList query failed for mal_id=%s: %s", mal_id, type(e).__name__)
 
     from config import Config
 
@@ -453,7 +456,7 @@ async def fetch_anime_info_by_mal_id(mal_id: str) -> dict | None:
                     "episodes": data.get("num_episodes"),
                 }
         except Exception as e:
-            logging.warning("fetch_anime_info_by_mal_id: public MAL fetch failed for mal_id=%s: %s", mal_id, e)
+            logger.warning("fetch_anime_info_by_mal_id: public MAL fetch failed for mal_id=%s: %s", mal_id, type(e).__name__)
 
     return None
 
@@ -517,6 +520,6 @@ async def fetch_anime_info_by_anilist_id(anilist_id: str) -> dict | None:
                 "episodes": media.get("episodes"),
             }
     except Exception as e:
-        logging.warning("fetch_anime_info_by_anilist_id: AniList query failed for anilist_id=%s: %s", anilist_id, e)
+        logger.warning("fetch_anime_info_by_anilist_id: AniList query failed for anilist_id=%s: %s", anilist_id, type(e).__name__)
 
     return None

@@ -1,12 +1,17 @@
 import copy
-import logging
 from datetime import UTC, datetime, timedelta
 
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
+from app.lib.log import get_logger
 from app.routes.catalog.sorting.preferences import get_allowed_sorts_for_catalog
 from app.services.db import db
+from app.services.recommendations.slots import REC_ROUTE_IDS, SLOT_IDS
+from app.services.recommendations.themes import THEME_IDS
+
+logger = get_logger("catalog")
+
 
 MIGRATION_ID = "v1_6_legacy_settings"
 
@@ -23,11 +28,18 @@ POSSIBLE_CATS = [
     "anilist_paused",
     "anilist_dropped",
     "anilist_repeating",
+    "anilist_favourites",
     "simkl_watching",
     "simkl_plantowatch",
     "simkl_completed",
     "simkl_hold",
     "simkl_dropped",
+    "kitsu_current",
+    "kitsu_planned",
+    "kitsu_completed",
+    "kitsu_on_hold",
+    "kitsu_dropped",
+    "kitsu_favourites",
     "comb_watching",
     "comb_plan_to_watch",
     "comb_completed",
@@ -36,6 +48,8 @@ POSSIBLE_CATS = [
     "anisync_rec",
     "anisync_loved",
     "anisync_liked",
+    *SLOT_IDS,
+    *THEME_IDS,
     "anisync_spotlight",
     "anisync_schedule",
     "anisync_seasonal",
@@ -49,10 +63,12 @@ POSSIBLE_CATS = [
 # mal_map / anilist status mapping / simkl_map / comb_map (unknown statuses fall back to "watching").
 _STATUS_TO_CATEGORY = {
     "watching": "watching",
+    "current": "watching",
     "repeating": "watching",
     "plan_to_watch": "planning",
     "planning": "planning",
     "plantowatch": "planning",
+    "planned": "planning",
     "completed": "completed",
     "on_hold": "on_hold",
     "paused": "on_hold",
@@ -60,7 +76,7 @@ _STATUS_TO_CATEGORY = {
     "paused_on_hold": "on_hold",
     "dropped": "dropped",
 }
-_NO_CATEGORY = ("anisync_rec", "anisync_loved", "anisync_liked")
+_NO_CATEGORY = REC_ROUTE_IDS
 
 
 def sort_category_for(cat: str) -> str | None:
@@ -70,7 +86,7 @@ def sort_category_for(cat: str) -> str | None:
         return None
     if cat.startswith("anisync_"):
         return "watching"
-    for prefix in ("mal_", "anilist_", "simkl_", "comb_"):
+    for prefix in ("mal_", "anilist_", "simkl_", "kitsu_", "comb_"):
         if cat.startswith(prefix):
             return _STATUS_TO_CATEGORY.get(cat[len(prefix):], "watching")
     return None
@@ -252,7 +268,7 @@ def migrate_user_doc(user: dict) -> tuple[dict, dict]:
     if user.get("poster_provider") == "topposters":
         set_fields["poster_provider"] = "top_poster"
 
-    for cat, c_data in cfgs.items():
+    for c_data in cfgs.values():
         if isinstance(c_data, dict) and c_data.get("poster_provider") == "topposters":
             c_data["poster_provider"] = "top_poster"
             cfgs_modified = True
@@ -272,11 +288,11 @@ def run_legacy_settings_migration():
     try:
         mig_col.create_index("id", unique=True)
     except Exception as e:
-        logging.warning("Could not ensure unique index on migrations: %s", e)
+        logger.warning("Could not ensure unique index on migrations: %s", type(e).__name__)
 
     doc = mig_col.find_one({"id": MIGRATION_ID})
     if doc and doc.get("status") == "done":
-        logging.info("Migration %s already completed, skipping.", MIGRATION_ID)
+        logger.info("Migration %s already completed, skipping.", MIGRATION_ID)
         return
 
     now = datetime.now(UTC).replace(tzinfo=None)
@@ -297,10 +313,10 @@ def run_legacy_settings_migration():
             return_document=ReturnDocument.AFTER,
         )
         if not claim:
-            logging.info("Migration %s is currently running or already completed elsewhere.", MIGRATION_ID)
+            logger.info("Migration %s is currently running or already completed elsewhere.", MIGRATION_ID)
             return
 
-    logging.info("Starting legacy settings migration %s...", MIGRATION_ID)
+    logger.info("Starting legacy settings migration %s...", MIGRATION_ID)
     total_scanned = 0
     migrated_count = 0
     error_count = 0
@@ -326,7 +342,7 @@ def run_legacy_settings_migration():
                         migrated_count += 1
                 except Exception as user_err:
                     error_count += 1
-                    logging.error("Failed to migrate settings for user %s: %s", uid, user_err)
+                    logger.error("Failed to migrate settings: %s", type(user_err).__name__)
         finally:
             cursor.close()
 
@@ -342,7 +358,7 @@ def run_legacy_settings_migration():
                     }
                 },
             )
-            logging.info(
+            logger.info(
                 "Completed migration %s: scanned=%d, migrated=%d",
                 MIGRATION_ID,
                 total_scanned,
@@ -354,7 +370,7 @@ def run_legacy_settings_migration():
                 {"$set": {"status": "partial", "error_count": error_count, "total_scanned": total_scanned,
                           "migrated_count": migrated_count}},
             )
-            logging.error(
+            logger.error(
                 "Migration %s finished with %d errors (scanned=%d, migrated=%d)",
                 MIGRATION_ID,
                 error_count,
@@ -362,4 +378,4 @@ def run_legacy_settings_migration():
                 migrated_count,
             )
     except Exception as e:
-        logging.error("Fatal error during legacy settings migration %s: %s", MIGRATION_ID, e)
+        logger.error("Fatal error during legacy settings migration %s: %s", MIGRATION_ID, type(e).__name__)

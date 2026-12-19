@@ -1,7 +1,10 @@
-import logging
 from datetime import UTC, datetime, timedelta
 
-from .connection import id_cache_collection, id_fallback_misses_collection
+from app.lib.log import get_logger
+
+from .connection import db, id_cache_collection, id_fallback_misses_collection
+
+logger = get_logger("idmap")
 
 
 def get_cached_ids(kitsu_id: str) -> dict | None:
@@ -13,6 +16,36 @@ def get_cached_ids(kitsu_id: str) -> dict | None:
         return id_cache_collection.find_one({"kitsu_id": int(kitsu_id)})
     except (ValueError, TypeError, OverflowError):
         return None
+
+
+def get_authoritative_aliases_by_kitsu(kitsu_ids: set[str]) -> dict[str, dict[str, str]]:
+    """Resolve local ID aliases for merging, excluding guesses and competing mappings."""
+    ids = {int(value) for value in kitsu_ids if value.isascii() and value.isdecimal() and len(value) <= 12}
+    if not ids:
+        return {}
+    query = {"kitsu_id": {"$in": [*ids, *(str(value) for value in ids)]}}
+    projection = dict.fromkeys(("kitsu_id", "mal_id", "anilist_id", "simkl_id", "simkl"), 1)
+    aliases = {}
+    for collection, conditions in (
+        (id_cache_collection, {
+            "is_fallback": {"$ne": True},
+            "$or": [{"expires_at": {"$gt": datetime.now(UTC)}}, {"expires_at": {"$exists": False}}],
+        }),
+        (db.fribb_mappings, {}),
+    ):
+        try:
+            for doc in collection.find({**query, **conditions}, projection):
+                fields = aliases.setdefault(str(doc["kitsu_id"]), {})
+                for key in ("mal_id", "anilist_id", "simkl_id", "simkl"):
+                    if doc.get(key):
+                        fields.setdefault("simkl_id" if key == "simkl" else key, set()).add(str(doc[key]))
+        except Exception as error:
+            logger.warning("Could not load Kitsu aliases: %s", type(error).__name__)
+            return {}
+    return {
+        kitsu_id: {field: next(iter(values)) for field, values in fields.items()}
+        for kitsu_id, fields in aliases.items() if fields and all(len(values) == 1 for values in fields.values())
+    }
 
 
 def get_cached_ids_by_mal(mal_id: str) -> dict | None:
@@ -39,7 +72,7 @@ def get_cached_ids_by_mal_bulk(mal_ids: list[str]) -> dict[str, dict]:
                 result[mid] = d
         return result
     except Exception as e:
-        logging.error("Failed bulk id_cache lookup by mal_id: %s", e)
+        logger.error("Failed bulk id_cache lookup by mal_id: %s", type(e).__name__)
         return {}
 
 
@@ -105,7 +138,7 @@ def cache_ids(
             upsert=True,
         )
     except Exception as e:
-        logging.error("Cache write error: %s", e)
+        logger.error("Cache write error: %s", type(e).__name__)
 
 
 def attach_simkl_id(kitsu_id: str, simkl_id: str):
@@ -124,7 +157,7 @@ def attach_simkl_id(kitsu_id: str, simkl_id: str):
             {"$set": {"simkl_id": str(simkl_id)}},
         )
     except Exception as e:
-        logging.error("attach_simkl_id write error: %s", e)
+        logger.error("attach_simkl_id write error: %s", type(e).__name__)
 
 
 def cache_fallback_ids(
@@ -163,7 +196,7 @@ def cache_fallback_ids(
             upsert=True,
         )
     except Exception as e:
-        logging.error("cache_fallback_ids write error: %s", e)
+        logger.error("cache_fallback_ids write error: %s", type(e).__name__)
 
 
 def record_fallback_miss(source: str, source_id: str, reason: str = "", ttl_hours: int = 24):
@@ -191,7 +224,7 @@ def record_fallback_miss(source: str, source_id: str, reason: str = "", ttl_hour
             upsert=True,
         )
     except Exception as e:
-        logging.error("record_fallback_miss write error: %s", e)
+        logger.error("record_fallback_miss write error: %s", type(e).__name__)
 
 
 def is_fallback_miss(source: str, source_id: str) -> bool:
@@ -202,5 +235,5 @@ def is_fallback_miss(source: str, source_id: str) -> bool:
         doc = id_fallback_misses_collection.find_one({"source": str(source), "source_id": str(source_id)})
         return doc is not None
     except Exception as e:
-        logging.error("is_fallback_miss read error: %s", e)
+        logger.error("is_fallback_miss read error: %s", type(e).__name__)
         return False

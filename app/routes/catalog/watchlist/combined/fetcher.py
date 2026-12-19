@@ -1,18 +1,40 @@
 import asyncio
-import logging
 
 from app.api import anilist as anilist_api
-from app.services.db import store_user
+from app.api.kitsu import LibraryResult
+from app.lib.log import get_logger
 
 from ..common import (
     get_cached_anilist_user_anime_list,
     get_cached_mal_user_anime_list,
     get_cached_simkl_user_anime_list,
 )
+from ..kitsu import get_cached_kitsu_library
+
+logger = get_logger("catalog")
+
+
+async def fetch_combined_kitsu_list(user, link_id, status) -> LibraryResult:
+    if not link_id or not status:
+        return LibraryResult([], complete=True)
+    try:
+        return await get_cached_kitsu_library(user, link_id, status)
+    except Exception as error:
+        logger.warning("Could not fetch combined Kitsu list for %s: %s", status, type(error).__name__)
+        return LibraryResult([], complete=False)
 
 
 async def fetch_combined_tracker_lists(
-    user, user_id, mal_enabled, anilist_enabled, simkl_enabled, mal_status, al_status, simkl_status
+    user,
+    user_id,
+    mal_enabled,
+    anilist_enabled,
+    simkl_enabled,
+    mal_status,
+    al_status,
+    simkl_status,
+    *,
+    fetch_status: dict | None = None,
 ) -> tuple[list, list, list]:
     """
     Fetches user anime lists from MAL, AniList, and Simkl in parallel.
@@ -22,9 +44,11 @@ async def fetch_combined_tracker_lists(
     mal_entries = []
     anilist_entries = []
     simkl_entries = []
+    mal_ok = False
+    anilist_ok = False
 
     async def fetch_mal():
-        nonlocal mal_entries
+        nonlocal mal_entries, mal_ok
         if mal_enabled and mal_status:
             try:
                 from app.services.db import get_or_refresh_mal_token
@@ -32,11 +56,12 @@ async def fetch_combined_tracker_lists(
                 mal_token = await get_or_refresh_mal_token(user.get("uid") or user_id)
                 if mal_token:
                     mal_entries = await get_cached_mal_user_anime_list(user_id, mal_token, mal_status)
+                    mal_ok = True
             except Exception as ex:
-                logging.error("Combined: Failed to fetch MAL list for %s: %s", mal_status, ex)
+                logger.warning("Combined: Failed to fetch MAL list for %s: %s", mal_status, type(ex).__name__)
 
     async def fetch_al():
-        nonlocal anilist_entries
+        nonlocal anilist_entries, anilist_ok
         if anilist_enabled and al_status:
             try:
                 anilist_uid = user.get("anilist_id")
@@ -61,13 +86,12 @@ async def fetch_combined_tracker_lists(
                     lists = collection.get("lists", [])
                     for user_list in lists:
                         anilist_entries.extend(user_list.get("entries", []))
+                anilist_ok = True
             except anilist_api.AnilistTokenInvalidError as ex:
-                logging.warning("AniList token invalid during combined list fetch for user %s: %s", user_id, ex)
-                from app.services.db import handle_invalid_anilist_token
-
-                handle_invalid_anilist_token(user_id)
+                # get_cached_anilist_user_anime_list already recorded this rejection.
+                logger.warning("AniList token invalid during combined list fetch: %s", type(ex).__name__)
             except Exception as ex:
-                logging.error("Combined: Failed to fetch AniList list for %s: %s", al_status, ex)
+                logger.warning("Combined: Failed to fetch AniList list for %s: %s", al_status, type(ex).__name__)
 
     async def fetch_simkl():
         nonlocal simkl_entries
@@ -75,7 +99,9 @@ async def fetch_combined_tracker_lists(
             try:
                 simkl_entries = await get_cached_simkl_user_anime_list(user_id, user["simkl_access_token"], simkl_status)
             except Exception as ex:
-                logging.error("Combined: Failed to fetch Simkl list for %s: %s", simkl_status, ex)
+                logger.warning("Combined: Failed to fetch Simkl list for %s: %s", simkl_status, type(ex).__name__)
 
     await asyncio.gather(fetch_mal(), fetch_al(), fetch_simkl())
+    if fetch_status is not None:
+        fetch_status["primary_ok"] = mal_ok or anilist_ok
     return mal_entries, anilist_entries, simkl_entries

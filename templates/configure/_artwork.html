@@ -1,0 +1,339 @@
+{% from "configure/_macros.html" import setting_select, preference_switch, select_row, field_row %}
+    <!-- TAB 2: Artwork & Appearance -->
+    <div class="anisync-tab-pane as-section" id="tab-artwork" role="region" aria-labelledby="tab-btn-artwork">
+
+        <!-- Poster Art Customization Card -->
+        <div class="as-card p-3 p-sm-4 mb-3">
+            <div class="row g-4 align-items-start">
+                <!-- Left Column: Settings Controls -->
+                <div class="col-12 col-lg-5 col-xl-5 order-2 order-lg-1 as-artwork-controls">
+                    <h2>Posters</h2>
+                    <div id="poster-provider-section" class="as-options-card as-options-flat">
+                        {% if not user.get('is_guest') %}
+                        {{ preference_switch('enable_new_episodes_badge', 'New-episode badge', 'Mark posters with new episodes you haven’t watched.', new_episode_badge_enabled) }}
+                        {{ select_row('badge_style', 'Badge style', 'How the badge looks on posters.', user.get('badge_style', 'modern'), [
+                            ('modern', 'Modern'),
+                            ('classic', 'Classic')
+                        ]) }}
+                        {% endif %}
+                        {% set current_provider = user.get('poster_provider', 'none') %}
+                        {% set custom_poster = current_provider == 'custom' %}
+                        {% call field_row('poster_provider', 'Poster art', 'Custom posters with ratings. Compare them in the preview.') %}
+                        <select class="form-select as-select mb-2" id="poster_provider" name="poster_provider" aria-label="Poster art">
+                            {% if current_provider not in ('none', 'rpdb', 'top_poster', 'custom') %}
+                            <option value="{{ current_provider }}" selected hidden>{{ current_provider }}</option>
+                            {% endif %}
+                            {% for value, title in [('none', 'Default'), ('rpdb', 'Rating Poster DB (RPDB)'), ('top_poster', 'TOP Posters')] %}
+                            <option value="{{ value }}"{% if value == current_provider %} selected{% endif %}>{{ title }}</option>
+                            {% endfor %}
+                            <option value="custom"{% if custom_poster %} selected{% endif %}>Custom</option>
+                        </select>
+                        {% endcall %}
+
+                        <!-- Dynamic Sub-Sections -->
+                        <!-- RPDB Container -->
+                        <div id="rpdb-key-container"
+                            class="poster-provider-field as-key-field {% if current_provider != 'rpdb' %}d-none{% endif %}">
+                            <label for="rpdb_api_key" class="rec-label mb-2 small text-secondary">RPDB API Key</label>
+                            <div class="gemini-input-wrapper position-relative">
+                                <i class="fa-solid fa-key gemini-icon"></i>
+                                <input type="text" id="rpdb_api_key" name="rpdb_api_key" class="gemini-input as-secret-key"
+                                    value="{{ user.get('rpdb_api_key', '') }}"
+                                    placeholder="RPDB API key here" autocomplete="off" spellcheck="false" autocapitalize="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
+                                <button type="button" class="gemini-btn" id="toggle-rpdb-visibility" aria-label="Toggle RPDB key visibility">
+                                    <i class="fa-regular fa-eye"></i>
+                                </button>
+                                <button type="button" class="gemini-btn gemini-btn--validate" id="validate-rpdb-btn" aria-label="Test RPDB key"
+                                    title="Validate Key">
+                                    <i id="rpdb-check-icon"
+                                        class="fa-solid {% if user.get('rpdb_api_key') %}{% if user.get('rpdb_key_valid') == False %}fa-circle-xmark text-danger{% else %}fa-circle-check text-success{% endif %}{% else %}fa-circle-check text-secondary{% endif %}"></i>
+                                </button>
+                            </div>
+                            <div class="d-flex justify-content-between align-items-center mt-2">
+                                <span id="rpdb-validation-status"
+                                    class="small {% if user.get('rpdb_api_key') %}{% if user.get('rpdb_key_valid') == False %}text-danger{% else %}text-success fw-medium{% endif %}{% else %}text-secondary{% endif %}">
+                                    {% if user.get('rpdb_api_key') %}
+                                    {% if user.get('rpdb_key_valid') == False %}
+                                    Invalid or Expired API Key
+                                    {% else %}
+                                    API key verified ✓
+                                    {% endif %}
+                                    {% else %}
+                                    Not verified
+                                    {% endif %}
+                                </span>
+                                <a href="https://ratingposterdb.com/" target="_blank" rel="noopener noreferrer"
+                                    class="small text-info text-decoration-none" style="font-size:0.75rem;">
+                                    Get RPDB API Key <i class="fa-solid fa-arrow-up-right-from-square ms-1"
+                                        style="font-size: 0.65rem;"></i>
+                                </a>
+                            </div>
+                        </div>
+
+                        <!-- Top Poster Container -->
+                        <div id="top-poster-container"
+                            class="poster-provider-field as-key-field {% if current_provider != 'top_poster' %}d-none{% endif %}">
+                            <label for="top_poster_key" class="rec-label mb-2 small text-secondary">TOP Posters API Key</label>
+                            <div class="gemini-input-wrapper position-relative">
+                                <i class="fa-solid fa-key gemini-icon"></i>
+                                <input type="text" id="top_poster_key" name="top_poster_key" class="gemini-input as-secret-key"
+                                    value="{{ user.get('top_poster_key', '') }}"
+                                    placeholder="TOP Posters API key here" autocomplete="off" spellcheck="false" autocapitalize="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
+                                <button type="button" class="gemini-btn" id="toggle-top-visibility" aria-label="Toggle TOP Posters key visibility">
+                                    <i class="fa-regular fa-eye"></i>
+                                </button>
+                                <button type="button" class="gemini-btn gemini-btn--validate" id="validate-top-btn" aria-label="Test TOP Posters key" title="Validate Key">
+                                    <i id="top-check-icon"
+                                        class="fa-solid {% if user.get('top_poster_key') %}{% if user.get('top_key_valid') == False %}fa-circle-xmark text-danger{% else %}fa-circle-check text-success{% endif %}{% else %}fa-circle-check text-secondary{% endif %}"></i>
+                                </button>
+                            </div>
+                            <div class="d-flex justify-content-between align-items-center mt-2">
+                                <span id="top-validation-status"
+                                    class="small {% if user.get('top_poster_key') %}{% if user.get('top_key_valid') == False %}text-danger{% else %}text-success fw-medium{% endif %}{% else %}text-secondary{% endif %}">
+                                    {% if user.get('top_poster_key') %}
+                                    {% if user.get('top_key_valid') == False %}
+                                    Invalid or Expired API Key
+                                    {% else %}
+                                    API key verified ✓
+                                    {% endif %}
+                                    {% else %}
+                                    Not verified
+                                    {% endif %}
+                                </span>
+                                <a href="https://top-posters.com/" target="_blank" rel="noopener noreferrer"
+                                    class="small text-info text-decoration-none" style="font-size:0.75rem;">
+                                    Get TOP Posters API Key <i class="fa-solid fa-arrow-up-right-from-square ms-1"
+                                        style="font-size: 0.65rem;"></i>
+                                </a>
+                            </div>
+                        </div>
+
+                    </div>
+                    <details class="as-advanced mt-3" id="custom-image-urls" open{% if not custom_poster %} hidden{% endif %}>
+                        <summary>Custom image URLs</summary>
+                        <p class="as-row-help mt-2">Use your own image URLs. If a placeholder has no value for a title, normal art is used.</p>
+                        <div class="mb-3">
+                            <label for="custom_poster_pattern">Poster</label>
+                            <input type="text" inputmode="url" id="custom_poster_pattern" name="custom_poster_pattern" class="form-control as-input"
+                                maxlength="500" value="{{ user.get('custom_poster_pattern') or '' }}" placeholder="https://example.com/poster/{imdb_id}.jpg">
+                        </div>
+                        {% for field, label, example in [
+                            ('custom_background_pattern', 'Background', 'https://example.com/background/{kitsu_id}.jpg'),
+                            ('custom_landscape_pattern', 'Landscape', 'https://example.com/landscape/{mal_id}.jpg'),
+                            ('custom_logo_pattern', 'Logo', 'https://example.com/logo/{tmdb_id}.png'),
+                            ('custom_thumbnail_pattern', 'Episode thumbnail', 'https://example.com/thumb/{imdb_id}/S{season}E{episode}.jpg')
+                        ] %}
+                        <div class="mb-3">
+                            <label for="{{ field }}">{{ label }}</label>
+                            <input type="text" inputmode="url" id="{{ field }}" name="{{ field }}" class="form-control as-input"
+                                maxlength="500" value="{{ user.get(field, '') or '' }}" placeholder="{{ example }}">
+                        </div>
+                        {% endfor %}
+                        <details class="as-placeholder-help">
+                            <summary>
+                                <span>Available placeholders</span>
+                                <span class="as-placeholder-summary-meta">
+                                    <span class="as-placeholder-hint">Tap to copy</span>
+                                    <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+                                </span>
+                            </summary>
+                            <div class="as-placeholder-body">
+                                <div class="as-placeholder-group">
+                                    <p class="as-placeholder-group-title">Anime entry IDs</p>
+                                    <div class="as-token-grid">
+                                        {% for tok in ['{kitsu_id}', '{mal_id}', '{anilist_id}', '{simkl_id}'] %}
+                                        <button type="button" class="as-token-chip" data-copy-token="{{ tok }}">{{ tok }}</button>
+                                        {% endfor %}
+                                    </div>
+                                </div>
+                                <div class="as-placeholder-group">
+                                    <p class="as-placeholder-group-title">Mapped title IDs</p>
+                                    <div class="as-token-grid">
+                                        {% for tok in ['{imdb_id}', '{tmdb_id}', '{tvdb_id}'] %}
+                                        <button type="button" class="as-token-chip" data-copy-token="{{ tok }}">{{ tok }}</button>
+                                        {% endfor %}
+                                    </div>
+                                </div>
+                                <div class="as-placeholder-group">
+                                    <p class="as-placeholder-group-title">Episodes <span class="as-placeholder-tag">Thumbnails only</span></p>
+                                    <div class="as-token-list">
+                                        <div class="as-token-row">
+                                            <button type="button" class="as-token-chip" data-copy-token="{season}">{season}</button>
+                                            <span>TVDB season</span>
+                                        </div>
+                                        <div class="as-token-row">
+                                            <button type="button" class="as-token-chip" data-copy-token="{episode}">{episode}</button>
+                                            <span>Episode in that TVDB season</span>
+                                        </div>
+                                        <div class="as-token-row">
+                                            <button type="button" class="as-token-chip" data-copy-token="{absolute_episode}">{absolute_episode}</button>
+                                            <span>Series-wide episode number</span>
+                                        </div>
+                                        <div class="as-token-row">
+                                            <button type="button" class="as-token-chip" data-copy-token="{entry_episode}">{entry_episode}</button>
+                                            <span>Episode within this anime entry</span>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="as-placeholder-group">
+                                    <p class="as-placeholder-group-title">Poster URL <span class="as-placeholder-tag">Poster only</span></p>
+                                    <div class="as-token-list">
+                                        <div class="as-token-row">
+                                            <button type="button" class="as-token-chip" data-copy-token="{id}">{id}</button>
+                                            <span>First available anime ID</span>
+                                        </div>
+                                        <div class="as-token-row">
+                                            <button type="button" class="as-token-chip" data-copy-token="{shape}">{shape}</button>
+                                            <span><code>poster</code> or <code>landscape</code></span>
+                                        </div>
+                                        <div class="as-token-row">
+                                            <button type="button" class="as-token-chip" data-copy-token="{endpoint}">{endpoint}</button>
+                                            <span><code>poster-default</code> or <code>backdrop-default</code></span>
+                                        </div>
+                                    </div>
+                                    <p class="as-placeholder-note">Landscape rows use the Poster URL only if it contains <code>{shape}</code> or <code>{endpoint}</code>; otherwise they use the Landscape URL or default banner.</p>
+                                </div>
+                            </div>
+                        </details>
+                        <script>
+                            document.addEventListener('click', (e) => {
+                                const btn = e.target.closest('[data-copy-token]');
+                                if (!btn) return;
+                                const token = btn.dataset.copyToken;
+                                navigator.clipboard?.writeText(token).then(() => {
+                                    btn.classList.add('is-copied');
+                                    if (typeof showToast === 'function') showToast('Copied ' + token, 'success', 1600);
+                                    clearTimeout(btn._copyTimer);
+                                    btn._copyTimer = setTimeout(() => btn.classList.remove('is-copied'), 900);
+                                }).catch(() => {});
+                            });
+                            document.getElementById('custom_poster_pattern')?.addEventListener('focus', () => {
+                                if (typeof setArtworkPreviewShape === 'function') setArtworkPreviewShape('portrait');
+                            });
+                            document.getElementById('custom_landscape_pattern')?.addEventListener('focus', () => {
+                                if (typeof setArtworkPreviewShape === 'function') setArtworkPreviewShape('landscape');
+                            });
+                        </script>
+                    </details>
+                </div>
+
+                <!-- Right Column: Poster Preview -->
+                <div class="col-12 col-lg-7 col-xl-7 order-1 order-lg-2 as-artwork-preview">
+                    <div id="posterLivePreviewContainer" class="artwork-preview-panel">
+                        <!-- Top Header: Title on left -->
+                        <div class="d-flex align-items-center justify-content-between w-100 mb-2">
+                            <span class="preview-panel-title mb-0">Preview</span>
+                        </div>
+
+                        <!-- Centered Shape Switcher: Portrait vs Landscape (Directly above poster) -->
+                        <div class="d-flex justify-content-center w-100 mb-2">
+                            <div class="preview-mode-switch" id="previewShapeToggle" role="group" aria-label="Preview shape">
+                                <button type="button" class="preview-mode-btn active" aria-pressed="true" id="btnPreviewPortrait" onclick="setArtworkPreviewShape('portrait')" title="Portrait">
+                                    Portrait
+                                </button>
+                                <button type="button" class="preview-mode-btn" aria-pressed="false" id="btnPreviewLandscape" onclick="setArtworkPreviewShape('landscape')" title="Landscape">
+                                    Landscape
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Dynamic Poster Showcase Card Flanked by Previous / Next Navigation Arrows -->
+                        <div class="artwork-poster-stage">
+                            <button type="button" class="btn-poster-nav btn-poster-prev" id="btnPreviewPrev" onclick="navigateArtworkSample(-1)" title="Previous Anime" aria-label="Previous Anime">
+                                <i class="fa-solid fa-chevron-left"></i>
+                            </button>
+                            <div class="artwork-poster-card" id="artworkPreviewCard">
+                                <div id="artworkPreviewSpinner" class="artwork-preview-spinner d-none">
+                                    <div class="spinner-border spinner-border-sm text-secondary" role="status">
+                                        <span class="visually-hidden">Loading...</span>
+                                    </div>
+                                </div>
+                                <img id="artworkPreviewImg" loading="lazy" width="220" height="330" src="https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx113415-LHBAeoZDIsnF.jpg" alt="Preview Poster" class="artwork-poster-img" referrerpolicy="no-referrer">
+                            </div>
+                            <button type="button" class="btn-poster-nav btn-poster-next" id="btnPreviewNext" onclick="navigateArtworkSample(1)" title="Next Anime" aria-label="Next Anime">
+                                <i class="fa-solid fa-chevron-right"></i>
+                            </button>
+                        </div>
+
+                        <!-- Bottom Footer Toolbar: Episode State Switch -->
+                        {% if not user.get('is_guest') %}
+                        <div class="d-flex align-items-center justify-content-center w-100 mt-2">
+                            <div class="preview-mode-switch" id="previewEpisodeToggle" role="group" aria-label="Preview episode state">
+                                <button type="button" class="preview-mode-btn active" aria-pressed="true" id="btnPreviewAiring" onclick="setArtworkPreviewState('airing')" title="New Episode">
+                                    New Episode
+                                </button>
+                                <button type="button" class="preview-mode-btn" aria-pressed="false" id="btnPreviewNormal" onclick="setArtworkPreviewState('normal')" title="Poster Art">
+                                    Poster Art
+                                </button>
+                            </div>
+                        </div>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+        </div>
+
+
+    <details class="as-advanced as-options-card">
+        <summary>Artwork sources</summary>
+        {# Before artwork_sources_independent existed these only applied on Custom, so older non-Custom saves mean "follow". #}
+        {% set art_follows = not user.get('artwork_sources_independent') and user.get('metadata_provider', 'kitsu') != 'custom' %}
+        {% set cur_poster = 'auto' if art_follows else (user.get('meta_poster_provider') or 'auto')|lower %}
+        {% if cur_poster not in ['auto', 'kitsu', 'anilist', 'mal', 'tvdb'] %}{% set cur_poster = 'auto' %}{% endif %}
+        {{ select_row('meta_poster_provider', 'Base poster source', 'Catalog cards, search results and cover posters.', cur_poster, [
+            ('auto', 'Match Metadata'),
+            ('kitsu', 'Kitsu'),
+            ('anilist', 'AniList'),
+            ('mal', 'MyAnimeList'),
+            ('tvdb', 'TheTVDB')
+        ]) }}
+        {# Legacy "anilist" maps to TheTVDB, "fanart" maps to Cinemeta #}
+        {% set cur_backdrop = 'auto' if art_follows else (user.get('meta_backdrop_provider') or 'auto')|lower %}
+        {% if cur_backdrop == 'anilist' %}{% set cur_backdrop = 'tvdb' %}{% endif %}
+        {% if cur_backdrop == 'fanart' %}{% set cur_backdrop = 'cinemeta' %}{% endif %}
+        {% if cur_backdrop not in ['auto', 'cinemeta', 'tvdb', 'kitsu', 'fanarttv'] %}{% set cur_backdrop = 'auto' %}{% endif %}
+        {{ select_row('meta_backdrop_provider', 'Backdrops', 'Background wallpapers on detail pages.', cur_backdrop, [
+            ('auto', 'Match Metadata'),
+            ('cinemeta', 'Cinemeta'),
+            ('fanarttv', 'Fanart.tv'),
+            ('tvdb', 'TheTVDB'),
+            ('kitsu', 'Kitsu')
+        ]) }}
+                <!-- Fanart.tv Personal Key Container (shown when fanarttv is selected) -->
+                <div id="fanart-key-container" class="as-key-field {% if cur_backdrop != 'fanarttv' %}d-none{% endif %}">
+                    <label for="fanart_personal_key" class="form-label small fw-semibold text-secondary mb-1 d-inline-flex align-items-center">
+                        Fanart.tv API Key<span class="text-secondary fw-normal small" style="margin-left: 7px; font-size: 0.8rem;">(Optional)</span>
+                    </label>
+                    <div class="gemini-input-wrapper position-relative">
+                        <i class="fa-solid fa-key gemini-icon"></i>
+                        <input type="text" id="fanart_personal_key" name="fanart_personal_key" class="gemini-input as-secret-key"
+                            value="{{ user.get('fanart_personal_key', '') }}"
+                            placeholder="Fanart API key here" autocomplete="off" spellcheck="false" autocapitalize="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
+                        <button type="button" class="gemini-btn" id="toggle-fanart-visibility" aria-label="Toggle Fanart.tv key visibility">
+                            <i class="fa-regular fa-eye"></i>
+                        </button>
+                        <button type="button" class="gemini-btn gemini-btn--validate" id="validate-fanart-btn" aria-label="Test Fanart.tv key" title="Validate Key">
+                            <i id="fanart-check-icon"
+                                class="fa-solid {% if user.get('fanart_personal_key') %}{% if user.get('fanart_key_valid') == False %}fa-circle-xmark text-danger{% else %}fa-circle-check text-success{% endif %}{% else %}fa-circle-check text-secondary{% endif %}"></i>
+                        </button>
+                    </div>
+                    <div class="d-flex justify-content-between align-items-center mt-1">
+                        <span id="fanart-validation-status"
+                            class="small {% if user.get('fanart_personal_key') %}{% if user.get('fanart_key_valid') == False %}text-danger{% else %}text-success fw-medium{% endif %}{% else %}text-secondary{% endif %}" style="font-size: var(--as-text-xs);">
+                            {% if user.get('fanart_personal_key') %}
+                                {% if user.get('fanart_key_valid') == False %}Invalid Fanart.tv API key{% else %}API key verified ✓{% endif %}
+                            {% else %}
+                                Not verified
+                            {% endif %}
+                        </span>
+                        <a href="https://fanart.tv/get-an-api-key/" target="_blank" rel="noopener noreferrer"
+                            class="small text-info text-decoration-none" style="font-size: var(--as-text-xs);">
+                            Get Fanart.tv API Key <i class="fa-solid fa-arrow-up-right-from-square ms-1" style="font-size: 0.65rem;"></i>
+                        </a>
+                    </div>
+                    <p class="text-secondary small mt-1 mb-0" style="font-size: var(--as-text-xs); line-height: 1.35;">
+                        Uses a shared key by default. Add your own key for more reliable artwork.
+                    </p>
+                </div>
+    </details>
+</div>

@@ -1,22 +1,22 @@
 import asyncio
-from datetime import UTC, datetime, timedelta
-import logging
 import time
+from datetime import UTC, datetime, timedelta
 
 import httpx
 from pymongo.errors import DuplicateKeyError
 
-from config import Config, kitsu_login_enabled
+from app.api import kitsu as kitsu_api
+from app.lib.log import get_logger
 from app.services.http import get_client
+from config import Config, kitsu_login_enabled
 
-logger = logging.getLogger(__name__)
+logger = get_logger("auth")
 
 # Note on Step 6 (what stays anonymous):
 
 # Recommendations (recommendations/seeding.py), poster lookups (services/poster/id_resolver.py),
 # discovery Kitsu fetchers and title fallback (id_resolver/remote.py) intentionally stay anonymous.
 
-KITSU_OAUTH_TOKEN_URL = "https://kitsu.io/api/oauth/token"
 _REFRESH_LEASE_SECONDS = 15.0
 _LEASE_WAIT_TIMEOUT = 8.0
 _FAILURE_BACKOFF_SECONDS = 600.0  # 10 minutes
@@ -24,6 +24,8 @@ _FAILURE_BACKOFF_SECONDS = 600.0  # 10 minutes
 # In-memory token cache and login failure backoff state per worker
 _mem_token: str | None = None
 _mem_exp: datetime | None = None
+_mem_service_user_id: str | None = None
+_mem_service_username: str | None = None
 _login_blocked_until: datetime | None = None
 _token_lock = asyncio.Lock()
 
@@ -42,18 +44,52 @@ def _to_naive_utc(dt: datetime | None) -> datetime | None:
     return dt
 
 
-def invalidate_kitsu_token() -> None:
-    """Flushes the active token from memory and MongoDB."""
-    global _mem_token, _mem_exp
-    _mem_token = None
-    _mem_exp = None
+async def get_service_kitsu_user_id() -> str | None:
+    """Return the Kitsu user id of the server's service account, or None if unavailable."""
+    global _mem_service_user_id, _mem_service_username
+    if not kitsu_login_enabled():
+        return None
+    username = (Config.KITSU_USERNAME or "").strip()
+    if _mem_service_user_id and _mem_service_username == username:
+        return _mem_service_user_id
+
+    col = _get_auth_col()
+    doc = None
     try:
-        _get_auth_col().delete_one({"_id": "auth_token"})
+        doc = col.find_one({"_id": "auth_token"})
     except Exception as e:
-        logger.warning("Failed to delete kitsu_auth from Mongo: %s", e)
+        logger.warning("Error reading kitsu_auth service id from Mongo: %s", type(e).__name__)
+
+    if doc and doc.get("service_user_id") and doc.get("service_username") in (None, username):
+        _mem_service_user_id = str(doc["service_user_id"])
+        _mem_service_username = username
+        return _mem_service_user_id
+
+    # Only use an already-cached token; never trigger a password login just to check the guard.
+    token = _mem_token or (doc.get("access_token") if doc else None)
+    if not token:
+        return None
+    try:
+        profile = await kitsu_api.get_self(token)
+        service_id = str(profile["id"])
+    except Exception as e:
+        logger.debug("Could not resolve Kitsu service account id: %s", type(e).__name__)
+        return None
+
+    _mem_service_user_id = service_id
+    _mem_service_username = username
+    try:
+        col.update_one(
+            {"_id": "auth_token"},
+            {"$set": {"service_user_id": service_id, "service_username": username}},
+            upsert=True,
+        )
+    except Exception as e:
+        logger.warning("Failed to save Kitsu service account id: %s", type(e).__name__)
+    return service_id
 
 
-async def get_kitsu_token(force_refresh: bool = False) -> str | None:
+async def get_kitsu_token(force_refresh: bool = False, rejected_token: str | None = None) -> str | None:
     """
     Retrieves a valid Kitsu Bearer token.
     Checks in-memory fast path, MongoDB (kitsu_auth), and renews/authenticates via OAuth.
@@ -91,7 +127,7 @@ async def get_kitsu_token(force_refresh: bool = False) -> str | None:
         try:
             doc = col.find_one({"_id": "auth_token"})
         except Exception as e:
-            logger.warning("Error reading kitsu_auth from Mongo: %s", e)
+            logger.warning("Error reading kitsu_auth from Mongo: %s", type(e).__name__)
             doc = None
 
         if doc:
@@ -106,6 +142,12 @@ async def get_kitsu_token(force_refresh: bool = False) -> str | None:
                     _mem_token = str(doc["access_token"])
                     _mem_exp = exp
                     return _mem_token
+
+        rejected = None
+        if force_refresh:
+            rejected = rejected_token or _mem_token or (
+                str(doc["access_token"]) if doc and doc.get("access_token") else None
+            )
 
         # 4. Multi-worker lease coordination
         now_ts = time.time()
@@ -128,7 +170,7 @@ async def get_kitsu_token(force_refresh: bool = False) -> str | None:
             # tried to insert a second auth_token doc.
             lease_acquired = False
         except Exception as e:
-            logger.debug("Could not acquire kitsu_auth lease: %s", e)
+            logger.debug("Could not acquire kitsu_auth lease: %s", type(e).__name__)
             lease_acquired = True  # Proceed anyway on a real Mongo glitch
 
         if not lease_acquired:
@@ -139,12 +181,14 @@ async def get_kitsu_token(force_refresh: bool = False) -> str | None:
                 try:
                     doc = col.find_one({"_id": "auth_token"})
                     if doc and doc.get("access_token") and doc.get("expires_at"):
-                        exp = _to_naive_utc(doc["expires_at"])
-                        now = datetime.now(UTC).replace(tzinfo=None)
-                        if exp and (exp - now) > timedelta(days=3):
-                            _mem_token = str(doc["access_token"])
-                            _mem_exp = exp
-                            return _mem_token
+                        candidate = str(doc["access_token"])
+                        if not (rejected and candidate == rejected):
+                            exp = _to_naive_utc(doc["expires_at"])
+                            now = datetime.now(UTC).replace(tzinfo=None)
+                            if exp and (exp - now) > timedelta(days=3):
+                                _mem_token = candidate
+                                _mem_exp = exp
+                                return _mem_token
                     # If lock has expired or released, try taking it
                     if not doc or not doc.get("refresh_lock_until") or doc["refresh_lock_until"] < time.time():
                         break
@@ -165,58 +209,27 @@ async def get_kitsu_token(force_refresh: bool = False) -> str | None:
         # Try refresh token grant first if available
         if refresh_token:
             try:
-                resp = await client.post(
-                    KITSU_OAUTH_TOKEN_URL,
-                    data={
-                        "grant_type": "refresh_token",
-                        "refresh_token": refresh_token,
-                        "client_id": Config.KITSU_CLIENT_ID,
-                        "client_secret": Config.KITSU_CLIENT_SECRET,
-                    },
-                    headers={"Accept": "application/json"},
-                    timeout=8.0,
-                )
-                if resp.status_code == 200:
-                    token_data = resp.json()
-                    renew_ok = True
-                else:
-                    logger.debug("Kitsu token refresh failed (HTTP %s), falling back to password login", resp.status_code)
-            except Exception as e:
-                logger.debug("Kitsu token refresh request error: %s, falling back to password login", e)
+                token_data = await kitsu_api.refresh(refresh_token, client=client)
+                renew_ok = True
+            except kitsu_api.KitsuOAuthError as error:
+                logger.debug("Kitsu token refresh failed (HTTP %s), falling back to password login", error.status)
+            except Exception as error:
+                logger.debug("Kitsu token refresh request error: %s, falling back to password login", type(error).__name__)
 
         # Fallback to password login
         if not renew_ok:
             try:
-                resp = await client.post(
-                    KITSU_OAUTH_TOKEN_URL,
-                    data={
-                        "grant_type": "password",
-                        "username": Config.KITSU_USERNAME,
-                        "password": Config.KITSU_PASSWORD,
-                        "client_id": Config.KITSU_CLIENT_ID,
-                        "client_secret": Config.KITSU_CLIENT_SECRET,
-                    },
-                    headers={"Accept": "application/json"},
-                    timeout=8.0,
-                )
-                if resp.status_code == 200:
-                    token_data = resp.json()
-                else:
-                    err_msg = ""
-                    try:
-                        err_payload = resp.json()
-                        err_msg = err_payload.get("error_description") or err_payload.get("error") or str(resp.status_code)
-                    except Exception:
-                        err_msg = f"HTTP {resp.status_code}"
-                    logger.warning("Kitsu login failed: %s", err_msg)
-            except Exception as e:
-                logger.warning("Kitsu login failed: %s", type(e).__name__)
+                token_data = await kitsu_api.password_login(Config.KITSU_USERNAME, Config.KITSU_PASSWORD, client=client)
+            except kitsu_api.KitsuOAuthError as error:
+                logger.warning("Kitsu login failed (HTTP %s)", error.status)
+            except Exception as error:
+                logger.warning("Kitsu login failed: %s", type(error).__name__)
 
         # 6. Handle success or failure
         now_dt = datetime.now(UTC).replace(tzinfo=None)
         if token_data and token_data.get("access_token"):
             new_access_token = str(token_data["access_token"])
-            new_refresh_token = str(token_data.get("refresh_token") or "")
+            new_refresh_token = str(token_data.get("refresh_token") or (refresh_token if renew_ok else "") or "")
             expires_in = int(token_data.get("expires_in") or 2592000)
             exp_dt = now_dt + timedelta(seconds=expires_in)
 
@@ -226,26 +239,47 @@ async def get_kitsu_token(force_refresh: bool = False) -> str | None:
             _mem_token = new_access_token
             _mem_exp = exp_dt
             _login_blocked_until = None
+            service_username = (Config.KITSU_USERNAME or "").strip()
+            existing_service_id = (
+                doc.get("service_user_id")
+                if doc and doc.get("service_username") == service_username
+                else None
+            )
+            if not existing_service_id:
+                try:
+                    profile = await kitsu_api.get_self(new_access_token)
+                    existing_service_id = str(profile["id"])
+                except Exception:
+                    existing_service_id = None
+            if existing_service_id:
+                global _mem_service_user_id, _mem_service_username
+                _mem_service_user_id = str(existing_service_id)
+                _mem_service_username = service_username
+
+            set_fields = {
+                "access_token": new_access_token,
+                "refresh_token": new_refresh_token,
+                "expires_at": exp_dt,
+                "updated_at": now_dt,
+                "service_username": service_username,
+            }
+            unset_fields = {
+                "refresh_lock_until": "",
+                "last_failure_at": "",
+            }
+            if existing_service_id:
+                set_fields["service_user_id"] = str(existing_service_id)
+            else:
+                unset_fields["service_user_id"] = ""
 
             try:
                 col.update_one(
                     {"_id": "auth_token"},
-                    {
-                        "$set": {
-                            "access_token": new_access_token,
-                            "refresh_token": new_refresh_token,
-                            "expires_at": exp_dt,
-                            "updated_at": now_dt,
-                        },
-                        "$unset": {
-                            "refresh_lock_until": "",
-                            "last_failure_at": "",
-                        },
-                    },
+                    {"$set": set_fields, "$unset": unset_fields},
                     upsert=True,
                 )
             except Exception as ex:
-                logger.warning("Failed to save kitsu_auth to Mongo: %s", ex)
+                logger.warning("Failed to save kitsu_auth to Mongo: %s", type(ex).__name__)
 
             return _mem_token
         else:
@@ -261,7 +295,7 @@ async def get_kitsu_token(force_refresh: bool = False) -> str | None:
                     upsert=True,
                 )
             except Exception as ex:
-                logger.warning("Failed to record kitsu_auth failure to Mongo: %s", ex)
+                logger.warning("Failed to record kitsu_auth failure to Mongo: %s", type(ex).__name__)
             return None
 
 
@@ -288,13 +322,13 @@ async def kitsu_authed_get(url: str, params: dict | None = None, timeout: float 
         resp = await client.get(url, params=params, headers=headers, timeout=timeout)
         if resp.status_code == 401:
             logger.info("Kitsu returned 401 Unauthorized: refreshing token and retrying once")
-            new_token = await get_kitsu_token(force_refresh=True)
+            new_token = await get_kitsu_token(force_refresh=True, rejected_token=token)
             if not new_token:
                 return None
             headers["Authorization"] = f"Bearer {new_token}"
             resp = await client.get(url, params=params, headers=headers, timeout=timeout)
         return resp
     except Exception as e:
-        logger.debug("kitsu_authed_get failed for %s: %s", url, e)
+        logger.debug("Kitsu authenticated request failed: %s", type(e).__name__)
         return None
 

@@ -1,17 +1,29 @@
 import asyncio
+import contextvars
 import datetime
-import logging
 import re
 
+from pymongo.errors import DuplicateKeyError
+
+from app.lib.art_patterns import tmdb_from_mapping
+from app.lib.log import get_logger
 from app.services.http import get_client
-from config import kitsu_login_enabled
+from config import Config, kitsu_login_enabled
+
+logger = get_logger("meta")
 
 
-KITSU_API_BASE = "https://kitsu.io/api/edge"
 TIMEOUT = 10
 
 _inflight: dict[tuple, asyncio.Task] = {}
 _background_tasks: set[asyncio.Task] = set()
+_stale_fetches: contextvars.ContextVar[dict[str, bool] | None] = contextvars.ContextVar("_stale_fetches", default=None)
+
+
+def _mark_stale(source: str) -> None:
+    flags = _stale_fetches.get()
+    if flags is not None:
+        flags[source] = True
 
 
 def _now_naive_utc() -> datetime.datetime:
@@ -77,6 +89,7 @@ def resolve_external_ids(
     simkl_id: str | None = None,
     mal_id: str | None = None,
     anilist_id: str | None = None,
+    art_ids: dict | None = None,
 ) -> tuple[str | None, str | None, str | None, bool]:
     """
     Resolves (imdb_id, tvdb_id, simkl_id, is_movie) using AniZip mappings first,
@@ -95,7 +108,7 @@ def resolve_external_ids(
         resolved_simkl = str(mappings.get("simkl_id")).strip()
 
     clean_kitsu = str(kitsu_id).replace("kitsu:", "").strip() if kitsu_id is not None else ""
-    if clean_kitsu and (not imdb_id or not tvdb_id or not resolved_simkl):
+    if clean_kitsu and (art_ids is not None or not imdb_id or not tvdb_id or not resolved_simkl):
         from app.services.db import cache_ids, db, get_cached_ids
 
         cached_ids = get_cached_ids(clean_kitsu)
@@ -109,7 +122,8 @@ def resolve_external_ids(
             if not resolved_simkl and cached_ids.get("simkl_id") not in (None, ""):
                 resolved_simkl = str(cached_ids.get("simkl_id")).strip()
 
-        if not imdb_id or not tvdb_id or not resolved_simkl:
+        fribb_doc = None
+        if art_ids is not None or not imdb_id or not tvdb_id or not resolved_simkl:
             try:
                 if clean_kitsu.isdigit():
                     fribb_doc = db.fribb_mappings.find_one({"kitsu_id": int(clean_kitsu)})
@@ -143,9 +157,53 @@ def resolve_external_ids(
                         except Exception:
                             pass
             except Exception as e:
-                logging.warning("Failed to query fribb_mappings for kitsu_id=%s: %s", clean_kitsu, e)
+                logger.warning("Failed to query fribb_mappings for kitsu_id=%s: %s", clean_kitsu, type(e).__name__)
+
+        if art_ids is not None:
+            cached = cached_ids if isinstance(cached_ids, dict) else {}
+            fribb = fribb_doc if isinstance(fribb_doc, dict) else {}
+            art_ids.update(
+                kitsu_id=clean_kitsu,
+                mal_id=mal_id or fribb.get("mal_id") or cached.get("mal_id"),
+                anilist_id=anilist_id or fribb.get("anilist_id") or cached.get("anilist_id"),
+                simkl_id=resolved_simkl,
+                imdb_id=imdb_id or clean_imdb_id(fribb.get("imdb_id")) or clean_imdb_id(cached.get("imdb_id")),
+                tvdb_id=tvdb_id or fribb.get("tvdb_id") or fribb.get("thetvdb_id") or cached.get("tvdb_id"),
+                tmdb_id=tmdb_from_mapping(fribb, is_movie=is_movie) or tmdb_from_mapping(cached, is_movie=is_movie),
+                tvdb_season=fribb.get("tvdb_season"),
+            )
 
     return imdb_id, tvdb_id, resolved_simkl, is_movie
+
+
+def _is_positive_anizp(data) -> bool:
+    return isinstance(data, dict) and (bool(data.get("episodes")) or bool(data.get("mappings")))
+
+
+def _parse_airdate_value(value) -> datetime.date | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()[:10].replace("/", "-")
+    if len(text) < 10:
+        return None
+    try:
+        return datetime.date.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+def _has_recent_or_future_airdate(data: dict, today: datetime.date) -> bool:
+    episodes = data.get("episodes") if isinstance(data, dict) else None
+    if not isinstance(episodes, dict):
+        return False
+    cutoff = today - datetime.timedelta(days=30)
+    for ep in episodes.values():
+        if not isinstance(ep, dict):
+            continue
+        ep_date = _parse_airdate_value(ep.get("airdate") or ep.get("airDateUtc"))
+        if ep_date is not None and ep_date >= cutoff:
+            return True
+    return False
 
 
 async def fetch_anizp_metadata(anilist_id: str = None, mal_id: str = None) -> dict:
@@ -157,13 +215,29 @@ async def fetch_anizp_metadata(anilist_id: str = None, mal_id: str = None) -> di
     cache_key = f"al_{anilist_id}" if anilist_id else f"mal_{mal_id}"
     col = db.get_collection("anizp_meta_cache")
     now = _now_naive_utc()
+    cached = None
+    cached_data = None
+    has_positive = False
+    exp_expired = True
+    airing_stale = False
     try:
         cached = col.find_one({"key": cache_key})
-        exp = _to_naive_utc(cached.get("expires_at")) if cached else None
-        if cached and exp and exp > now:
-            return cached.get("data", {})
+        if cached:
+            cached_data = cached.get("data")
+            has_positive = _is_positive_anizp(cached_data)
+            exp = _to_naive_utc(cached.get("expires_at"))
+            updated_at = _to_naive_utc(cached.get("updated_at"))
+            exp_expired = not (exp and exp > now)
+            if not has_positive and not exp_expired:
+                return cached_data or {}
+            if has_positive:
+                if _has_recent_or_future_airdate(cached_data, now.date()):
+                    if updated_at is None or (now - updated_at) > datetime.timedelta(hours=6):
+                        airing_stale = True
+                if not exp_expired and not airing_stale:
+                    return cached_data
     except Exception as e:
-        logging.error("Failed to read anizp_meta_cache for %s: %s", cache_key, e)
+        logger.error("Failed to read anizp_meta_cache for %s: %s", cache_key, type(e).__name__)
 
     url = "https://api.ani.zip/mappings"
     params = {}
@@ -172,68 +246,110 @@ async def fetch_anizp_metadata(anilist_id: str = None, mal_id: str = None) -> di
     elif mal_id:
         params["mal_id"] = mal_id
 
+    async def _do_fetch() -> dict:
+        try:
+            client = get_client()
+            resp = await client.get(url, params=params, timeout=8)
+            if resp.status_code == 200:
+                data = resp.json()
+                ttl = datetime.timedelta(days=30)
+                write_now = _now_naive_utc()
+                try:
+                    col.update_one(
+                        {"key": cache_key},
+                        {
+                            "$set": {
+                                "key": cache_key,
+                                "data": data,
+                                "expires_at": write_now + ttl,
+                                "updated_at": write_now,
+                            },
+                            "$unset": {"is_miss": ""},
+                        },
+                        upsert=True,
+                    )
+                    mappings = data.get("mappings", {}) or {}
+                    other_al = str(mappings.get("anilist_id") or "")
+                    other_mal = str(mappings.get("mal_id") or "")
+                    if other_al and f"al_{other_al}" != cache_key:
+                        col.update_one(
+                            {"key": f"al_{other_al}"},
+                            {
+                                "$set": {"key": f"al_{other_al}", "data": data, "expires_at": write_now + ttl, "updated_at": write_now},
+                                "$unset": {"is_miss": ""},
+                            },
+                            upsert=True,
+                        )
+                    if other_mal and f"mal_{other_mal}" != cache_key:
+                        col.update_one(
+                            {"key": f"mal_{other_mal}"},
+                            {
+                                "$set": {"key": f"mal_{other_mal}", "data": data, "expires_at": write_now + ttl, "updated_at": write_now},
+                                "$unset": {"is_miss": ""},
+                            },
+                            upsert=True,
+                        )
+                except Exception as ex:
+                    logger.error("Failed to write anizp_meta_cache for %s: %s", cache_key, type(ex).__name__)
+                return data
+            elif resp.status_code == 404:
+                if has_positive:
+                    return cached_data
+                # Cache miss for 24 hours so we don't spam ani.zip on every catalog load
+                write_now = _now_naive_utc()
+                ttl = datetime.timedelta(hours=24)
+                try:
+                    # Another request may have written a positive record (for example through an
+                    # alias key) while this one waited on the 404. Never replace it with a miss.
+                    current = col.find_one({"key": cache_key})
+                    if current and _is_positive_anizp(current.get("data")):
+                        return current["data"]
+                    miss_doc = {
+                        "key": cache_key,
+                        "data": {},
+                        "expires_at": write_now + ttl,
+                        "updated_at": write_now,
+                        "is_miss": True,
+                    }
+                    if current is None:
+                        # Insert-only: if a positive record lands first, the unique key
+                        # index rejects this insert and the positive record is returned.
+                        try:
+                            col.insert_one(miss_doc)
+                        except DuplicateKeyError:
+                            winner = col.find_one({"key": cache_key})
+                            if winner and _is_positive_anizp(winner.get("data")):
+                                return winner["data"]
+                    else:
+                        # Only replace the exact non-positive record inspected above; a positive
+                        # write in between changes updated_at, so this then matches nothing.
+                        # Match on the payload too: updated_at only has millisecond precision.
+                        replaced = col.update_one(
+                            {"key": cache_key, "updated_at": current.get("updated_at"), "data": current.get("data")},
+                            {"$set": miss_doc},
+                        )
+                        if not replaced.matched_count:
+                            winner = col.find_one({"key": cache_key})
+                            if winner and _is_positive_anizp(winner.get("data")):
+                                return winner["data"]
+                except Exception as ex:
+                    logger.error("Failed to write negative anizp_meta_cache for %s: %s", cache_key, type(ex).__name__)
+                return {}
+        except Exception as e:
+            logger.warning("Failed to fetch rich metadata from ani.zip: %s", type(e).__name__)
+        return cached_data if has_positive else {}
+
+    task_key = ("anizp", cache_key)
+    if has_positive and not exp_expired and airing_stale:
+        _mark_stale("anizp")
+        _get_or_start_task(task_key, _do_fetch)
+        return cached_data
+
+    task = _get_or_start_task(task_key, _do_fetch)
     try:
-        client = get_client()
-        resp = await client.get(url, params=params, timeout=8)
-        if resp.status_code == 200:
-            data = resp.json()
-            ttl = datetime.timedelta(days=30)
-            write_now = _now_naive_utc()
-            try:
-                col.update_one(
-                    {"key": cache_key},
-                    {
-                        "$set": {
-                            "key": cache_key,
-                            "data": data,
-                            "expires_at": write_now + ttl,
-                            "updated_at": write_now,
-                        }
-                    },
-                    upsert=True,
-                )
-                mappings = data.get("mappings", {}) or {}
-                other_al = str(mappings.get("anilist_id") or "")
-                other_mal = str(mappings.get("mal_id") or "")
-                if other_al and f"al_{other_al}" != cache_key:
-                    col.update_one(
-                        {"key": f"al_{other_al}"},
-                        {"$set": {"key": f"al_{other_al}", "data": data, "expires_at": write_now + ttl, "updated_at": write_now}},
-                        upsert=True,
-                    )
-                if other_mal and f"mal_{other_mal}" != cache_key:
-                    col.update_one(
-                        {"key": f"mal_{other_mal}"},
-                        {"$set": {"key": f"mal_{other_mal}", "data": data, "expires_at": write_now + ttl, "updated_at": write_now}},
-                        upsert=True,
-                    )
-            except Exception as ex:
-                logging.error("Failed to write anizp_meta_cache for %s: %s", cache_key, ex)
-            return data
-        elif resp.status_code == 404:
-            # Cache miss for 24 hours so we don't spam ani.zip on every catalog load
-            write_now = _now_naive_utc()
-            ttl = datetime.timedelta(hours=24)
-            try:
-                col.update_one(
-                    {"key": cache_key},
-                    {
-                        "$set": {
-                            "key": cache_key,
-                            "data": {},
-                            "expires_at": write_now + ttl,
-                            "updated_at": write_now,
-                            "is_miss": True,
-                        }
-                    },
-                    upsert=True,
-                )
-            except Exception as ex:
-                logging.error("Failed to write negative anizp_meta_cache for %s: %s", cache_key, ex)
-            return {}
-    except Exception as e:
-        logging.warning("Failed to fetch rich metadata from ani.zip: %s", e)
-    return {}
+        return await asyncio.wait_for(asyncio.shield(task), timeout=9.0)
+    except TimeoutError:
+        return cached_data if has_positive else {}
 
 
 async def fetch_cinemeta_metadata(imdb_id: str, media_type: str, is_releasing: bool = False) -> dict:
@@ -257,7 +373,7 @@ async def fetch_cinemeta_metadata(imdb_id: str, media_type: str, is_releasing: b
             if purge is None or now < purge:
                 stale_data = cached.get("data")
     except Exception as e:
-        logging.error("Failed to read cinemeta_meta_cache for %s: %s", imdb_id, e)
+        logger.error("Failed to read cinemeta_meta_cache for %s: %s", imdb_id, type(e).__name__)
 
     key = ("cinemeta", str(media_type), str(imdb_id))
     url = f"https://v3-cinemeta.strem.io/meta/{media_type}/{imdb_id}.json"
@@ -289,14 +405,14 @@ async def fetch_cinemeta_metadata(imdb_id: str, media_type: str, is_releasing: b
                         upsert=True,
                     )
                 except Exception as ex:
-                    logging.error("Failed to write cinemeta_meta_cache for %s: %s", imdb_id, ex)
+                    logger.error("Failed to write cinemeta_meta_cache for %s: %s", imdb_id, type(ex).__name__)
                 return data
             if resp.status_code == 429 or resp.status_code >= 500:
-                logging.warning("Cinemeta returned %s for %s/%s, falling back to stale cache if present", resp.status_code, media_type, imdb_id)
+                logger.warning("Cinemeta returned %s for %s/%s, falling back to stale cache if present", resp.status_code, media_type, imdb_id)
                 if stale_data is not None:
                     return stale_data
         except Exception as e:
-            logging.warning("Failed to fetch metadata from Cinemeta: %s", e)
+            logger.warning("Failed to fetch metadata from Cinemeta: %s", type(e).__name__)
             if stale_data is not None:
                 return stale_data
         return {}
@@ -322,6 +438,7 @@ async def fetch_kitsu_meta(kitsu_id: str, allow_nsfw: bool = False) -> dict:
     purge = None
     stale_data = None
     cached_is_nsfw = False
+    is_expired = True
     try:
         cached = col.find_one({"kitsu_id": str(kitsu_id)})
         if cached:
@@ -338,15 +455,29 @@ async def fetch_kitsu_meta(kitsu_id: str, allow_nsfw: bool = False) -> dict:
             purge = _to_naive_utc(cached.get("purge_at"))
             if purge is None and exp is not None:
                 purge = exp + datetime.timedelta(days=30)
-            if exp and exp > now:
+            status = (cached.get("status") or "").lower()
+            if not status and isinstance(cached.get("data"), dict):
+                k_data = cached["data"].get("data") or {}
+                if isinstance(k_data, dict):
+                    status = ((k_data.get("attributes") or {}).get("status") or "").lower()
+            updated_at = _to_naive_utc(cached.get("updated_at"))
+            is_expired = not (exp and exp > now)
+            if not is_expired and status in ("current", "releasing"):
+                if updated_at is None or (now - updated_at) > datetime.timedelta(minutes=30):
+                    is_expired = True
+            elif not is_expired and status in ("unreleased", "not_yet_released", "upcoming", "tba"):
+                # Rows written with the old 7-day lifetime recover after upgrade.
+                if updated_at is None or (now - updated_at) > datetime.timedelta(hours=2):
+                    is_expired = True
+            if not is_expired:
                 return cached.get("data", {})
             if purge is None or now < purge:
                 stale_data = cached.get("data")
     except Exception as e:
-        logging.error("Failed to read kitsu_meta_cache for %s: %s", kitsu_id, e)
+        logger.error("Failed to read kitsu_meta_cache for %s: %s", kitsu_id, type(e).__name__)
 
     key = ("kitsu", str(kitsu_id), "nsfw" if allow_nsfw else "anon")
-    url = f"{KITSU_API_BASE}/anime/{kitsu_id}"
+    url = f"{Config.KITSU_API_BASE}/anime/{kitsu_id}"
     params = {"include": "episodes"}
     headers = {
         "Accept": "application/vnd.api+json",
@@ -377,7 +508,9 @@ async def fetch_kitsu_meta(kitsu_id: str, allow_nsfw: bool = False) -> dict:
                 k_data = data.get("data") or {} if isinstance(data, dict) else {}
                 k_attrs = k_data.get("attributes") or {} if isinstance(k_data, dict) else {}
                 status = (k_attrs.get("status") or "").lower()
-                if status in ["current", "releasing", "unreleased", "not_yet_released"]:
+                if status in ["current", "releasing"]:
+                    ttl = datetime.timedelta(minutes=30)
+                elif status in ["unreleased", "not_yet_released", "upcoming", "tba"]:
                     ttl = datetime.timedelta(hours=2)
                 else:
                     ttl = datetime.timedelta(days=7)
@@ -405,27 +538,28 @@ async def fetch_kitsu_meta(kitsu_id: str, allow_nsfw: bool = False) -> dict:
                         upsert=True,
                     )
                 except Exception as ex:
-                    logging.error("Failed to write kitsu_meta_cache for %s: %s", kitsu_id, ex)
+                    logger.error("Failed to write kitsu_meta_cache for %s: %s", kitsu_id, type(ex).__name__)
 
                 if is_nsfw_entry and not allow_nsfw:
                     return {}
                 return data
 
             if resp.status_code == 429 or resp.status_code >= 500:
-                logging.warning("Kitsu API returned %s for id %s, falling back to stale cache if present", resp.status_code, kitsu_id)
+                logger.warning("Kitsu API returned %s for id %s, falling back to stale cache if present", resp.status_code, kitsu_id)
                 if stale_data is not None:
                     return stale_data
                 return {}
-            logging.error("Kitsu API returned status %s for id %s", resp.status_code, kitsu_id)
+            logger.error("Kitsu API returned status %s for id %s", resp.status_code, kitsu_id)
             return {}
         except Exception as e:
-            logging.error("Failed to fetch Kitsu meta for %s: %s", kitsu_id, e)
+            logger.error("Failed to fetch Kitsu meta for %s: %s", kitsu_id, type(e).__name__)
             if stale_data is not None:
                 return stale_data
             return {}
 
-    if cached and stale_data is not None and exp is not None and exp <= now and (purge is None or now < purge):
+    if cached and stale_data is not None and is_expired and (purge is None or now < purge):
         # NSFW cached pages never reach here for callers that don't allow NSFW (returned {} above).
+        _mark_stale("kitsu")
         _get_or_start_task(key, _do_fetch)
         return stale_data
 
@@ -460,7 +594,7 @@ async def fetch_provider_overrides(
 
             return await asyncio.wait_for(get_anime_by_id(mal_id), timeout=3.0)
         except Exception as e:
-            logging.warning("Failed to fetch MAL metadata for mal_id=%s: %s", mal_id, e)
+            logger.warning("Failed to fetch MAL metadata for mal_id=%s: %s", mal_id, type(e).__name__)
             return None
 
     async def _fetch_al() -> dict | None:
@@ -470,7 +604,7 @@ async def fetch_provider_overrides(
             token = user.get("anilist_token", "") if user else ""
             return await asyncio.wait_for(get_media_status(token, int(anilist_id)), timeout=3.0)
         except Exception as e:
-            logging.warning("Failed to fetch AniList metadata for anilist_id=%s: %s", anilist_id, e)
+            logger.warning("Failed to fetch AniList metadata for anilist_id=%s: %s", anilist_id, type(e).__name__)
             return None
 
     if need_mal and need_al:

@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Sign in | AniSync{% endblock %}
+{% block content %}
+{% set tracker_slugs = {
+    'auth.authorize_mal': 'mal',
+    'auth.authorize_anilist': 'anilist',
+    'auth.authorize_simkl': 'simkl',
+} %}
+<main class="container as-signin">
+  <div class="as-card as-signin-card">
+    <img src="{{ static_asset('img/logo.png') }}" width="56" height="56" alt="AniSync Logo" class="as-signin-logo">
+    <h1>{{ title }}</h1>
+    <p class="as-row-help">{{ explanation }}</p>
+    {% if tracker_methods or kitsu_signin_available %}
+    <ul class="as-signin-methods">
+        {% for endpoint, label in tracker_methods %}
+        {% set slug = tracker_slugs.get(endpoint, '') %}
+        <li>
+            <a class="as-playback-provider as-signin-method{% if slug %} as-btn--hover-{{ slug }}{% endif %}" href="{{ url_for(endpoint, intent='settings') }}">
+                {% if slug %}<img src="/assets/{{ slug }}_logo.png" width="22" height="22" alt="" class="as-signin-method-icon">{% endif %}
+                <span>Sign in with {{ label }}</span>
+                <i class="fa-solid fa-chevron-right as-playback-chevron" aria-hidden="true"></i>
+            </a>
+        </li>
+        {% endfor %}
+        {% if kitsu_signin_available %}
+        <li>
+            <button class="as-playback-provider as-signin-method as-btn--hover-kitsu" type="button" data-bs-toggle="modal"
+                    data-bs-target="#kitsuLoginModal" aria-haspopup="dialog">
+                <img src="/assets/kitsu_logo.png" width="22" height="22" alt="" class="as-signin-method-icon">
+                <span>Sign in with Kitsu</span>
+                <i class="fa-solid fa-chevron-right as-playback-chevron" aria-hidden="true"></i>
+            </button>
+        </li>
+        {% endif %}
+    </ul>
+    {% endif %}
+    {% if kitsu_signin_available %}{% include 'kitsu_dialog.html' %}{% endif %}
+    {% if playback_providers or kitsu_signin_available %}{% include 'playback_accounts.html' %}{% endif %}
+    {% if guidance %}<p class="as-row-help mb-0 mt-3">{{ guidance }}</p>{% endif %}
+  </div>
+  <p class="as-landing-about">
+    <a href="{{ url_for('ui.about_page') }}">
+      <i class="fa-solid fa-circle-info" aria-hidden="true"></i> About
+    </a>
+  </p>
+</main>
+{% endblock %}

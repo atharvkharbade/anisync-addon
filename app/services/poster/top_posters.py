@@ -1,13 +1,15 @@
-import logging
-
+from app.lib.art_patterns import is_safe_poster_key
+from app.lib.log import get_logger
 from app.services.http import get_client
+
+logger = get_logger("meta")
 
 
 async def validate_top_poster_api_key(api_key: str) -> bool:
     """
     Validate the TOP Posters API key by querying the /isValid endpoint.
     """
-    if not api_key:
+    if not is_safe_poster_key(api_key):
         return False
     url = f"https://top-posters.com/{api_key}/isValid"
     try:
@@ -19,7 +21,7 @@ async def validate_top_poster_api_key(api_key: str) -> bool:
         resp_alt = await client.get(url_alt, timeout=8, follow_redirects=True)
         return resp_alt.status_code in [200, 301, 302, 307, 308]
     except Exception as e:
-        logging.error("Failed to validate TOP Posters API key: %s", e)
+        logger.warning("Failed to validate TOP Posters API key: %s", type(e).__name__)
         return False
 
 
@@ -34,7 +36,7 @@ def build_top_poster_url(
     """
     Construct the TOP Posters poster or backdrop URL.
     """
-    if not top_key:
+    if not is_safe_poster_key(top_key):
         return None
 
     id_type = None

@@ -1,0 +1,255 @@
+{% extends 'base.html' %}
+
+{% block title %}Compare Trackers | AniSync{% endblock %}
+
+{% block head_styles %}
+<link rel="stylesheet" href="{{ static_asset('css/configure-legacy.css') }}">
+{% endblock %}
+
+{% block content %}
+{% set status_meta = {
+    'completed': ('Completed', 'completed'),
+    'watching': ('Watching', 'watching'),
+    'plan_to_watch': ('Plan to Watch', 'planned'),
+    'planning': ('Plan to Watch', 'planned'),
+    'on_hold': ('Paused', 'paused'),
+    'paused': ('Paused', 'paused'),
+    'dropped': ('Dropped', 'dropped'),
+    'rewatching': ('Rewatching', 'watching'),
+} %}
+<div class="container as-compare-page">
+    <div class="as-card as-compare-header">
+        <div class="as-compare-header-top">
+            <div class="as-compare-header-copy">
+                <h1>Compare your trackers</h1>
+                <p class="as-row-help mb-0">See where your trackers disagree on status, progress and score. This page only reads your lists; it never changes them.</p>
+            </div>
+            <div class="as-compare-header-actions">
+                {% if (comparison.all_trackers | default(comparison.trackers)) | length >= 2 %}
+                <a class="as-btn as-btn--compact as-compare-refresh"
+                   href="{{ url_for('ui.compare_trackers', view=comparison.view, compare=comparison.compare, lang=comparison.title_lang, q=comparison.search_query, page=comparison.page, refresh='1') }}"
+                   title="Fetch fresh tracker lists">
+                    <i class="fa-solid fa-rotate-right" aria-hidden="true"></i>
+                    <span>Refresh</span>
+                </a>
+                {% endif %}
+                <a class="as-btn as-btn--compact" href="{{ url_for('ui.configure') }}">Back to settings</a>
+            </div>
+        </div>
+        {% if (comparison.all_trackers | default(comparison.trackers)) | length >= 2 %}
+        <div class="as-compare-summary" aria-label="Comparison summary">
+            <a class="as-compare-stat{% if comparison.view == 'all' %} is-active{% endif %}"
+               href="{{ url_for('ui.compare_trackers', view='all', compare=comparison.compare, lang=comparison.title_lang, q=comparison.search_query) }}">
+                <span class="as-compare-stat-lbl">Total titles</span>
+                <span class="as-compare-stat-val">{{ comparison.total_all_rows }}</span>
+            </a>
+            <a class="as-compare-stat as-compare-stat--diff{% if comparison.view == 'diff' %} is-active{% endif %}"
+               href="{{ url_for('ui.compare_trackers', view='diff', compare=comparison.compare, lang=comparison.title_lang, q=comparison.search_query) }}">
+                <span class="as-compare-stat-lbl"><span class="as-compare-dot" aria-hidden="true"></span>Differences</span>
+                <span class="as-compare-stat-val">{{ comparison.diff_count }}</span>
+            </a>
+            <a class="as-compare-stat as-compare-stat--missing{% if comparison.view == 'missing' %} is-active{% endif %}"
+               href="{{ url_for('ui.compare_trackers', view='missing', compare=comparison.compare, lang=comparison.title_lang, q=comparison.search_query) }}">
+                <span class="as-compare-stat-lbl"><span class="as-compare-dot" aria-hidden="true"></span>Missing</span>
+                <span class="as-compare-stat-val">{{ comparison.missing_count }}</span>
+            </a>
+            <a class="as-compare-stat as-compare-stat--sync{% if comparison.view == 'in_sync' %} is-active{% endif %}"
+               href="{{ url_for('ui.compare_trackers', view='in_sync', compare=comparison.compare, lang=comparison.title_lang, q=comparison.search_query) }}">
+                <span class="as-compare-stat-lbl"><span class="as-compare-dot" aria-hidden="true"></span>In sync</span>
+                <span class="as-compare-stat-val">{{ comparison.in_sync_count }}</span>
+            </a>
+        </div>
+        {% endif %}
+    </div>
+
+    {% for t in comparison.incomplete_trackers %}
+    <div class="as-note as-note--warn mb-3" role="status">
+        Couldn't read your whole {{ comparison.tracker_labels[t] }} list, so it may look like titles are missing from it.
+    </div>
+    {% endfor %}
+
+    {% if comparison.trackers | length < 2 %}
+    <div class="as-card">
+        <p class="as-row-help mb-0">Connect at least two trackers to compare your lists.</p>
+    </div>
+    {% else %}
+    <div class="as-card as-compare-card">
+        <form method="get" action="{{ url_for('ui.compare_trackers') }}" class="as-compare-toolbar" id="compare-form">
+            <input type="hidden" name="view" id="compare-view-input" value="{{ comparison.view }}">
+            <label class="form-switch as-compare-switch">
+                <input class="form-check-input as-switch" type="checkbox" role="switch" id="compare-only-diff"
+                       {% if comparison.only_diff %}checked{% endif %}
+                       onchange="const v=document.getElementById('compare-view-input'); if(v) v.value=this.checked?'diff':'all'; this.form.submit();">
+                <span>Only differences</span>
+            </label>
+            <div class="as-compare-selects{% if not comparison.compare_options %} as-compare-selects--single{% endif %}">
+                {% if comparison.compare_options %}
+                <div class="as-compare-filter">
+                    <span class="as-compare-filter-label">Compare</span>
+                    <select class="form-select as-select" name="compare" aria-label="Choose trackers to compare" onchange="this.form.submit()">
+                        {% for cmp_val, cmp_label in comparison.compare_options %}
+                        <option value="{{ cmp_val }}"{% if comparison.compare == cmp_val %} selected{% endif %}>{{ cmp_label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                {% endif %}
+                <div class="as-compare-filter as-compare-lang-filter">
+                    <span class="as-compare-filter-label">Titles</span>
+                    <select class="form-select as-select" name="lang" aria-label="Title language" onchange="this.form.submit()">
+                        {% for lang_val, lang_label in comparison.title_languages %}
+                        <option value="{{ lang_val }}"{% if comparison.title_lang == lang_val %} selected{% endif %}>{{ lang_label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+            </div>
+            <div class="as-compare-search-wrap">
+                <i class="fa-solid fa-magnifying-glass as-compare-search-icon" aria-hidden="true"></i>
+                <input type="search" class="form-control as-input as-compare-search" id="compare-search" name="q"
+                       value="{{ comparison.search_query }}"
+                       data-server-query="{{ comparison.search_query }}"
+                       data-total-pages="{{ comparison.total_pages }}"
+                       aria-label="Search titles"
+                       placeholder="Search titles…">
+                {% if comparison.search_query %}
+                <a class="as-compare-search-clear"
+                   href="{{ url_for('ui.compare_trackers', view=comparison.view, compare=comparison.compare, lang=comparison.title_lang) }}"
+                   aria-label="Clear search" title="Clear search">
+                    <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+                </a>
+                {% endif %}
+                <button type="submit" class="as-btn as-btn--compact as-compare-search-btn" aria-label="Search all pages">Search</button>
+            </div>
+            <span class="as-compare-total" id="compare-total" data-total="{{ comparison.total_rows }}">{{ comparison.total_rows }} title{{ '' if comparison.total_rows == 1 else 's' }}</span>
+        </form>
+
+        <div class="as-compare-table-wrap">
+            <table class="as-compare-table as-compare-table--cols-{{ comparison.trackers | length }}" id="compare-table">
+                <thead>
+                    <tr>
+                        <th scope="col" class="as-compare-col-title">Title</th>
+                        {% for t in comparison.trackers %}
+                        <th scope="col" class="as-compare-col-tracker">
+                            <span class="as-compare-th">
+                                <img src="/assets/{{ t }}_logo.png" width="16" height="16" alt="" aria-hidden="true">
+                                <span>{{ comparison.tracker_labels[t] }}</span>
+                            </span>
+                        </th>
+                        {% endfor %}
+                    </tr>
+                </thead>
+                <tbody>
+                    {% if not comparison.rows %}
+                    <tr class="as-compare-empty-row">
+                        <td colspan="{{ 1 + (comparison.trackers | length) }}" class="as-compare-no-rows">
+                            No matching titles to display.
+                        </td>
+                    </tr>
+                    {% endif %}
+                    {% for row in comparison.rows %}
+                    {% set df = row.diff_flags %}
+                    <tr class="as-compare-row{% if not comparison.only_diff and row.has_difference %} is-row-diff{% endif %}" data-title="{{ row.search_text }}">
+                        <td class="as-compare-title">
+                            <div class="as-compare-title-text">{{ row.title }}</div>
+                            {% if row.media_format or row.episodes %}
+                            <div class="as-compare-title-sub">
+                                {{ row.media_format or '' }}{% if row.media_format and row.episodes %} · {% endif %}{% if row.episodes %}{{ row.episodes }} ep{{ '' if row.episodes == 1 else 's' }}{% endif %}
+                            </div>
+                            {% endif %}
+                        </td>
+                        {% for t in comparison.trackers %}
+                        {% set entry = row.entries.get(t) %}
+                        <td class="as-compare-cell">
+                            <span class="as-compare-mobile-tracker">
+                                <img src="/assets/{{ t }}_logo.png" width="14" height="14" alt="" aria-hidden="true">
+                                {{ comparison.tracker_labels[t] }}
+                            </span>
+                            {% if entry %}
+                            {% set st_key = (entry.canonical_status or '') | lower %}
+                            {% set st_label, st_tone = status_meta.get(st_key, (entry.raw_status | replace('_', ' ') | title, 'neutral')) %}
+                            <div class="as-compare-entry">
+                                <span class="as-compare-status as-compare-status--{{ st_tone }}{% if df.status %} is-diff{% endif %}">
+                                    <span class="as-compare-dot" aria-hidden="true"></span>{{ st_label }}
+                                </span>
+                                <span class="as-compare-meta">
+                                    <span class="as-compare-ep{% if df.progress %} is-diff{% endif %}">
+                                        Ep {{ entry.progress }}{% if row.episodes %}<span class="as-compare-ep-total">/{{ row.episodes }}</span>{% endif %}
+                                    </span>
+                                    <span class="as-compare-score{% if entry.score_10 is none %} is-unrated{% endif %}{% if df.score %} is-diff{% endif %}">
+                                        {% if entry.score_10 is not none %}<i class="fa-solid fa-star as-compare-star" aria-hidden="true"></i>{% endif %}{{ entry.score_display }}
+                                    </span>
+                                </span>
+                            </div>
+                            {% elif t in comparison.complete_trackers %}
+                            <span class="as-compare-missing{% if df.missing and not row.has_difference %} is-diff{% endif %}">Not on list</span>
+                            {% else %}
+                            <span class="as-compare-missing as-compare-missing--unavail">Unavailable</span>
+                            {% endif %}
+                        </td>
+                        {% endfor %}
+                    </tr>
+                    {% endfor %}
+                    <tr class="as-compare-empty-row" id="compare-no-matches" hidden>
+                        <td colspan="{{ 1 + (comparison.trackers | length) }}" class="as-compare-no-rows">
+                            No titles on this page match your filter — press Search to check all {{ comparison.total_rows }} titles.
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <p class="as-row-help as-compare-footnote">Scores are shown on each tracker's own scale, with a 0–10 conversion in brackets.</p>
+
+        {% if comparison.total_pages > 1 %}
+        <nav class="as-compare-pager" aria-label="Comparison pages">
+            {% if comparison.page > 1 %}
+            <a class="as-btn as-btn--compact" href="{{ url_for('ui.compare_trackers', view=comparison.view, compare=comparison.compare, lang=comparison.title_lang, q=comparison.search_query, page=comparison.page - 1) }}">Previous</a>
+            {% else %}
+            <span></span>
+            {% endif %}
+            <span class="as-row-help mb-0">Page {{ comparison.page }} of {{ comparison.total_pages }}</span>
+            {% if comparison.page < comparison.total_pages %}
+            <a class="as-btn as-btn--compact" href="{{ url_for('ui.compare_trackers', view=comparison.view, compare=comparison.compare, lang=comparison.title_lang, q=comparison.search_query, page=comparison.page + 1) }}">Next</a>
+            {% else %}
+            <span></span>
+            {% endif %}
+        </nav>
+        {% endif %}
+    </div>
+    {% endif %}
+</div>
+<script>
+    (() => {
+        const search = document.getElementById('compare-search');
+        const table = document.getElementById('compare-table');
+        const empty = document.getElementById('compare-no-matches');
+        const totalEl = document.getElementById('compare-total');
+        if (!search || !table) return;
+        const rows = [...table.querySelectorAll('tbody > tr.as-compare-row')];
+        const totalCount = Number(totalEl?.dataset.total || rows.length);
+        const serverQuery = (search.dataset.serverQuery || '').trim().toLowerCase();
+        const totalPages = Number(search.dataset.totalPages || 1);
+
+        const applyFilter = () => {
+            const q = search.value.trim().toLowerCase();
+            if (!q || (serverQuery && q === serverQuery)) {
+                rows.forEach((row) => { row.hidden = false; });
+                if (empty) empty.hidden = true;
+                if (totalEl) totalEl.textContent = `${totalCount} title${totalCount === 1 ? '' : 's'}`;
+                return;
+            }
+            let visible = 0;
+            for (const row of rows) {
+                const match = (row.dataset.title || '').includes(q);
+                row.hidden = !match;
+                if (match) visible++;
+            }
+            if (empty) empty.hidden = visible > 0 || rows.length === 0;
+            if (totalEl && totalPages <= 1 && !serverQuery) {
+                totalEl.textContent = `${visible} title${visible === 1 ? '' : 's'}`;
+            }
+        };
+
+        search.addEventListener('input', applyFilter);
+    })();
+</script>
+{% endblock %}

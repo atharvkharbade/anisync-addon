@@ -105,7 +105,7 @@ def normalize_user_status(status: str | None) -> str:
     if not status:
         return "watching"
     s = status.lower()
-    if s in ["watching", "current"]:
+    if s in ["watching", "current", "repeating"]:
         return "watching"
     if s in ["completed"]:
         return "completed"
@@ -113,7 +113,7 @@ def normalize_user_status(status: str | None) -> str:
         return "on_hold"
     if s in ["dropped"]:
         return "dropped"
-    if s in ["plan_to_watch", "planning", "plantowatch"]:
+    if s in ["plan_to_watch", "planning", "plantowatch", "planned"]:
         return "planning"
     return s
 

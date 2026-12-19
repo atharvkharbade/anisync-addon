@@ -1,10 +1,97 @@
 import json
-import logging
 
+from app.lib.log import get_logger
 from app.services.http import get_client
 from config import Config
 
-logger = logging.getLogger(__name__)
+logger = get_logger("recs")
+
+# Tried in order. Lite models answer in about a second on Google's free tier; the full Flash
+# models routinely run past our timeouts there, so they are left out. "gemini-flash-lite-latest"
+# is Google's alias for the newest Lite model and keeps the list working as models retire.
+GEMINI_MODELS = (
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-2.5-flash",
+    "gemini-flash-lite-latest",
+)
+
+
+async def _post_gemini_json(api_key: str, model: str, prompt: str):
+    return await get_client().post(
+        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+        json={
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"responseMimeType": "application/json"},
+        },
+        headers={"x-goog-api-key": api_key.strip(), "Content-Type": "application/json"},
+        timeout=15.0,
+    )
+
+
+async def _post_deepseek_json(api_key: str, prompt: str, instructions: str):
+    return await get_client().post(
+        "https://api.deepseek.com/chat/completions",
+        json={
+            "model": Config.DEEPSEEK_MODEL,
+            "messages": [{"role": "system", "content": instructions}, {"role": "user", "content": prompt}],
+            "response_format": {"type": "json_object"},
+            "max_tokens": 3000,
+            # deepseek-flash reasons first by default; ranking a list doesn't need it.
+            "thinking": {"type": "disabled"},
+        },
+        headers={"Authorization": f"Bearer {api_key.strip()}", "Content-Type": "application/json"},
+        timeout=30.0,
+    )
+
+
+async def _post_gemini_with_fallback(api_key: str, prompt: str):
+    """First successful response across GEMINI_MODELS, else the last failure (or None)."""
+    response = None
+    for model in GEMINI_MODELS:
+        try:
+            response = await _post_gemini_json(api_key, model, prompt)
+        except Exception as error:
+            logger.warning("Gemini model %s failed (%s), trying the next model", model, type(error).__name__)
+            continue
+        if response.status_code == 200:
+            logger.debug("Gemini answered with %s", model)
+            return response
+        logger.warning("Gemini model %s returned HTTP %s, trying the next model", model, response.status_code)
+        if response.status_code in (400, 401, 403):
+            break  # Bad key or request: other models won't do better.
+    return response
+
+
+def _gemini_json(response):
+    return json.loads(response.json()["candidates"][0]["content"]["parts"][0]["text"])
+
+
+def _deepseek_json(response):
+    return json.loads(response.json()["choices"][0]["message"]["content"])
+
+
+async def request_theme_design(user: dict, prompt: str) -> dict | None:
+    gemini_key = (user.get("gemini_api_key") or "").strip()
+    deepseek_key = (user.get("deepseek_api_key") or "").strip()
+    if not user.get("enable_ai_recommendations", bool(gemini_key or deepseek_key)):
+        return None
+    try:
+        if (user.get("ai_provider") or "gemini").lower() == "deepseek" and deepseek_key:
+            response = await _post_deepseek_json(deepseek_key, prompt, "Return the requested JSON object.")
+            decode = _deepseek_json
+        elif gemini_key:
+            response = await _post_gemini_with_fallback(gemini_key, prompt)
+            decode = _gemini_json
+        else:
+            return None
+        if response is not None and response.status_code == 200:
+            data = decode(response)
+            return data if isinstance(data, dict) else None
+        logger.warning("Theme design provider returned HTTP %s", getattr(response, "status_code", "none"))
+    except Exception as error:
+        logger.warning("Theme design provider failed: %s", type(error).__name__)
+    return None
 
 
 def _build_prompt(
@@ -12,13 +99,13 @@ def _build_prompt(
     candidate_lists: dict[str, list[dict]],
 ) -> tuple[str, dict[str, dict]]:
     """Builds user watch history and candidate anime prompt for AI recommendation models."""
-    candidates_by_name = {}
+    candidates_by_id = {}
     for item_list in candidate_lists.values():
         for item in item_list[:8]:
-            if item.get("name") and item["name"] not in candidates_by_name:
-                candidates_by_name[item["name"]] = item
+            if item.get("id") and item.get("name"):
+                candidates_by_id.setdefault(str(item["id"]), item)
 
-    if not candidates_by_name:
+    if not candidates_by_id:
         return "", {}
 
     history_lines = []
@@ -27,7 +114,7 @@ def _build_prompt(
         rating_str = f"rated {show['rating']}/10" if show.get("rating") else "no rating"
         history_lines.append(f"- {show.get('title', 'Unknown')} ({status}, {rating_str})")
     history_text = "\n".join(history_lines)
-    candidates_text = "\n".join([f"- {name}" for name in candidates_by_name.keys()])
+    candidates_text = "\n".join([f"- {item_id}: {item['name']}" for item_id, item in candidates_by_id.items()])
 
     prompt = f"""
     You are an advanced anime recommendation assistant.
@@ -37,46 +124,21 @@ def _build_prompt(
     And this list of candidate anime recommendations:
     {candidates_text}
 
-    For each candidate that is relevant, write a personalized, engaging 1-sentence description explaining why the user would like it based on their history (referencing specific anime they watched when appropriate). Keep descriptions concise (under 150 characters).
-
-    Return your response as a JSON object mapping the exact candidate title to its personalized description:
-    {{
-      "Anime Title 1": "Description...",
-      "Anime Title 2": "Description...",
-      ...
-    }}
-    Return only the raw JSON.
+    Select the relevant candidates. Return a JSON object with a "promote" array of exact candidate IDs.
+    Return only the JSON object.
     """
-    return prompt.strip(), candidates_by_name
+    return prompt.strip(), candidates_by_id
 
 
-def _apply_explanations(
-    candidate_lists: dict[str, list[dict]],
-    ai_explanations: dict[str, str],
-) -> dict[str, list[dict]]:
-    """Attaches AI-generated explanations to anime descriptions in candidate lists."""
-    if not ai_explanations or not isinstance(ai_explanations, dict):
+def _apply_promotions(candidate_lists: dict[str, list[dict]], response: dict) -> dict[str, list[dict]]:
+    promoted = response.get("promote") if isinstance(response, dict) else None
+    if not isinstance(promoted, list):
         return candidate_lists
-
-    def enhance_list(items):
-        enhanced = []
-        others = []
-        for item in items:
-            name = item.get("name")
-            if name in ai_explanations:
-                item_copy = item.copy()
-                ai_desc = str(ai_explanations[name]).strip()
-                syn = item_copy.get("synopsis") or ""
-                item_copy["description"] = f"{ai_desc}  \n\n{syn}" if syn else ai_desc
-                enhanced.append(item_copy)
-            else:
-                others.append(item)
-        return enhanced + others
-
-    enhanced_result = {}
-    for key, items in candidate_lists.items():
-        enhanced_result[key] = enhance_list(items)
-    return enhanced_result
+    ids = {candidate for candidate in promoted if isinstance(candidate, str)}
+    return {
+        name: sorted(items, key=lambda item: str(item.get("id")) not in ids)
+        for name, items in candidate_lists.items()
+    }
 
 
 async def enhance_recommendations_with_gemini(
@@ -92,53 +154,15 @@ async def enhance_recommendations_with_gemini(
     if not gemini_api_key or not gemini_api_key.strip():
         return candidate_lists
 
-    prompt, candidates_by_name = _build_prompt(sorted_user_history, candidate_lists)
-    if not prompt or not candidates_by_name:
+    prompt, candidates_by_id = _build_prompt(sorted_user_history, candidate_lists)
+    if not prompt or not candidates_by_id:
         return candidate_lists
 
     try:
-        models = [
-            "gemini-3.5-flash-lite",
-            "gemini-3.1-flash-lite",
-            "gemini-3.6-flash",
-            "gemini-3.5-flash",
-            "gemini-2.5-flash",
-            "gemini-3.8-flash",
-            "gemini-3.7-flash",
-        ]
-        payload = {
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"responseMimeType": "application/json"},
-        }
-        headers = {
-            "x-goog-api-key": gemini_api_key.strip(),
-            "Content-Type": "application/json",
-        }
-        client = get_client()
-        resp = None
-        for model in models:
-            try:
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-                r = await client.post(url, json=payload, headers=headers, timeout=15.0)
-                if r.status_code == 200:
-                    resp = r
-                    logger.info("Successfully generated AI recommendations via Gemini model %s", model)
-                    break
-                else:
-                    logger.warning(
-                        "Gemini model %s returned status %s, attempting next fallback model...",
-                        model,
-                        r.status_code,
-                    )
-            except Exception as model_err:
-                logger.warning("Gemini model %s failed (%s), attempting next fallback model...", model, model_err)
-
-        if resp and resp.status_code == 200:
-            res_json = resp.json()
-            text = res_json["candidates"][0]["content"]["parts"][0]["text"]
-            ai_explanations = json.loads(text)
-            return _apply_explanations(candidate_lists, ai_explanations)
-        elif resp:
+        resp = await _post_gemini_with_fallback(gemini_api_key, prompt)
+        if resp is not None and resp.status_code == 200:
+            return _apply_promotions(candidate_lists, _gemini_json(resp))
+        if resp is not None:
             logger.warning("Gemini API call failed with status %s", resp.status_code)
     except Exception as e:
         logger.warning("Failed to enhance recommendations with Gemini: %s", e)
@@ -152,49 +176,27 @@ async def enhance_recommendations_with_deepseek(
     candidate_lists: dict[str, list[dict]],
 ) -> dict[str, list[dict]]:
     """
-    Enhance recommendation lists using DeepSeek official API (deepseek-chat).
+    Enhance recommendation lists using DeepSeek's official API (Config.DEEPSEEK_MODEL).
     Passes API key securely via Authorization: Bearer header.
-    Returns enhanced candidate_lists with personalized AI explanations attached.
+    Returns candidate lists with relevant titles promoted.
     """
     if not deepseek_api_key or not deepseek_api_key.strip():
         return candidate_lists
 
-    prompt, candidates_by_name = _build_prompt(sorted_user_history, candidate_lists)
-    if not prompt or not candidates_by_name:
+    prompt, candidates_by_id = _build_prompt(sorted_user_history, candidate_lists)
+    if not prompt or not candidates_by_id:
         return candidate_lists
 
     try:
-        url = "https://api.deepseek.com/chat/completions"
-        headers = {
-            "Authorization": f"Bearer {deepseek_api_key.strip()}",
-            "Content-Type": "application/json",
-        }
-        payload = {
-            "model": Config.DEEPSEEK_MODEL,
-            "messages": [
-                {
-                    "role": "system",
-                    "content": "You are an advanced anime recommendation assistant that outputs raw JSON.",
-                },
-                {
-                    "role": "user",
-                    "content": prompt,
-                },
-            ],
-            "response_format": {"type": "json_object"},
-            "max_tokens": 3000,
-        }
-        client = get_client()
-        resp = await client.post(url, json=payload, headers=headers, timeout=30.0)
+        resp = await _post_deepseek_json(
+            deepseek_api_key, prompt, "You are an advanced anime recommendation assistant that outputs raw JSON.",
+        )
 
         if resp.status_code == 200:
-            res_json = resp.json()
-            content = res_json["choices"][0]["message"]["content"]
-            ai_explanations = json.loads(content)
-            logger.info("Successfully generated AI recommendations via DeepSeek %s", Config.DEEPSEEK_MODEL)
-            return _apply_explanations(candidate_lists, ai_explanations)
+            logger.debug("Successfully generated AI recommendations via DeepSeek %s", Config.DEEPSEEK_MODEL)
+            return _apply_promotions(candidate_lists, _deepseek_json(resp))
         else:
-            logger.warning("DeepSeek API call failed with status %s: %s", resp.status_code, resp.text)
+            logger.warning("DeepSeek API call failed with status %s", resp.status_code)
     except Exception as e:
         logger.warning("Failed to enhance recommendations with DeepSeek: %s", e)
 

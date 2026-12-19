@@ -1,9 +1,14 @@
 import asyncio
-import logging
 from datetime import UTC, datetime, timedelta
 
-from config import Config
+from app.lib.log import get_logger
 from app.services.http import get_client
+from config import Config
+
+logger = get_logger("meta")
+
+_TV_BACKGROUNDS = ("show4kbackground", "showbackground")
+_MOVIE_BACKGROUNDS = ("movie4kbackground", "moviebackground")
 
 PURGE_RETENTION_DAYS = 30
 _INFLIGHT_TIMEOUT_SECONDS = 10.5
@@ -73,7 +78,7 @@ async def _fetch_fanart_remote(
         # Fanart.tv rejects the whole request (401) when the personal client-key is invalid,
         # even if the project key is fine: retry with the project key alone
         if resp.status_code == 401 and server_key and user_key:
-            logging.warning("Fanart.tv rejected the personal client key; retrying with the project key only")
+            logger.warning("Fanart.tv rejected the personal client key; retrying with the project key only")
             resp = await client.get(url, headers={"api-key": server_key}, timeout=5.0)
 
         if resp.status_code == 200:
@@ -90,18 +95,18 @@ async def _fetch_fanart_remote(
             try:
                 _upsert_fanart_cache(col, normalized_kind, str_id, data, has_art, ttl)
             except Exception as ex:
-                logging.warning("Failed to update fanart_meta_cache for %s/%s: %s", normalized_kind, str_id, ex)
+                logger.warning("Failed to update fanart_meta_cache for %s/%s: %s", normalized_kind, str_id, type(ex).__name__)
             return data
 
         if resp.status_code == 404:
             try:
                 _upsert_fanart_cache(col, normalized_kind, str_id, {}, False, timedelta(days=1))
             except Exception as ex:
-                logging.warning("Failed to update 404 fanart_meta_cache for %s/%s: %s", normalized_kind, str_id, ex)
+                logger.warning("Failed to update 404 fanart_meta_cache for %s/%s: %s", normalized_kind, str_id, type(ex).__name__)
             return {}
 
         if resp.status_code in (429, 500, 502, 503, 504):
-            logging.warning(
+            logger.warning(
                 "Fanart.tv returned %s for %s/%s, falling back to stale cache if present",
                 resp.status_code,
                 normalized_kind,
@@ -110,7 +115,7 @@ async def _fetch_fanart_remote(
             return None
 
     except Exception as e:
-        logging.warning("Failed to fetch metadata from Fanart.tv (%s/%s): %s", normalized_kind, str_id, e)
+        logger.warning("Failed to fetch metadata from Fanart.tv (%s/%s): %s", normalized_kind, str_id, type(e).__name__)
         return None
 
     return {}
@@ -153,36 +158,58 @@ def pick_fanart_background(data: dict | None) -> str | None:
     Prioritizes textless artwork (lang in ['', '00']), ordered by likes descending.
     Checks 4K background followed by standard 1080p backgrounds for TV and Movies.
     """
-    if not data or not isinstance(data, dict):
+    ranked = _rank_fanart_backgrounds(data, _TV_BACKGROUNDS + _MOVIE_BACKGROUNDS)
+    return ranked[0] if ranked else None
+
+
+def _likes(item: dict) -> int:
+    try:
+        return int(item.get("likes") or 0)
+    except (ValueError, TypeError, OverflowError):
+        return 0
+
+
+def _language(item: dict) -> str:
+    lang = item.get("lang")
+    return lang.strip().lower() if isinstance(lang, str) else ""
+
+
+def _rank_fanart_backgrounds(data: dict | None, keys: tuple[str, ...]) -> list[str | None]:
+    if not isinstance(data, dict):
+        return []
+
+    candidates = []
+    for key in keys:
+        entries = data.get(key)
+        if isinstance(entries, list):
+            candidates.extend(entry for entry in entries if isinstance(entry, dict))
+
+    candidates.sort(key=lambda entry: (_language(entry) in ("", "00"), _likes(entry)), reverse=True)
+    return [entry.get("url") for entry in candidates]
+
+
+def rank_fanart_series_backgrounds(data: dict | None) -> list[str | None]:
+    return _rank_fanart_backgrounds(data, _TV_BACKGROUNDS)
+
+
+def pick_fanart_seasonthumb(
+    data: dict | None, season: int, *, disallow: tuple[str, ...] = ()
+) -> str | None:
+    thumbs = data.get("seasonthumb") if isinstance(data, dict) else None
+    if not isinstance(thumbs, list):
         return None
 
     candidates = []
-    # TV backgrounds
-    for key in ("show4kbackground", "showbackground"):
-        bgs = data.get(key)
-        if isinstance(bgs, list):
-            candidates.extend(bgs)
+    for entry in thumbs:
+        if not isinstance(entry, dict) or str(entry.get("season")).strip().lstrip("0") != str(season):
+            continue
+        url = entry.get("url")
+        if not isinstance(url, str) or not url.strip() or url.strip() in disallow:
+            continue
+        language_rank = {"en": 0, "": 1, "00": 1}.get(_language(entry), 2)
+        candidates.append((language_rank, -_likes(entry), url.strip()))
 
-    # Movie backgrounds
-    for key in ("movie4kbackground", "moviebackground"):
-        bgs = data.get(key)
-        if isinstance(bgs, list):
-            candidates.extend(bgs)
-
-    if not candidates:
-        return None
-
-    def _score(item: dict):
-        try:
-            likes = int(item.get("likes") or 0)
-        except (ValueError, TypeError):
-            likes = 0
-        lang = (item.get("lang") or "").strip().lower()
-        is_textless = 1 if lang in ("", "00") else 0
-        return (is_textless, likes)
-
-    sorted_candidates = sorted(candidates, key=_score, reverse=True)
-    return sorted_candidates[0].get("url") if sorted_candidates else None
+    return min(candidates)[2] if candidates else None
 
 
 async def fetch_fanart(kind: str, ext_id: str | int | None, client_key: str | None = None) -> dict:
@@ -226,7 +253,7 @@ async def fetch_fanart(kind: str, ext_id: str | int | None, client_key: str | No
                     _get_or_start_fanart_task(inflight_key, col, normalized_kind, str_id, server_key, user_key)
                 return stale_data
     except Exception as e:
-        logging.warning("Error reading fanart_meta_cache for %s/%s: %s", normalized_kind, str_id, e)
+        logger.warning("Error reading fanart_meta_cache for %s/%s: %s", normalized_kind, str_id, type(e).__name__)
 
     if not has_keys:
         return stale_data if stale_data is not None else {}
@@ -235,7 +262,7 @@ async def fetch_fanart(kind: str, ext_id: str | int | None, client_key: str | No
     try:
         result = await asyncio.wait_for(asyncio.shield(task), timeout=_INFLIGHT_TIMEOUT_SECONDS)
     except TimeoutError:
-        logging.warning("Timed out waiting for Fanart.tv (%s/%s), falling back to stale cache if present", normalized_kind, str_id)
+        logger.warning("Timed out waiting for Fanart.tv (%s/%s), falling back to stale cache if present", normalized_kind, str_id)
         return stale_data if stale_data is not None else {}
 
     if result is None:

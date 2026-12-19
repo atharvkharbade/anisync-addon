@@ -1,10 +1,40 @@
 import asyncio
 import datetime
 import html
-import logging
 import re
 import urllib.parse
 
+from app.lib.anilist_covers import is_expiring_url
+from app.lib.log import get_logger
+
+logger = get_logger("catalog")
+POSTER_PATH_SEGMENT = "badge"
+
+
+
+def _replace_expiring_poster(m_copy: dict, get_al_cover) -> None:
+    """Swap an empty or 15-minute signed Kitsu poster (also inside a badge URL) for a lasting one."""
+    poster = m_copy.get("poster") or ""
+    inner = poster
+    if "/poster/" in poster and "url=" in poster:
+        inner = urllib.parse.parse_qs(urllib.parse.urlparse(poster).query).get("url", [""])[0]
+    if inner and not is_expiring_url(inner):
+        return
+    fallback = next(
+        (u for u in (m_copy.get("poster_al"), m_copy.get("poster_mal")) if u and not is_expiring_url(u)),
+        "",
+    ) or (get_al_cover(m_copy.get("anilist_id")) if m_copy.get("anilist_id") else "")
+    if not fallback:
+        if is_expiring_url(inner):
+            m_copy["poster"] = ""
+        return
+    if inner is not poster:
+        parsed = urllib.parse.urlparse(poster)
+        params = {k: v[0] for k, v in urllib.parse.parse_qs(parsed.query).items()}
+        params["url"] = fallback
+        m_copy["poster"] = f"{parsed.scheme}://{parsed.netloc}{parsed.path}?{urllib.parse.urlencode(params)}"
+    else:
+        m_copy["poster"] = fallback
 
 def _parse_stremio_filters(extras: str) -> dict:
     if not extras:
@@ -52,12 +82,21 @@ def get_anilist_title(title_obj: dict, title_lang: str | None) -> str:
         return title_obj.get("userPreferred") or title_obj.get("english") or title_obj.get("romaji") or "Unknown"
 
 
-def get_kitsu_title(attrs: dict, title_lang: str | None) -> str:
+def get_kitsu_title(
+    attrs: dict,
+    title_lang: str | None,
+    kitsu_id: str | int | None = None,
+    english_titles: dict[str, str] | None = None,
+) -> str:
     if not attrs:
         return "Unknown"
     title_lang = _normalize_title_lang(title_lang)
     titles = attrs.get("titles", {})
     if title_lang == "english":
+        if english_titles and kitsu_id is not None and not isinstance(kitsu_id, bool):
+            cached_en = english_titles.get(str(kitsu_id).removeprefix("kitsu:").strip())
+            if isinstance(cached_en, str) and cached_en.strip():
+                return cached_en.strip()
         return titles.get("en") or titles.get("en_us") or attrs.get("canonicalTitle") or titles.get("en_jp") or "Unknown"
     elif title_lang == "romaji":
         return titles.get("en_jp") or attrs.get("canonicalTitle") or titles.get("en") or "Unknown"
@@ -161,7 +200,14 @@ def prefetch_simkl_cache_titles(shows: list[dict], title_lang: str | None) -> di
 
         kitsu_map = {}
         if kitsu_ids:
+            from app.services.english_titles import read_english_titles_cache
+
             clean_kids = [k for k in kitsu_ids if len(k) <= 12]
+            eng_titles = (
+                {k: v for k, v in read_english_titles_cache(clean_kids).items() if v}
+                if title_lang == "english"
+                else {}
+            )
             k_q = clean_kids + [int(k) for k in clean_kids if k.isdigit()]
             for d in db.get_collection("kitsu_meta_cache").find(
                 {"kitsu_id": {"$in": k_q}},
@@ -171,7 +217,7 @@ def prefetch_simkl_cache_titles(shows: list[dict], title_lang: str | None) -> di
                 data_obj = d.get("data") or {}
                 attrs = data_obj.get("attributes") or (data_obj.get("data") or {}).get("attributes")
                 if kid and attrs:
-                    t = get_kitsu_title(attrs, title_lang)
+                    t = get_kitsu_title(attrs, title_lang, kitsu_id=kid, english_titles=eng_titles)
                     if t and t != "Unknown":
                         kitsu_map[kid] = t
 
@@ -206,7 +252,7 @@ def prefetch_simkl_cache_titles(shows: list[dict], title_lang: str | None) -> di
                     results[f"kitsu_{kid}"] = t
         return results
     except Exception as e:
-        logging.error("Failed to bulk prefetch Simkl titles: %s", e)
+        logger.error("Failed to bulk prefetch Simkl titles: %s", type(e).__name__)
         return {}
 
 
@@ -289,11 +335,20 @@ def get_simkl_display_title(
             k_query = {"$or": [{"kitsu_id": str(kitsu_id)}, {"kitsu_id": int(kitsu_id)}]} if str(kitsu_id).isdigit() else {"kitsu_id": str(kitsu_id)}
             kdoc = db.get_collection("kitsu_meta_cache").find_one(k_query)
             if kdoc and kdoc.get("data", {}).get("attributes"):
-                t = get_kitsu_title(kdoc["data"]["attributes"], title_lang)
+                from app.services.english_titles import read_english_titles_cache
+
+                eng_titles = (
+                    {k: v for k, v in read_english_titles_cache([str(kitsu_id)]).items() if v}
+                    if title_lang == "english"
+                    else {}
+                )
+                t = get_kitsu_title(
+                    kdoc["data"]["attributes"], title_lang, kitsu_id=kitsu_id, english_titles=eng_titles
+                )
                 if t and t != "Unknown":
                     return t
     except Exception as e:
-        logging.error("Failed to query local cache for Simkl title: %s", e)
+        logger.error("Failed to query local cache for Simkl title: %s", type(e).__name__)
 
     return raw_title
 
@@ -325,10 +380,10 @@ async def background_fetch_and_cache_filler(mal_id: str, episode: int):
             await asyncio.sleep(1.0)  # Rate limiting safety sleep
 
             # Check cache again inside the lock
-            from app.services.db import get_jikan_filler_cache, set_jikan_filler_cache
+            from app.services.db import get_jikan_episode_flags, set_jikan_episode_flags
 
-            cached = get_jikan_filler_cache(mal_id, episode)
-            if cached is not None:
+            cached = get_jikan_episode_flags(mal_id, episode)
+            if cached is not None and cached["recap"] is not None:
                 return
 
             from app.api.jikan import get_anime_episodes
@@ -340,18 +395,19 @@ async def background_fetch_and_cache_filler(mal_id: str, episode: int):
                     ep_num = item.get("mal_id")
                     if ep_num:
                         filler = bool(item.get("filler", False))
-                        set_jikan_filler_cache(mal_id, ep_num, filler)
-                logging.info(
+                        set_jikan_episode_flags(mal_id, ep_num, filler, bool(item.get("recap")))
+                logger.info(
                     "Cached Jikan filler page %s for mal_id=%s (found %s episodes)", page, mal_id, len(episodes_data)
                 )
                 success = True
 
-            # If we fetched successfully but this specific episode wasn't in the returned list,
-            # mark as False to avoid infinite loops.
-            if success and get_jikan_filler_cache(mal_id, episode) is None:
-                set_jikan_filler_cache(mal_id, episode, False)
+            # Mark an omitted episode without replacing its existing filler flag.
+            if success:
+                cached = get_jikan_episode_flags(mal_id, episode)
+                if cached is None or cached["recap"] is None:
+                    set_jikan_episode_flags(mal_id, episode, None, False)
     except Exception as e:
-        logging.warning("Background Jikan filler fetch encountered error for mal_id=%s ep=%s: %s", mal_id, episode, e)
+        logger.warning("Background Jikan filler fetch encountered error for mal_id=%s ep=%s: %s", mal_id, episode, type(e).__name__)
     finally:
         currently_fetching_pages.discard(page_pair)
         currently_fetching_pairs.discard((str(mal_id), episode))
@@ -360,7 +416,7 @@ async def background_fetch_and_cache_filler(mal_id: str, episode: int):
 def is_nsfw_meta(m: dict) -> bool:
     if not isinstance(m, dict):
         return False
-    if m.get("is_adult") is True or m.get("isAdult") is True or m.get("nsfw") is True:
+    if m.get("is_adult") is True or m.get("isAdult") is True or m.get("nsfw") in (True, "black"):
         return True
     rating = str(m.get("rating") or m.get("age_rating") or m.get("ageRating") or "").lower().strip()
     if rating in ["rx", "r18", "hentai"] or "hentai" in rating or rating.startswith("rx"):
@@ -411,9 +467,18 @@ def get_known_nsfw_kitsu_ids(metas_list: list) -> set[str]:
         ):
             nsfw_set.add(str(doc["kitsu_id"]))
     except Exception as e:
-        logging.warning("Failed to query known nsfw kitsu ids: %s", e)
+        logger.warning("Failed to query known nsfw kitsu ids: %s", type(e).__name__)
 
     return nsfw_set
+
+
+def filter_adult_catalog_metas(metas: list[dict]) -> list[dict]:
+    known_adult = get_known_nsfw_kitsu_ids(metas)
+    return [
+        meta for meta in metas
+        if not is_nsfw_meta(meta)
+        and str(meta.get("kitsu_id") or str(meta.get("id") or "").removeprefix("kitsu:")) not in known_adult
+    ]
 
 
 def format_catalog_metas(metas_list: list, user: dict, catalog_type: str, catalog_id: str | None = None) -> list:
@@ -434,11 +499,15 @@ def format_catalog_metas(metas_list: list, user: dict, catalog_type: str, catalo
     from app.services.poster import get_poster_url
 
     title_lang = _normalize_title_lang(resolve_title_lang(user))
+    catalog_shapes = (user.get("catalog_shapes") or {}) if user else {}
+    catalog_configs = (user.get("catalog_configs") or {}) if user else {}
+    cat_cfg = catalog_configs.get(catalog_id, {}) if isinstance(catalog_configs, dict) else {}
+    is_landscape = bool(catalog_id and (cat_cfg.get("shape") == "landscape" or catalog_shapes.get(catalog_id) == "landscape"))
     is_watchlist_catalog = bool(
         catalog_id
         and any(
             catalog_id.startswith(p)
-            for p in ["mal_", "anilist_", "simkl_", "comb_"]
+            for p in ["mal_", "anilist_", "simkl_", "kitsu_", "comb_"]
         )
     )
     hide_nsfw = user.get("hide_nsfw", True) if user else True
@@ -447,6 +516,35 @@ def format_catalog_metas(metas_list: list, user: dict, catalog_type: str, catalo
         if (hide_nsfw and not is_watchlist_catalog)
         else set()
     )
+    english_titles_map = {}
+    if title_lang == "english":
+        from app.lib.meta_providers import _schedule_bg
+        from app.services.english_titles import bg_warm_english_titles, read_english_titles_cache
+
+        kitsu_title_ids = []
+        for m in metas_list:
+            if not isinstance(m, dict):
+                continue
+            t_obj = m.get("title_obj")
+            if isinstance(t_obj, dict) and ("canonicalTitle" in t_obj or "titles" in t_obj):
+                kid = str(m.get("kitsu_id") or "").strip() or (
+                    str(m.get("id") or "").split(":", 1)[1]
+                    if str(m.get("id") or "").startswith("kitsu:")
+                    else ""
+                )
+                if kid:
+                    kitsu_title_ids.append(kid)
+        if kitsu_title_ids:
+            cached_english = read_english_titles_cache(kitsu_title_ids)
+            english_titles_map = {k: v for k, v in cached_english.items() if v}
+            missing_english = [kid for kid in dict.fromkeys(kitsu_title_ids) if kid not in cached_english]
+            if missing_english:
+                try:
+                    warm_batch = missing_english[:50]
+                    _schedule_bg(lambda: bg_warm_english_titles(warm_batch))
+                except (RuntimeError, Exception):
+                    pass
+
     formatted_metas = []
     for m in metas_list:
         if hide_nsfw and not is_watchlist_catalog:
@@ -466,7 +564,14 @@ def format_catalog_metas(metas_list: list, user: dict, catalog_type: str, catalo
             t_obj = m_copy["title_obj"]
             if t_obj:
                 if "canonicalTitle" in t_obj or "titles" in t_obj:
-                    m_copy["name"] = get_kitsu_title(t_obj, title_lang)
+                    item_kid = str(m_copy.get("kitsu_id") or "").strip() or (
+                        str(m_copy.get("id") or "").split(":", 1)[1]
+                        if str(m_copy.get("id") or "").startswith("kitsu:")
+                        else ""
+                    )
+                    m_copy["name"] = get_kitsu_title(
+                        t_obj, title_lang, kitsu_id=item_kid or None, english_titles=english_titles_map
+                    )
                 else:
                     m_copy["name"] = get_anilist_title(t_obj, title_lang)
 
@@ -487,7 +592,7 @@ def format_catalog_metas(metas_list: list, user: dict, catalog_type: str, catalo
         poster_pref = effective.get("poster", "kitsu")
 
         is_individual_tracker_catalog = bool(
-            catalog_id and any(catalog_id.startswith(p) for p in ["mal_", "anilist_", "simkl_"])
+            catalog_id and any(catalog_id.startswith(p) for p in ["mal_", "anilist_", "simkl_", "kitsu_"])
         )
         if not is_individual_tracker_catalog:
             new_poster = None
@@ -527,6 +632,8 @@ def format_catalog_metas(metas_list: list, user: dict, catalog_type: str, catalo
                 else:
                     m_copy["poster"] = new_poster
 
+        _replace_expiring_poster(m_copy, get_al_cover)
+
         current_poster = m_copy.get("poster") or ""
         clean_poster = current_poster
         is_badge = bool(m_copy.get("is_badge"))
@@ -564,12 +671,6 @@ def format_catalog_metas(metas_list: list, user: dict, catalog_type: str, catalo
         elif not simkl_id and stremio_id.startswith("simkl:"):
             simkl_id = stremio_id.split(":")[1]
 
-        # Handle card shape (landscape vs poster)
-        catalog_shapes = (user.get("catalog_shapes") or {}) if user else {}
-        catalog_configs = (user.get("catalog_configs") or {}) if user else {}
-        cat_cfg = catalog_configs.get(catalog_id, {}) if isinstance(catalog_configs, dict) else {}
-        is_landscape = bool(catalog_id and (cat_cfg.get("shape") == "landscape" or catalog_shapes.get(catalog_id) == "landscape"))
-
         # Apply RPDB poster overlay if configured (supports per-catalog poster art on/off toggle)
         catalog_poster_arts = (user.get("catalog_poster_arts") or {}) if user else {}
         cat_art_override = catalog_poster_arts.get(catalog_id)
@@ -582,6 +683,31 @@ def format_catalog_metas(metas_list: list, user: dict, catalog_type: str, catalo
         is_art_disabled = (cat_art_override is False or cat_art_override in ("false", "off", "clean", "none"))
 
         ids_dict = {"imdb_id": imdb_id} if imdb_id else {}
+        if is_landscape:
+            resolved_landscape_art = get_poster_url(
+                user=user,
+                media_type=item_type,
+                kitsu_id=kitsu_id,
+                mal_id=mal_id,
+                anilist_id=anilist_id,
+                simkl_id=simkl_id,
+                fallback_poster=clean_poster,
+                provider_override=None,
+                resolved_ids=ids_dict,
+                shape="landscape",
+                imdb_id=imdb_id,
+            )
+            provider = ((user.get("poster_provider") or "").lower() if user else "") or ("rpdb" if (user and user.get("rpdb_api_key")) else "none")
+            custom_pat = (user.get("custom_poster_pattern") or "") if user else ""
+            # RPDB serves backdrop-default only on tier 2+ keys (t0/t1 get 403), and TOP Posters only when the
+            # user turned backgrounds on in their dashboard, which we can't see; those keep the banner.
+            rpdb_tier = str((user or {}).get("rpdb_api_key") or "").split("-", 1)[0].lower()
+            if provider == "custom":
+                supports_landscape = "{shape}" in custom_pat or "{endpoint}" in custom_pat
+            else:
+                supports_landscape = provider == "rpdb" and rpdb_tier.startswith("t") and rpdb_tier not in ("t0", "t1")
+            if not is_art_disabled and supports_landscape and resolved_landscape_art and resolved_landscape_art != clean_poster:
+                m_copy["_provider_landscape_art"] = resolved_landscape_art
         resolved_art = get_poster_url(
             user=user,
             media_type=item_type,
@@ -592,8 +718,8 @@ def format_catalog_metas(metas_list: list, user: dict, catalog_type: str, catalo
             fallback_poster=clean_poster,
             provider_override=None,
             resolved_ids=ids_dict,
-            shape="landscape" if is_landscape else "poster",
-            imdb_id=imdb_id,
+            shape="poster",
+            imdb_id=imdb_id or ids_dict.get("imdb_id"),
         )
 
         if ids_dict.get("imdb_id"):
@@ -652,26 +778,30 @@ def format_catalog_metas(metas_list: list, user: dict, catalog_type: str, catalo
 
     from app.lib.meta_providers import enrich_catalog_metas_artwork
 
-    enrich_catalog_metas_artwork(formatted_metas, user)
+    pattern_urls = {}
+    landscape_overrides = enrich_catalog_metas_artwork(
+        formatted_metas, user, landscape=is_landscape, pattern_urls=pattern_urls,
+    )
 
-    # Handle card shape (landscape vs poster) for Stremio and modern clients
-    catalog_shapes = (user.get("catalog_shapes") or {}) if user else {}
-    catalog_configs = (user.get("catalog_configs") or {}) if user else {}
-    cat_cfg = catalog_configs.get(catalog_id, {}) if isinstance(catalog_configs, dict) else {}
-    is_landscape = bool(catalog_id and (cat_cfg.get("shape") == "landscape" or catalog_shapes.get(catalog_id) == "landscape"))
-    for m in formatted_metas:
+    for index, m in enumerate(formatted_metas):
+        m.pop("_kitsu_banner", None)
+        provider_landscape_art = m.pop("_provider_landscape_art", None)
+        landscape_override = landscape_overrides.get(index)
+        art = pattern_urls.get(index, {})
+        custom_landscape = art.get("landscape")
         bg = m.get("background")
         current_poster = str(m.get("poster") or "")
         clean_poster = str(m.get("clean_poster") or "")
         has_badge = bool(m.get("is_badge") or ("/poster/" in current_poster and "badge=new" in current_poster))
 
         landscape_badge_url = None
+        sequel_badge_url = None
         clean_bg = None
         if bg and isinstance(bg, str) and bg.strip():
             clean_bg = bg.strip()
 
         base_bg = clean_bg or clean_poster or (current_poster if not has_badge else None)
-        if has_badge:
+        if has_badge and not custom_landscape:
             try:
                 base_u = m.get("badge_base_url")
                 b_params = dict(m.get("badge_query_params") or {})
@@ -687,12 +817,22 @@ def format_catalog_metas(metas_list: list, user: dict, catalog_type: str, catalo
                 if "_land" not in base_u and base_u.endswith(".jpg"):
                     base_u = base_u[:-4] + "_land.jpg"
                 landscape_badge_url = f"{base_u}?{urllib.parse.urlencode(b_params)}"
+                if landscape_override:
+                    b_params["url"] = landscape_override
+                    sequel_badge_url = f"{base_u}?{urllib.parse.urlencode(b_params)}"
             except Exception as e:
-                logging.warning("Failed to construct landscape badge URL: %s", e)
+                logger.warning("Failed to construct landscape badge URL: %s", type(e).__name__)
 
         # Explicitly retain both portrait and landscape versions so preview modals and clients can toggle cleanly
         portrait_poster = current_poster
-        landscape_poster = landscape_badge_url if has_badge else (clean_bg or clean_poster or current_poster)
+        if custom_landscape:
+            landscape_poster = custom_landscape
+        elif has_badge:
+            landscape_poster = sequel_badge_url or landscape_badge_url
+        elif provider_landscape_art:
+            landscape_poster = provider_landscape_art
+        else:
+            landscape_poster = landscape_override or clean_bg or clean_poster or current_poster
 
         m["portrait_poster"] = portrait_poster
         m["landscape_poster"] = landscape_poster
@@ -702,11 +842,17 @@ def format_catalog_metas(metas_list: list, user: dict, catalog_type: str, catalo
             m["poster"] = landscape_poster
             # Update background with landscape badge so clients (such as Nuvio) that force
             # landscape row views will display the new episode badge on the 16:9 backdrop card
-            if landscape_badge_url:
+            if landscape_poster and (custom_landscape or user.get("custom_background_pattern")):
+                m["background"] = landscape_poster
+            elif landscape_badge_url:
                 m["background"] = landscape_badge_url
         else:
             m["posterShape"] = "poster"
             m["poster"] = portrait_poster
+            if art.get("background"):
+                m["background"] = art["background"]
+        if art.get("logo"):
+            m["logo"] = art["logo"]
 
         # Unescape HTML entities in card text (e.g. &amp;, &#039;, &quot;)
         if isinstance(m.get("name"), str) and "&" in m["name"]:

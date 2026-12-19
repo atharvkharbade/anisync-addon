@@ -1,0 +1,177 @@
+<div class="as-configure">
+    {% if starter %}{% include "configure/_setup.html" %}{% endif %}
+
+    <!-- Sleek Hero Welcome Bar -->
+    <div class="as-header welcome-hero-bar p-3 p-sm-3.5 mb-3 mb-md-4">
+        <div class="d-flex align-items-center" style="gap: 14px;">
+            {% set welcome_picture = user.get('picture') or (user.get('kitsu_avatar') if kitsu_connected else '') %}
+            {% if welcome_picture %}
+            <div class="welcome-avatar-wrap flex-shrink-0">
+                <img src="{{ welcome_picture }}" width="40" height="40" alt="" class="rounded-circle welcome-avatar"
+                    style="object-fit:cover;" onerror="this.parentElement.style.display='none'">
+            </div>
+            {% elif user.get('is_guest') %}
+            <div class="guest-avatar-box flex-shrink-0 d-flex align-items-center justify-content-center">
+                <i class="fa-solid fa-user-secret text-secondary" style="font-size: 1.1rem;"></i>
+            </div>
+            {% else %}
+            <div class="guest-avatar-box flex-shrink-0 d-flex align-items-center justify-content-center">
+                <i class="fa-solid fa-user text-secondary" style="font-size: 1.05rem;"></i>
+            </div>
+            {% endif %}
+
+            <div class="d-flex flex-column min-w-0 flex-grow-1">
+                <h3 class="fw-bold text-white mb-0 text-truncate" style="font-size: 1.125rem; letter-spacing: -0.01em;">
+                    {% set welcome_name = user.get('name') or user.get('anilist_username') or user.get('simkl_username') or (user.get('kitsu_username') if kitsu_connected else '') %}
+                    {% if welcome_name %}
+                    Hey, <span class="welcome-username">{{ welcome_name }}</span>
+                    {% elif user.get('is_guest') %}
+                    Hey, <span class="welcome-username">Guest User</span>
+                    {% else %}
+                    Configure <span class="welcome-username">AniSync</span>
+                    {% endif %}
+                </h3>
+                <p class="as-row-help">
+                    {% if user.get('is_guest') %}
+                    <span role="status">Preferences are limited in Guest Mode. {{ guest_settings_notice or "Connect a tracker to save your configuration." }}</span> A tracker, Stremio or Nuvio account also unlocks personalized recommendations.
+                    {% else %}
+                    Manage your tracking connections, catalogs, and addon preferences.
+                    {% endif %}
+                </p>
+            </div>
+        </div>
+    </div>
+
+    {% set sections = (
+        ('Setup', [('accounts', 'Accounts', 'fa-link')]),
+        ('Content', [('catalogs', 'Catalogs', 'fa-layer-group'), ('recommendations', 'Recommendations', 'fa-wand-magic-sparkles')]),
+        ('Watching', [('tracking', 'Sync', 'fa-rotate')]),
+        ('Look', [('metadata', 'Metadata', 'fa-sliders'), ('artwork', 'Artwork', 'fa-palette')]),
+        ('Finish', [('install', 'Install', 'fa-download')])
+    ) %}
+    {% set section_descriptions = {
+        'accounts': 'Connect the trackers and apps AniSync syncs with.',
+        'catalogs': 'Choose which rows appear on your home screen, and in what order.',
+        'recommendations': 'Personal picks based on what you watch.',
+        'tracking': 'Keep watch progress synced between your apps and trackers.',
+        'metadata': 'Titles, descriptions and episode details shown in your app.',
+        'artwork': 'Posters, backgrounds and logos.',
+        'install': 'Add AniSync to Stremio or Nuvio.',
+    } %}
+    <div class="as-shell" id="settings-shell">
+        <aside class="as-sidebar" id="settings-menu">
+            <label for="settings-search" class="visually-hidden">Search config</label>
+            <input class="form-control as-input mb-3" id="settings-search" type="search" autocomplete="off"
+                   placeholder="Search config…" aria-controls="settings-search-results">
+            <ul class="as-search-results" id="settings-search-results" aria-label="Matching settings" hidden></ul>
+            <p id="settings-search-status" class="as-row-help" role="status" hidden></p>
+            <nav aria-label="Settings sections">
+                {% for group, items in sections %}
+                <div class="as-nav-group">
+                    {% if group %}<p class="as-nav-group-label">{{ group }}</p>{% endif %}
+                    {% if group == 'Setup' and starter %}
+                    <button type="button" class="as-nav-item" id="run-setup-again" aria-label="Presets" aria-controls="configure-setup">
+                        <i class="fa-solid fa-sliders" aria-hidden="true"></i> Presets
+                    </button>
+                    {% endif %}
+                    {% for id, title, icon in items %}
+                    <button type="button" class="as-nav-item" data-tab="{{ id }}" data-label="{{ title }}" data-description="{{ section_descriptions.get(id, '') }}" id="tab-btn-{{ id }}"
+                            aria-controls="tab-{{ id }}">
+                        <i class="fa-solid {{ icon }}" aria-hidden="true"></i> {{ title }}
+                        {% if id == 'accounts' and simkl_reconnect_needed %}
+                        <span class="as-nav-alert" title="Simkl reconnect needed" aria-label="Simkl reconnect needed">!</span>
+                        {% endif %}
+                    </button>
+                    {% endfor %}
+                </div>
+                {% endfor %}
+                <div class="as-nav-group as-nav-group--about">
+                    <p class="as-nav-group-label">More</p>
+                    <a class="as-nav-item" href="{{ url_for('ui.about_page') }}">
+                        <i class="fa-solid fa-circle-info" aria-hidden="true"></i> About
+                    </a>
+                </div>
+            </nav>
+            <div class="as-sidebar-save">
+                <button type="button" class="as-btn as-btn--primary" data-preferences-save>Save</button>
+                <p class="as-save-status" data-save-status role="status"></p>
+                <div class="as-reinstall-card" data-reinstall-banner hidden>
+                    <div role="status">
+                        <p class="as-reinstall-title"><i class="fa-solid fa-rotate" aria-hidden="true"></i> Reinstall needed</p>
+                        <p class="as-reinstall-text">Apply changes in your app.</p>
+                    </div>
+                    <button type="button" class="as-btn as-reinstall-link" data-open-install>
+                        Go to Install <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
+                    </button>
+                </div>
+            </div>
+        </aside>
+        <main class="as-content" id="settings-content">
+            <div class="as-mobile-header">
+                <button type="button" class="as-btn as-back" id="settings-back">‹ Config</button>
+                <h1 class="as-section-head" id="settings-heading" tabindex="-1">Accounts</h1>
+            </div>
+            <p class="as-section-desc" id="settings-description">{{ section_descriptions.accounts }}</p>
+            {% if tracker_claim %}{% include "configure/_tracker_claim.html" %}{% endif %}
+            <form method="POST" action="{{ url_for('ui.configure') }}" id="prefs-form">
+
+{% include "configure/_fields.html" %}
+{% include "configure/_accounts.html" %}
+{% include "configure/_artwork.html" %}
+{% include "configure/_catalogs.html" %}
+{% include "configure/_recommendations.html" %}
+{% include "configure/_tracking.html" %}
+{% include "configure/_metadata.html" %}
+{% include "configure/_install.html" %}
+        </form>
+        {% with playback_split = true %}
+        {% include 'playback_accounts.html' %}
+        {% endwith %}
+        {% if playback_owner %}
+        <form id="disconnect-kitsu-form" method="POST" action="{{ url_for('auth.disconnect_kitsu') }}"></form>
+        {% endif %}
+            <nav class="as-pager" aria-label="Adjacent settings sections">
+                <button type="button" class="as-btn" id="settings-previous"></button>
+                <button type="button" class="as-btn" id="settings-next"></button>
+            </nav>
+        </main>
+    </div>
+    <div class="as-bottom-bar">
+        <div class="me-auto">
+            <p class="as-save-status" data-save-status role="status"></p>
+            <p class="as-reinstall-mobile" data-reinstall-banner role="status" hidden>Reinstall needed</p>
+        </div>
+        <button type="button" class="as-btn as-btn--primary" data-preferences-save>Save</button>
+        <button type="button" class="as-btn" data-open-install>Install</button>
+    </div>
+</div>
+
+{% include "configure/_catalog_modal.html" %}
+{% if not user.get('is_guest') %}
+{% include "configure/_custom_catalog_modal.html" %}
+<div class="modal fade" id="groupVisibilityModal" tabindex="-1" aria-labelledby="groupVisibilityTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered as-sheet-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 class="modal-title fs-5" id="groupVisibilityTitle">Group visibility</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body pt-2">
+                <div class="as-group-visibility" id="catalog-visibility-groups">
+                    {% for key, label in [('discovery', 'Discover'), ('watchlists', 'Your lists'), ('rec', 'Recommendations'), ('custom', 'Custom')] %}
+                    <label class="as-group-visibility-row form-switch" data-visibility-group="{{ key }}">
+                        <span class="as-group-visibility-name">{{ label }}</span>
+                        <span class="as-group-visibility-count" aria-live="polite"></span>
+                        <input type="checkbox" class="form-check-input as-switch" role="switch" aria-label="Show all {{ label }} rows">
+                    </label>
+                    {% endfor %}
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="as-btn as-btn--primary" data-bs-dismiss="modal">Done</button>
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
+{% include "configure/_account_modals.html" %}

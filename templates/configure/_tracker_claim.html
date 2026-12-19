@@ -1,0 +1,91 @@
+{% macro choice_button(action, text, primary=false) %}
+<form method="post" action="{{ url_for('auth.tracker_account_choice') }}">
+    <input type="hidden" name="claim_id" value="{{ tracker_claim.id }}">
+    <input type="hidden" name="choice" value="{{ action }}">
+    <input type="hidden" name="csrf_token" value="{{ tracker_claim.csrf[action] }}">
+    {% if action in ('keep', 'move', 'delete-current') %}
+    <input type="hidden" name="confirmation" value="{{ tracker_claim.confirmation }}">
+    {% endif %}
+    <button class="as-btn{% if primary %} as-btn--primary{% endif %}" type="submit">{{ text }}</button>
+</form>
+{% endmacro %}
+<section class="as-card as-tracker-claim" aria-labelledby="tracker-claim-title" data-configure-aux="accounts">
+    <span class="as-claim-pill">
+        <i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>
+        Action needed
+    </span>
+    <h2 id="tracker-claim-title">This {{ tracker_claim.label }} account is linked to another AniSync account</h2>
+    <p class="as-claim-subtitle">
+        {%- if tracker_claim.can_move -%}
+        Move {{ tracker_claim.label }} to this account, or switch to the other account.
+        {%- else -%}
+        Choose whether to switch to that account or stay here.
+        {%- endif -%}
+    </p>
+    {% if tracker_claim.can_move %}
+    <details class="as-advanced" open>
+        <summary>Move {{ tracker_claim.label }} to this account</summary>
+        <div class="as-claim-body">
+            <p>Unlink {{ tracker_claim.label }} from the other AniSync account and connect it here, keeping both accounts.</p>
+            <ul>
+                <li>The other account stays active with {{ tracker_claim.other_logins | join(', ') }}.</li>
+                <li>{{ tracker_claim.label }} will be unlinked from the other account.</li>
+                {% if tracker_claim.replaces_current_tracker %}
+                <li>Your current {{ tracker_claim.label }} connection will be replaced.</li>
+                {% endif %}
+            </ul>
+            <div class="as-claim-actions">
+                {{ choice_button('move', 'Move ' ~ tracker_claim.label ~ ' to this account', true) }}
+            </div>
+        </div>
+    </details>
+    {% endif %}
+    <details class="as-advanced"{% if not tracker_claim.can_move %} open{% endif %}>
+        <summary>Switch to the other account</summary>
+        <div class="as-claim-body">
+            <p>Switch to your other AniSync account and keep both, or delete this current account when switching.</p>
+            <ul>
+                <li>If you delete this account, its configuration and install link will be removed.</li>
+                {% if tracker_claim.move_labels %}
+                <li>These trackers will move to the other account: {{ tracker_claim.move_labels | join(', ') }}.</li>
+                {% endif %}
+                {% if tracker_claim.dropped %}
+                <li>These tracker connections will be lost: {{ tracker_claim.dropped | join(', ') }}.</li>
+                {% endif %}
+                {% if tracker_claim.current_connections %}
+                <li>These connections will be unlinked and can be re-added on the other account: {{ tracker_claim.current_connections | join(', ') }}.</li>
+                {% endif %}
+            </ul>
+            <div class="as-claim-actions">
+                {{ choice_button('switch', 'Just switch, keep both accounts', not tracker_claim.can_move) }}
+                {{ choice_button('delete-current', 'Switch and delete this account') }}
+            </div>
+        </div>
+    </details>
+    {% if not tracker_claim.other_logins %}
+    <details class="as-advanced">
+        <summary>Keep this account</summary>
+        <div class="as-claim-body">
+            <p>Move {{ tracker_claim.label }} to this account and delete the other AniSync account.</p>
+            <ul>
+                <li>The other account’s configuration and install link will be removed.</li>
+                {% if tracker_claim.other_connections %}
+                <li>These connections will be unlinked and can be re-added on this account: {{ tracker_claim.other_connections | join(', ') }}.</li>
+                {% endif %}
+                {% if tracker_claim.replaces_current_tracker %}
+                <li>Your current {{ tracker_claim.label }} connection will be replaced.</li>
+                {% endif %}
+            </ul>
+            <div class="as-claim-actions">
+                {{ choice_button('keep', 'Move ' ~ tracker_claim.label ~ ' and delete the other account') }}
+            </div>
+        </div>
+    </details>
+    {% endif %}
+    <div class="as-claim-footer">
+        {% if tracker_claim.other_logins %}
+        <p class="as-claim-note">You can also sign in to the other account with {{ tracker_claim.other_logins | join(', ') }}.</p>
+        {% endif %}
+        {{ choice_button('cancel', 'Cancel') }}
+    </div>
+</section>

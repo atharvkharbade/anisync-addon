@@ -1,19 +1,44 @@
 import datetime
-import logging
+import random
 import re
 
-import random
-
+from app.lib.anilist_covers import best_cover, is_expiring_url, stable_image
+from app.lib.anilist_vocab import ANILIST_GENRE_SET
 from app.lib.id_resolver import kitsu_id_from_kitsu_mappings
 from app.lib.id_resolver.resolvers import gather_within
+from app.lib.log import get_logger
 from app.routes.catalog.formatting import format_catalog_metas_async, get_anilist_title, get_kitsu_title
+from app.routes.catalog.sorting.content_filters import anilist_start_date, anilist_tags, apply_content_filters
 from app.routes.catalog.sorting.dubs import apply_catalog_dub_filter
 from app.routes.catalog.sorting.preferences import get_catalog_sorting, is_catalog_shuffle_enabled, resolve_title_lang
 from app.routes.catalog.sorting.sorter import sort_watchlist_items
 from app.routes.utils import respond_with
 from app.services.http import get_client
-from config import kitsu_login_enabled
+from config import Config, kitsu_login_enabled
 
+logger = get_logger("catalog")
+
+_KITSU_CATEGORY_TO_ANILIST_GENRE: dict[str, str] = {
+    "Science Fiction": "Sci-Fi",
+    "Magical Girl": "Mahou Shoujo",
+}
+
+
+def _kitsu_item_genres(item: dict, category_titles: dict[str, str]) -> list[str]:
+    rels = ((item.get("relationships") or {}).get("categories") or {}).get("data") or ()
+    genres: list[str] = []
+    seen: set[str] = set()
+    for ref in rels:
+        if not isinstance(ref, dict) or ref.get("id") is None:
+            continue
+        raw = category_titles.get(str(ref["id"]))
+        if not raw:
+            continue
+        mapped = _KITSU_CATEGORY_TO_ANILIST_GENRE.get(raw, raw)
+        if mapped in ANILIST_GENRE_SET and mapped not in seen:
+            seen.add(mapped)
+            genres.append(mapped)
+    return genres
 
 
 async def _process_search_metas(raw_metas, user, catalog_id, filters):
@@ -21,6 +46,7 @@ async def _process_search_metas(raw_metas, user, catalog_id, filters):
         return []
     metas = list(raw_metas)
     metas = await apply_catalog_dub_filter(metas, user, catalog_id)
+    metas = await apply_content_filters(metas, user, catalog_id, context="search")
     is_custom_sort, sort_by, sort_order = get_catalog_sorting(user, catalog_id, "watching", url_filters=filters)
     if is_custom_sort and sort_by != "default":
         metas = sort_watchlist_items(metas, sort_by, sort_order, tracker_type="stremio", title_lang=resolve_title_lang(user))
@@ -31,7 +57,7 @@ async def _process_search_metas(raw_metas, user, catalog_id, filters):
 
 
 async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters, extras=""):
-    search_query = filters.get("search", "")
+    search_query = (filters.get("search") or "").strip()
     if not search_query:
         return await respond_with({"metas": []})
 
@@ -40,7 +66,7 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
     except (ValueError, TypeError):
         offset = 0
 
-    norm_search_query = search_query.strip().lower()
+    norm_search_query = search_query.lower()
     is_nsfw_search = bool(kitsu_login_enabled() and not (user.get("hide_nsfw", True) if user else True))
     search_cache_query = {"query": norm_search_query, "offset": offset, "nsfw": is_nsfw_search}
 
@@ -53,7 +79,13 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
         cached = cache_col.find_one(search_cache_query)
         if cached and cached.get("expires_at") > now:
             c_metas = cached.get("metas") or []
-            if c_metas and all(m.get("date_val") is not None and m.get("score") is not None and m.get("year") is not None for m in c_metas):
+            if c_metas and all(
+                m.get("date_val") is not None
+                and m.get("score") is not None
+                and m.get("year") is not None
+                and isinstance(m.get("genres"), list)
+                for m in c_metas
+            ):
                 processed_metas = await _process_search_metas(c_metas, user, catalog_id, filters)
                 formatted_metas = await format_catalog_metas_async(processed_metas, user, catalog_type, catalog_id)
                 return await respond_with(
@@ -68,15 +100,21 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
                     pass
                 cached = None
     except Exception as e:
-        logging.error("Failed to query kitsu_search_cache: %s", e)
+        logger.error("Failed to query kitsu_search_cache: %s", type(e).__name__)
         cached = None
 
     metas = []
 
     # 1. Primary Pass: Query Kitsu API directly for fast search results
     try:
-        url = "https://kitsu.io/api/edge/anime"
-        params = {"filter[text]": search_query, "page[limit]": 20, "page[offset]": offset}
+        url = f"{Config.KITSU_API_BASE}/anime"
+        params = {
+            "filter[text]": search_query,
+            "page[limit]": 20,
+            "page[offset]": offset,
+            "include": "categories",
+            "fields[categories]": "title",
+        }
         headers = {
             "Accept": "application/vnd.api+json",
             "Content-Type": "application/vnd.api+json",
@@ -91,7 +129,16 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
             resp = await client.get(url, params=params, headers=headers, timeout=10)
         if resp.status_code == 200:
 
-            data = resp.json().get("data", [])
+            payload = resp.json()
+            data = payload.get("data", [])
+            category_titles = {
+                str(inc["id"]): title
+                for inc in payload.get("included") or ()
+                if isinstance(inc, dict)
+                and inc.get("type") == "categories"
+                and inc.get("id") is not None
+                and isinstance((title := (inc.get("attributes") or {}).get("title")), str)
+            }
             for item in data:
                 attrs = item.get("attributes", {})
                 subtype = (attrs.get("subtype") or "tv").lower()
@@ -107,19 +154,12 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
                     "titles": titles
                 }
                 poster_img = attrs.get("posterImage") or {}
-                poster = (
-                    poster_img.get("large")
-                    or poster_img.get("medium")
-                    or poster_img.get("original")
-                    or ""
-                )
+                poster = stable_image(poster_img, "large", "medium", "original")
                 if poster:
                     poster = poster.split("?")[0]
                 cover_img = attrs.get("coverImage") or {}
                 cover = (
-                    cover_img.get("large")
-                    or cover_img.get("original")
-                    or cover_img.get("small")
+                    stable_image(cover_img, "large", "original", "small")
                     or None
                 )
                 synopsis = attrs.get("synopsis") or ""
@@ -152,20 +192,29 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
                         "title_obj": title_obj,
                         "poster": poster,
                         "background": cover,
+                        "_kitsu_banner": cover,
+                        "_kitsu_art_expired": not poster and is_expiring_url(str(poster_img.get("large") or poster_img.get("original") or "")),
                         "kitsu_id": str(item["id"]),
                         "description": synopsis[:200] + "..." if len(synopsis) > 200 else synopsis,
                         "ageRating": attrs.get("ageRating"),
                         "nsfw": attrs.get("nsfw"),
+                        "genres": _kitsu_item_genres(item, category_titles),
                         "score": score_val,
                         "year": year_val,
                         "date_val": date_val,
                         "release_date": start_date,
+                        "status": attrs.get("status"),
+                        "start_date": start_date,
                         "releaseInfo": str(year_val) if year_val else None,
                         "episodes": ep_count,
                     }
                 )
     except Exception as e:
-        logging.error("Kitsu search query failed: %s", e)
+        logger.error("Kitsu search query failed: %s", type(e).__name__)
+
+    from app.services.kitsu_art import fill_missing_posters
+
+    await fill_missing_posters(metas)
 
     # 2. Smart Fallback / Enrichment: If Kitsu returned few results (< 5) and search query is specific (>= 3 chars)
     if len(metas) < 5 and len(search_query.strip()) >= 3:
@@ -179,13 +228,13 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
                   idMal
                   format
                   status
+                  genres
+                  tags { name rank }
                   description
                   isAdult
                   averageScore
                   seasonYear
-                  startDate {
-                    year
-                  }
+                  startDate { year month day }
                   episodes
                   title {
                     romaji
@@ -285,7 +334,7 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
                                 if doc.get("anilist_id"):
                                     kitsu_map[f"al:{doc['anilist_id']}"] = str(k_id)
                     except Exception as ex:
-                        logging.error("Failed batch fribb lookup for search fallback: %s", ex)
+                        logger.error("Failed batch fribb lookup for search fallback: %s", type(ex).__name__)
 
                     # Fallback to id_cache for any unresolved
                     try:
@@ -298,7 +347,7 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
                                 if doc.get("anilist_id"):
                                     kitsu_map.setdefault(f"al:{doc['anilist_id']}", str(k_id))
                     except Exception as ex:
-                        logging.error("Failed batch id_cache lookup for search fallback: %s", ex)
+                        logger.error("Failed batch id_cache lookup for search fallback: %s", type(ex).__name__)
 
                 # Resolve up to 8 unmapped items via Kitsu mappings endpoint bounded by 2.5s budget
                 unmapped_search_items = []
@@ -335,7 +384,7 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
                                     if m_id:
                                         kitsu_map[f"mal:{m_id}"] = kid
                     except Exception as ex:
-                        logging.warning("Failed Kitsu mappings resolution for search fallback: %s", ex)
+                        logger.warning("Failed Kitsu mappings resolution for search fallback: %s", type(ex).__name__)
 
                 existing_ids = {m["id"] for m in metas}
                 fallback_metas = []
@@ -374,7 +423,7 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
                     item_type = "movie" if fmt in ["MOVIE"] else "series"
 
                     cover = m.get("coverImage", {}) or {}
-                    poster = cover.get("large") or cover.get("extraLarge") or cover.get("medium") or ""
+                    poster = best_cover(cover)
 
                     raw_desc = m.get("description") or ""
                     clean_desc = re.sub(r"<[^>]+>", "", raw_desc)
@@ -392,12 +441,16 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
                             "mal_id": mal_id,
                             "kitsu_id": kitsu_id,
                             "description": clean_desc,
+                            "status": m.get("status"),
+                            "start_date": anilist_start_date(m.get("startDate")),
+                            "genres": m.get("genres") or [],
+                            "tags": anilist_tags(m.get("tags")),
                             "ageRating": "R18" if m.get("isAdult") else None,
                             "nsfw": bool(m.get("isAdult")),
                             "score": round((m.get("averageScore") or 0) / 10.0, 1),
                             "year": (m.get("seasonYear") or (m.get("startDate") or {}).get("year") or 0),
-                            "date_val": ((m.get("startDate") or {}).get("year", 0) * 10000 + (m.get("startDate") or {}).get("month", 0) * 100 + (m.get("startDate") or {}).get("day", 0)) if (m.get("startDate") or {}).get("year") else ((m.get("seasonYear") or 0) * 10000),
-                            "release_date": f"{(m.get('startDate') or {}).get('year', 0):04d}-{(m.get('startDate') or {}).get('month', 0):02d}-{(m.get('startDate') or {}).get('day', 0):02d}" if (m.get("startDate") or {}).get("year") else (str(m.get("seasonYear")) if m.get("seasonYear") else ""),
+                            "date_val": ((m.get("startDate") or {}).get("year", 0) * 10000 + ((m.get("startDate") or {}).get("month") or 0) * 100 + ((m.get("startDate") or {}).get("day") or 0)) if (m.get("startDate") or {}).get("year") else ((m.get("seasonYear") or 0) * 10000),
+                            "release_date": f"{(m.get('startDate') or {}).get('year', 0):04d}-{((m.get('startDate') or {}).get('month') or 0):02d}-{((m.get('startDate') or {}).get('day') or 0):02d}" if (m.get("startDate") or {}).get("year") else (str(m.get("seasonYear")) if m.get("seasonYear") else ""),
                             "releaseInfo": str(m.get("seasonYear") or (m.get("startDate") or {}).get("year")) if (m.get("seasonYear") or (m.get("startDate") or {}).get("year")) else None,
                             "episodes": m.get("episodes") or 0,
                         }
@@ -407,7 +460,7 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
                 # Prepend exact search matches from AniList if Kitsu missed them
                 metas = fallback_metas + metas
         except Exception as e:
-            logging.error("AniList search fallback failed: %s", e)
+            logger.error("AniList search fallback failed: %s", type(e).__name__)
 
     # 3. Write non-empty results to search cache
     if metas:
@@ -426,10 +479,10 @@ async def handle_search_catalog(user, user_id, catalog_type, catalog_id, filters
                 upsert=True,
             )
         except Exception as e:
-            logging.error("Failed to write kitsu_search_cache: %s", e)
+            logger.error("Failed to write kitsu_search_cache: %s", type(e).__name__)
 
     elif cached:
-        logging.warning("Search returned 0 results, returning expired cache for query '%s'", search_query)
+        logger.warning("Search returned 0 results, returning expired cache for query '%s'", search_query)
         processed_metas = await _process_search_metas(cached["metas"], user, catalog_id, filters)
         formatted_metas = await format_catalog_metas_async(processed_metas, user, catalog_type, catalog_id)
         return await respond_with(

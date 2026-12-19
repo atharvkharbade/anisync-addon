@@ -1,15 +1,22 @@
-import logging
 import urllib.parse
 
+from app.lib.anilist_covers import best_cover, stable_image
+from app.lib.catalog_defaults import new_episode_badge_enabled
+from app.lib.log import get_logger
 from app.routes.catalog.formatting import (
+    POSTER_PATH_SEGMENT,
     get_anilist_title,
+    get_kitsu_title,
     get_mal_title,
     get_simkl_display_title,
 )
 from app.routes.catalog.sorting import extract_item_metadata_fields
+from app.routes.catalog.sorting.metadata import combined_kitsu_airing_media
 from config import Config
 
-from .airing import compute_comb_flags
+from .airing import combined_progress, compute_comb_flags
+
+logger = get_logger("catalog")
 
 
 def format_combined_page_metas(
@@ -24,12 +31,13 @@ def format_combined_page_metas(
     Transforms paged combined watchlist items into Stremio meta objects,
     resolving localized titles, poster artwork, episode badges, and metadata fields.
     """
-    metas = []
-    title_lang = user.get("title_language", "english")
-    sort_by_new_ep = user.get("sort_by_new_episodes", False)
-    enable_new_ep_badge = user.get("enable_new_episodes_badge", user.get("sort_by_new_episodes", True))
-
     from app.routes.catalog.formatting import prefetch_simkl_cache_titles
+    from app.routes.catalog.sorting.preferences import resolve_title_lang
+
+    metas = []
+    title_lang = resolve_title_lang(user)
+    sort_by_new_ep = user.get("sort_by_new_episodes", False)
+    enable_new_ep_badge = new_episode_badge_enabled(user)
 
     simkl_shows = [
         it["simkl_item"].get("show") or it["simkl_item"].get("anime") or it["simkl_item"]
@@ -37,6 +45,27 @@ def format_combined_page_metas(
         if it.get("simkl_item") and isinstance(it["simkl_item"], dict)
     ]
     prefetched_simkl_titles = prefetch_simkl_cache_titles(simkl_shows, title_lang)
+    prefetched_english_titles = {}
+    if title_lang == "english":
+        from app.lib.meta_providers import _schedule_bg
+        from app.services.english_titles import bg_warm_english_titles, read_english_titles_cache
+
+        k_ids = [
+            str(it.get("kitsu_id") or (it.get("kitsu_item") or {}).get("id") or "")
+            for it in paged_items
+            if isinstance(it, dict) and it.get("kitsu_item")
+        ]
+        k_ids = [kid for kid in k_ids if kid]
+        if k_ids:
+            cached_eng = read_english_titles_cache(k_ids)
+            prefetched_english_titles = {k: v for k, v in cached_eng.items() if v}
+            missing_eng = [kid for kid in dict.fromkeys(k_ids) if kid not in cached_eng]
+            if missing_eng:
+                try:
+                    warm_batch = missing_eng[:50]
+                    _schedule_bg(lambda: bg_warm_english_titles(warm_batch))
+                except (RuntimeError, Exception):
+                    pass
 
     for item in paged_items:
         try:
@@ -45,11 +74,14 @@ def format_combined_page_metas(
             is_movie = False
             total_eps = "?"
             progress = 0
+            kitsu_item = item.get("kitsu_item") or {}
+            kitsu_anime = kitsu_item.get("anime") or {}
+            kitsu_airing = combined_kitsu_airing_media(item, bulk_details)
 
             if item.get("anilist_item"):
                 al_media = item["anilist_item"]["media"]
                 name = get_anilist_title(al_media.get("title"), title_lang)
-                poster = (al_media.get("coverImage") or {}).get("large") or ""
+                poster = best_cover(al_media.get("coverImage"))
                 is_movie = al_media.get("format") == "MOVIE"
                 total_eps = al_media.get("episodes") or total_eps
                 progress = item["anilist_item"].get("progress", 0)
@@ -99,6 +131,23 @@ def format_combined_page_metas(
                         or 0
                     )
 
+            if kitsu_item:
+                if name == "Unknown" or not name:
+                    item_kitsu_id = item.get("kitsu_id") or kitsu_item.get("id")
+                    name = get_kitsu_title(
+                        kitsu_anime,
+                        title_lang,
+                        kitsu_id=item_kitsu_id,
+                        english_titles=prefetched_english_titles,
+                    )
+                if not poster:
+                    posters = kitsu_anime.get("posterImage") or {}
+                    poster = stable_image(posters, "large", "original", "medium", "small")
+                is_movie = is_movie or str(kitsu_anime.get("subtype") or "").lower() == "movie"
+                if total_eps == "?":
+                    total_eps = kitsu_anime.get("episodeCount") or kitsu_airing.get("episodes") or total_eps
+                progress = combined_progress(item)
+
             is_new_ep = False
             if comb_status in ["watching", "plan_to_watch"]:
                 is_new_ep, _, _ = compute_comb_flags(
@@ -109,14 +158,16 @@ def format_combined_page_metas(
                 )
 
             if not is_movie:
-                al_media_bulk = bulk_details.get(item.get("mal_id")) or bulk_details.get(item.get("anilist_id")) or {}
+                al_media_bulk = kitsu_airing if kitsu_item else (
+                    bulk_details.get(item.get("mal_id")) or bulk_details.get(item.get("anilist_id")) or {}
+                )
                 if isinstance(al_media_bulk, dict) and al_media_bulk.get("format") == "MOVIE":
                     is_movie = True
                 elif total_eps == 1:
                     is_movie = True
 
             if is_new_ep and enable_new_ep_badge and poster:
-                badge_id = item.get("mal_id") or item.get("anilist_id") or item.get("simkl_id") or "new"
+                badge_id = item.get("mal_id") or item.get("anilist_id") or item.get("simkl_id") or item.get("kitsu_id") or "new"
 
                 # Identify all trackers that have this anime in the user's watchlist
                 matched_trackers = []
@@ -126,6 +177,8 @@ def format_combined_page_metas(
                     matched_trackers.append("anilist")
                 if item.get("simkl_item"):
                     matched_trackers.append("simkl")
+                if kitsu_item:
+                    matched_trackers.append("kitsu")
 
                 # Fallback if specific item dicts were not retained
                 if not matched_trackers:
@@ -140,13 +193,13 @@ def format_combined_page_metas(
                 encoded_url = urllib.parse.quote_plus(poster)
                 badge_style = user.get("badge_style", "modern")
                 badge_type = "movie" if is_movie else "episode"
-                poster = f"{Config.PROTOCOL}://{Config.REDIRECT_URL}/{user_id}/poster/comb_{badge_id}_c_22.jpg?url={encoded_url}&badge=new&badge_type={badge_type}&tracker={badge_tracker}&style={badge_style}&v=hd_poster_v2"
+                poster = f"{Config.PROTOCOL}://{Config.REDIRECT_URL}/{POSTER_PATH_SEGMENT}/poster/comb_{badge_id}_c_22.jpg?url={encoded_url}&badge=new&badge_type={badge_type}&tracker={badge_tracker}&style={badge_style}&v=hd_poster_v3"
 
             mal_id = item.get("mal_id")
             anilist_id = item.get("anilist_id")
             simkl_id = item.get("simkl_id")
-            kitsu_id = None
-            if mal_id:
+            kitsu_id = item.get("kitsu_id")
+            if not kitsu_id and mal_id:
                 kitsu_id = kitsu_mappings.get(f"mal:{mal_id}")
             if not kitsu_id and anilist_id:
                 kitsu_id = kitsu_mappings.get(f"anilist:{anilist_id}")
@@ -175,6 +228,8 @@ def format_combined_page_metas(
             if item.get("anilist_item"):
                 al_media = (item["anilist_item"].get("media") or {}) if isinstance(item["anilist_item"], dict) else {}
                 al_banner = al_media.get("bannerImage")
+            elif kitsu_item:
+                al_banner = kitsu_airing.get("bannerImage")
             elif item.get("mal_id") and bulk_details:
                 al_banner = (bulk_details.get(item["mal_id"]) or {}).get("bannerImage")
             elif item.get("anilist_id") and bulk_details:
@@ -204,7 +259,7 @@ def format_combined_page_metas(
                 }
             )
         except Exception as item_err:
-            logging.warning("Skipping malformed combined item in status %s: %s", comb_status, item_err)
+            logger.warning("Skipping malformed combined item in status %s: %s", comb_status, type(item_err).__name__)
             continue
 
     return metas

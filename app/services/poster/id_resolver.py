@@ -1,9 +1,12 @@
 import asyncio
-import logging
 from datetime import datetime, timedelta
 
+from app.lib.log import get_logger
 from app.services.db import cache_ids, db, id_cache_collection
 from app.services.http import get_client
+from config import Config
+
+logger = get_logger("idmap")
 
 
 def resolve_media_ids(
@@ -59,7 +62,7 @@ def resolve_media_ids(
                 if isinstance(tvdb_id, list):
                     tvdb_id = tvdb_id[0] if tvdb_id else None
         except Exception as e:
-            logging.error("Failed to query id_cache for poster resolution: %s", e)
+            logger.error("Failed to query id_cache for poster resolution: %s", type(e).__name__)
 
     # 2. Check fribb_mappings next (offline database with 15k+ entries)
     if not (imdb_id or tmdb_id or tvdb_id):
@@ -108,7 +111,7 @@ def resolve_media_ids(
                             tvdb_id=tvdb_id,
                         )
             except Exception as e:
-                logging.error("Failed to query fribb_mappings for poster resolution: %s", e)
+                logger.error("Failed to query fribb_mappings for poster resolution: %s", type(e).__name__)
 
     if resolved_ids is not None:
         if imdb_id:
@@ -148,7 +151,7 @@ async def background_resolve_external_ids(
             if last_attempt and (datetime.utcnow() - last_attempt) < timedelta(days=1):
                 return  # Throttling repeated requests for unmappable IDs
     except Exception as e:
-        logging.error("Failed to query id_cache in background: %s", e)
+        logger.error("Failed to query id_cache in background: %s", type(e).__name__)
 
     k_id = str(kitsu_id) if kitsu_id else ""
     m_id = str(mal_id) if mal_id else ""
@@ -172,7 +175,7 @@ async def background_resolve_external_ids(
                 m_id = str(m_id_res) if m_id_res else ""
                 a_id = str(a_id_res) if a_id_res else ""
             except Exception as e:
-                logging.warning("Failed to resolve kitsu_id=%s to mal/anilist in background: %s", k_id, e)
+                logger.warning("Failed to resolve kitsu_id=%s to mal/anilist in background: %s", k_id, type(e).__name__)
 
     # 2. Conversely, try resolving mal_id/anilist_id to kitsu_id to facilitate relationships tracing if needed
     if m_id and not k_id:
@@ -218,13 +221,13 @@ async def background_resolve_external_ids(
                 tmdb_id = str(mappings.get("themoviedb_id") or "")
                 tvdb_id = str(mappings.get("thetvdb_id") or "")
         except Exception as e:
-            logging.warning("Failed to background resolve external IDs from ani.zip: %s", e)
+            logger.warning("Failed to background resolve external IDs from ani.zip: %s", type(e).__name__)
 
     # 4. Trace relationships on Kitsu if we still lack external ID mappings
     if not (imdb_id or tmdb_id or tvdb_id) and k_id:
         try:
             client = get_client()
-            kitsu_url = f"https://kitsu.io/api/edge/anime/{k_id}/media-relationships?include=destination"
+            kitsu_url = f"{Config.KITSU_API_BASE}/anime/{k_id}/media-relationships?include=destination"
             kitsu_resp = await client.get(kitsu_url, timeout=8)
             if kitsu_resp.status_code == 200:
                 rel_data = kitsu_resp.json()
@@ -252,7 +255,7 @@ async def background_resolve_external_ids(
                         imdb_id = doc.get("imdb_id") or ""
                         tmdb_id = doc.get("tmdb_id") or ""
                         tvdb_id = doc.get("tvdb_id") or ""
-                        logging.info(
+                        logger.info(
                             "Resolved external IDs for kitsu=%s via related kitsu=%s: imdb=%s tmdb=%s tvdb=%s",
                             k_id,
                             dest_id,
@@ -262,7 +265,7 @@ async def background_resolve_external_ids(
                         )
                         break
         except Exception as ex:
-            logging.warning("Failed to resolve via Kitsu relationships for kitsu=%s: %s", k_id, ex)
+            logger.warning("Failed to resolve via Kitsu relationships for kitsu=%s: %s", k_id, type(ex).__name__)
 
     # 5. Cache the resolved/mapped IDs
     if k_id:
@@ -278,7 +281,7 @@ async def background_resolve_external_ids(
             id_cache_collection.update_one({"kitsu_id": int(k_id)}, {"$set": {"last_attempt": datetime.utcnow()}})
         except Exception:
             pass
-        logging.info("Cached external IDs for kitsu=%s: imdb=%s tmdb=%s tvdb=%s", k_id, imdb_id, tmdb_id, tvdb_id)
+        logger.info("Cached external IDs for kitsu=%s: imdb=%s tmdb=%s tvdb=%s", k_id, imdb_id, tmdb_id, tvdb_id)
 
 
 def trigger_background_resolution(

@@ -1,6 +1,9 @@
 import datetime
 import time
 
+from app.routes.catalog.formatting import parse_iso_timestamp
+from app.routes.catalog.sorting.metadata import combined_kitsu_airing_media
+
 
 def filter_airing_candidates(combined_items: list[dict]) -> tuple[list[str], list[str]]:
     """
@@ -14,6 +17,12 @@ def filter_airing_candidates(combined_items: list[dict]) -> tuple[list[str], lis
         mal_id = item.get("mal_id")
         al_id = item.get("anilist_id")
         if not mal_id and not al_id:
+            continue
+        if item.get("kitsu_item") and not item.get("anilist_item"):
+            if al_id:
+                airing_al_ids.append(al_id)
+            elif mal_id:
+                airing_mal_ids.append(mal_id)
             continue
 
         is_candidate = False
@@ -42,6 +51,25 @@ def filter_airing_candidates(combined_items: list[dict]) -> tuple[list[str], lis
     return airing_mal_ids, airing_al_ids
 
 
+def combined_progress(item: dict) -> int:
+    progress = (item.get("kitsu_item") or {}).get("progress", 0)
+    if item.get("mal_item"):
+        mal_node = (item["mal_item"].get("node") or {}) if isinstance(item["mal_item"], dict) else {}
+        progress = max(progress, (mal_node.get("my_list_status") or {}).get("num_episodes_watched", 0) or 0)
+    if item.get("anilist_item"):
+        progress = max(progress, item["anilist_item"].get("progress", 0) or 0)
+    if item.get("simkl_item"):
+        s_item = item["simkl_item"]
+        simkl_progress = (
+            s_item.get("watched_episodes_count")
+            or s_item.get("episodes_watched")
+            or s_item.get("progress")
+            or 0
+        )
+        progress = max(progress, simkl_progress)
+    return progress
+
+
 def compute_comb_flags(
     item: dict,
     bulk_details: dict = None,
@@ -63,6 +91,9 @@ def compute_comb_flags(
     if not isinstance(item, dict):
         return is_new_ep, latest_aired_at, next_airing_at
 
+    kitsu_item = item.get("kitsu_item") or {}
+    kitsu_anime = kitsu_item.get("anime") or {}
+    kitsu_airing = combined_kitsu_airing_media(item, bulk_details)
     # Check status/airing state first
     is_airing = False
     al_media = {}
@@ -74,7 +105,7 @@ def compute_comb_flags(
         mal_node = (item["mal_item"].get("node") or {}) if isinstance(item["mal_item"], dict) else {}
         mal_status_str = mal_node.get("status", "")
         is_airing = mal_status_str in ["currently_airing", "not_yet_aired"]
-        if item.get("mal_id") and bulk_details:
+        if not kitsu_item and item.get("mal_id") and bulk_details:
             al_media = bulk_details.get(item["mal_id"]) or {}
     elif item.get("simkl_item"):
         s_item = item["simkl_item"]
@@ -82,33 +113,21 @@ def compute_comb_flags(
         if not isinstance(show_obj, dict):
             show_obj = {}
         simkl_status_str = show_obj.get("status", "")
-        if item.get("mal_id") and bulk_details:
+        if not kitsu_item and item.get("mal_id") and bulk_details:
             al_media = bulk_details.get(item["mal_id"]) or {}
         if al_media:
             al_status_str = al_media.get("status", "")
             is_airing = al_status_str in ["RELEASING", "NOT_YET_RELEASED"]
         else:
             is_airing = simkl_status_str in ["airing", "currently airing"]
+    if kitsu_airing and not al_media.get("status"):
+        al_media = {**kitsu_airing, **{key: value for key, value in al_media.items() if value}}
+        is_airing = al_media.get("status") in ("RELEASING", "NOT_YET_RELEASED")
 
-    # Extract progress
-    progress = 0
-    if item.get("mal_item"):
-        mal_node = (item["mal_item"].get("node") or {}) if isinstance(item["mal_item"], dict) else {}
-        progress = max(progress, (mal_node.get("my_list_status") or {}).get("num_episodes_watched", 0) or 0)
-    if item.get("anilist_item"):
-        progress = max(progress, item["anilist_item"].get("progress", 0) or 0)
-    if item.get("simkl_item"):
-        s_item = item["simkl_item"]
-        simkl_progress = (
-            s_item.get("watched_episodes_count")
-            or s_item.get("episodes_watched")
-            or s_item.get("progress")
-            or 0
-        )
-        progress = max(progress, simkl_progress)
+    progress = combined_progress(item)
 
     # Extract total episodes
-    total = 0
+    total = kitsu_anime.get("episodeCount", 0)
     if item.get("mal_item"):
         mal_node = (item["mal_item"].get("node") or {}) if isinstance(item["mal_item"], dict) else {}
         total = max(total, mal_node.get("num_episodes", 0) or 0)
@@ -133,13 +152,17 @@ def compute_comb_flags(
         if next_ep and isinstance(next_ep, dict):
             next_ep_num = next_ep.get("episode")
             next_ep_airing_at = next_ep.get("airingAt")
-    elif item.get("mal_id"):
+    elif item.get("mal_id") and not kitsu_item:
         if not al_media and bulk_details:
             al_media = bulk_details.get(item["mal_id"]) or {}
         next_ep = al_media.get("nextAiringEpisode") if isinstance(al_media, dict) else None
         if next_ep and isinstance(next_ep, dict):
             next_ep_num = next_ep.get("episode")
             next_ep_airing_at = next_ep.get("airingAt")
+    if not next_ep_airing_at and kitsu_airing:
+        next_ep = kitsu_airing.get("nextAiringEpisode") or {}
+        next_ep_num = next_ep.get("episode")
+        next_ep_airing_at = next_ep.get("airingAt")
 
     latest_aired_num = 0
     if next_ep_num and next_ep_airing_at:
@@ -189,7 +212,8 @@ def compute_comb_flags(
 
     # Detect newly released movie (release date in startDate / start_date)
     al_format = al_media.get("format") if isinstance(al_media, dict) else ""
-    is_movie = (al_format == "MOVIE") or (total == 1)
+    kitsu_movie = str(kitsu_anime.get("subtype") or "").lower() == "movie"
+    is_movie = (al_format == "MOVIE") or (total == 1) or kitsu_movie
     if not is_movie and item.get("mal_item"):
         mal_node = (item["mal_item"].get("node") or {}) if isinstance(item["mal_item"], dict) else {}
         if (mal_node.get("media_type") or "").lower() == "movie" or mal_node.get("num_episodes") == 1:
@@ -261,6 +285,13 @@ def compute_comb_flags(
                             latest_aired_at = rel_ts
                 except Exception:
                     pass
+
+        if not recently_finished and kitsu_movie:
+            release = parse_iso_timestamp(kitsu_anime.get("startDate"))
+            if release and 0 <= current_time - release <= 604800 + 86400:
+                recently_finished = True
+                latest_aired_num = 1
+                latest_aired_at = release
 
     if (
         (is_airing or recently_finished)
