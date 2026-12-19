@@ -89,6 +89,8 @@ Discover new anime right on your home screen based on what you enjoy:
 * **AI-boosted (DeepSeek & Google Gemini)**: Optionally add your own DeepSeek or Gemini API key to let AI design and name your themed rows.
 * **Rows that follow your taste**: *Top Picks for You*, *Because you watched…* rows that rotate daily, and up to three themed rows (one genre plus one tag you enjoy).
 
+Want the details? [How recommendations work](docs/RECOMMENDATIONS.md) explains where each row's titles come from, when rows change, and what happens when a source is down.
+
 ![Top Picks and Inspired by your Favorites rows](docs/images/Anime_Recommendations.png)
 
 <p align="center"><b>"Because you watched…" rows</b></p>
