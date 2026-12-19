@@ -45,7 +45,7 @@ from app.routes.catalog.watchlist import (
     handle_mal_catalog,
     handle_simkl_catalog,
 )
-from app.routes.install_access import NOTICE_CATALOG, notice_metas, resolve_install
+from app.routes.install_access import DOMAIN_NOTICE_ID, NOTICE_CATALOG, domain_notice_due, notice_metas, resolve_install
 from app.routes.utils import is_valid_user_id, rate_limit, respond_with
 
 # CRITICAL: Expose get_user and store_user for mock patches in tests (e.g. test_dubbed_catalogs)
@@ -119,14 +119,27 @@ async def handle_catalog(user_id: str, catalog_type: str, catalog_id: str, extra
 
 
 _NOTICE_ROWS: dict[str, tuple[float, dict[str, bool]]] = {}
-NOTICE_ROW_COUNT = 2
+NOTICE_ROW_COUNT = 1
+# Rows that 1.5.3 offered. Old installs keep their install-day catalog list, so a row added in
+# 2.0 (favourites, new sources, recommendation slots) never loads there and can't carry the notice.
+V153_CATALOG_IDS = frozenset({
+    "mal_watching", "mal_plan_to_watch", "mal_completed", "mal_on_hold", "mal_dropped",
+    "anilist_watching", "anilist_planning", "anilist_completed", "anilist_paused", "anilist_dropped",
+    "anilist_repeating",
+    "simkl_watching", "simkl_plantowatch", "simkl_completed", "simkl_hold", "simkl_dropped",
+    "comb_watching", "comb_plan_to_watch", "comb_completed", "comb_paused_on_hold", "comb_dropped",
+    "anisync_rec", "anisync_loved", "anisync_liked",
+    "anisync_spotlight", "anisync_schedule", "anisync_seasonal", "anisync_trending",
+    "anisync_top_airing", "anisync_highest_rated", "anisync_most_popular",
+})
 
 
 def _notice_rows(user: dict) -> dict[str, bool]:
-    """The user's first two rows (catalog id -> landscape?), from their saved order.
+    """The user's top row that an old install also has (catalog id -> landscape?).
 
-    Most people never reorder after installing, so these are almost always the top rows
-    in the app too. Cached briefly: a Home screen loads every row at once.
+    Most people never reorder after installing, so this is almost always the top row in the
+    app too. Only rows that 1.5.3 offered count. Cached briefly: a Home screen loads every
+    row at once.
     """
     import time
 
@@ -141,6 +154,8 @@ def _notice_rows(user: dict) -> dict[str, bool]:
     for catalog in filter_user_catalogs(user):
         if catalog.get("id") in ("anisync_search", *SHOW_PAGE_CATALOG_IDS):
             continue
+        if catalog.get("id") not in V153_CATALOG_IDS:
+            continue
         if any(extra.get("isRequired") for extra in catalog.get("extra") or [] if isinstance(extra, dict)):
             continue
         rows.setdefault(catalog["id"], catalog.get("posterShape") == "landscape")
@@ -153,7 +168,7 @@ def _notice_rows(user: dict) -> dict[str, bool]:
 
 
 async def _with_notices(response, access, catalog_id: str, extras: str):
-    """Put the notice poster first in the first page of the user's top two rows.
+    """Put the notice poster first in the first page of the user's top row.
 
     Stremio keeps the catalog list from install day, so an old install never sees a new notice
     row. Its existing rows still load from here, so the notice goes in front of them. A cut-off
@@ -179,6 +194,16 @@ async def _with_notices(response, access, catalog_id: str, extras: str):
     if not isinstance(body, dict) or not isinstance(body.get("metas"), list):
         return response
     notices = notice_metas(access, landscape=landscape)
+    if access.old_domain and not access.notice_only:
+        try:
+            due = domain_notice_due(str(access.user.get("uid") or ""))
+        except Exception as error:
+            logger.warning("Could not check domain notice views: %s", type(error).__name__)
+            due = True
+        if not due:
+            notices = [meta for meta in notices if meta.get("id") != DOMAIN_NOTICE_ID]
+    if not notices:
+        return response
     shown = {meta.get("id") for meta in notices}
     body["metas"] = [*notices, *(meta for meta in body["metas"] if meta.get("id") not in shown)]
     updated = await respond_with(body)

@@ -25,21 +25,32 @@ INSTALL_DELIVERY_LABELS = {
     "failed": "Update failed. Reinstall with the new link.",
 }
 
-REINSTALL_SUMMARY = "Action needed: your AniSync addon is outdated. Reinstall it from the configuration page."
+REINSTALL_SUMMARY = (
+    "Action needed: your AniSync addon is outdated and will stop working {when}. "
+    "Reinstall it from the configuration page."
+)
 REINSTALL_TITLE = "Reinstall AniSync"
 REINSTALL_CUTOFF_SUMMARY = "Your AniSync addon has stopped working. Reinstall it from the configuration page."
 _REINSTALL_AFTER = (
     "Open the configuration page and install AniSync again. Your configuration and trackers stay the same.\n\n"
     "This notice disappears as soon as you reinstall. If the old AniSync is still listed in your addons, remove it."
 )
-REINSTALL_DETAIL = "Your current addon is outdated and will stop working soon. " + _REINSTALL_AFTER
+REINSTALL_DETAIL = "Your current addon is outdated and will stop working {when}. " + _REINSTALL_AFTER
 REINSTALL_CUTOFF_DETAIL = "Your current addon has stopped working. " + _REINSTALL_AFTER
 REINSTALL_SETTINGS = "Configure AniSync"
-DOMAIN_TITLE = "AniSync has moved"
-DOMAIN_SUMMARY = "AniSync has moved to {host}. Reinstall it from the new site."
+DOMAIN_TITLE = "AniSync 2.0 is here"
+DOMAIN_SUMMARY = "AniSync 2.0 is here. Reinstall from {host} to get the new features."
 DOMAIN_DETAIL = (
-    "AniSync has moved to {host}. Open the configuration page and install AniSync from the new site. "
+    "AniSync 2.0 is here, at its new home {host}. Reinstall from there to get the new features: "
+    "a watched threshold, Kitsu tracking, new recommendation rows and catalog sources, and better show pages. "
     "Your configuration and trackers stay the same.\n\n"
     "This notice disappears as soon as you install from {host}. If the old AniSync is still listed in your addons, remove it."
 )
 REINSTALL_CATEGORY = "AniSync"
+
+
+def stop_working_when(cutoff) -> str:
+    """'on 30 January 2027' once a cut-off date is set, else 'soon'."""
+    if not cutoff:
+        return "soon"
+    return f"on {cutoff.day} {cutoff.strftime('%B %Y')}"

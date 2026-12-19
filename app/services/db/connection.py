@@ -82,6 +82,7 @@ def init_indexes():
         db.get_collection("kitsu_login_limits").create_index("expires_at", expireAfterSeconds=0)
         db.get_collection("legacy_uid_observations").create_index("expires_at", expireAfterSeconds=0)
         db.get_collection("legacy_uid_observations").create_index("day")
+        db.get_collection("domain_notice_views").create_index("expires_at", expireAfterSeconds=0)
         db.get_collection("users").create_index("legacy_uid_migration.stremio.due_at", sparse=True)
         db.get_collection("tracker_signin_attempts").create_index("expires_at", expireAfterSeconds=0)
         db.get_collection("tracker_signin_attempts").create_index("target_uid")

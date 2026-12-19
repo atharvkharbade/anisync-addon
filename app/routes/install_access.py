@@ -17,6 +17,7 @@ from app.lib.notices import (
     REINSTALL_SETTINGS,
     REINSTALL_SUMMARY,
     REINSTALL_TITLE,
+    stop_working_when,
 )
 from app.services.db.account_cleanup import RETIRED_LEGACY_INSTALL_KEYS
 from app.services.db.connection import db
@@ -33,8 +34,14 @@ NOTICE_PREFIX = "anisync:notice:"
 NOTICE_ID_PREFIX = "kitsu:anisync-notice-"
 _OLD_NOTICE_IDS = {"anisync:notice:reinstall": NOTICE_ID, "anisync:notice:domain": DOMAIN_NOTICE_ID}
 NOTICE_CATALOG = {"type": "series", "id": "anisync_reinstall", "name": REINSTALL_TITLE}
-POSTER_VERSION = "3"
+POSTER_VERSION = "4"
 LEGACY_OBSERVATIONS = "legacy_uid_observations"
+DOMAIN_NOTICE_VIEWS = "domain_notice_views"
+# The old-domain install keeps working, so the move is offered, not forced: the poster shows
+# for this many Home screen opens. Opens closer together than DOMAIN_NOTICE_OPEN_GAP count once,
+# because one visit to Home loads (and reloads) a row several times.
+DOMAIN_NOTICE_OPENS = 10
+DOMAIN_NOTICE_OPEN_GAP = timedelta(minutes=30)
 
 
 @dataclass(frozen=True)
@@ -81,6 +88,34 @@ def _observe_legacy_uid(uid: str, now: datetime) -> None:
         user_id_var.reset(log_scope)
 
 
+def domain_notice_due(uid: str, now: datetime | None = None) -> bool:
+    """Count a Home screen open for the old-domain poster and say whether it still shows."""
+    now = now or datetime.now(UTC)
+    try:
+        views = db.get_collection(DOMAIN_NOTICE_VIEWS)
+        doc = views.find_one({"_id": uid}) or {}
+        last = doc.get("last_open")
+        if last is not None and last.tzinfo is None:
+            last = last.replace(tzinfo=UTC)
+        same_open = last is not None and now - last < DOMAIN_NOTICE_OPEN_GAP
+        opens = int(doc.get("opens") or 0)
+        if same_open:
+            return opens <= DOMAIN_NOTICE_OPENS
+        if opens >= DOMAIN_NOTICE_OPENS:
+            return False
+        views.update_one(
+            {"_id": uid},
+            {"$inc": {"opens": 1}, "$set": {"last_open": now, "expires_at": now + timedelta(days=180)}},
+            upsert=True,
+        )
+        return True
+    except DuplicateKeyError:
+        return True
+    except Exception as error:
+        logger.warning("Could not count domain notice views: %s", type(error).__name__)
+        return True
+
+
 def resolve_install(key: str) -> InstallAccess | None:
     user, lookup = lookup_user_key(key)
     if not user:
@@ -116,7 +151,8 @@ def _poster(name: str, landscape: bool) -> dict:
 
 def reinstall_meta(*, notice_only: bool, landscape: bool = False) -> dict:
     _, configure = _site()
-    detail = REINSTALL_CUTOFF_DETAIL if notice_only else REINSTALL_DETAIL
+    when = stop_working_when(Config.LEGACY_UID_CUTOFF)
+    detail = REINSTALL_CUTOFF_DETAIL if notice_only else REINSTALL_DETAIL.format(when=when)
     return {
         "id": NOTICE_ID, "type": NOTICE_CATALOG["type"], "name": REINSTALL_TITLE,
         **_poster("reinstall", landscape),
@@ -166,7 +202,8 @@ def add_notices(manifest: dict, access: InstallAccess) -> dict:
     if not access.has_notice:
         return manifest
     if access.legacy:
-        summary = REINSTALL_CUTOFF_SUMMARY if access.notice_only else REINSTALL_SUMMARY
+        when = stop_working_when(Config.LEGACY_UID_CUTOFF)
+        summary = REINSTALL_CUTOFF_SUMMARY if access.notice_only else REINSTALL_SUMMARY.format(when=when)
     else:
         summary = DOMAIN_SUMMARY.format(host=Config.REDIRECT_URL)
     if access.notice_only:
