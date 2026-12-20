@@ -227,6 +227,9 @@ async def resolve_user_status(
             al_uid = user.get("anilist_id")
             if not al_uid:
                 return None, False
+            # Check again: another request may have hit a 429 while MAL had its head start.
+            if _anilist_paused(user, canonical_uid):
+                return None, True
             if _hit_limit(_anilist_lookup_times, canonical_uid, _ANILIST_RATE_LIMIT):
                 return None, True
             query = """
@@ -359,7 +362,7 @@ async def resolve_user_status(
         from app.services.db.watchlist import save_kitsu_anime_status
 
         if not save_kitsu_anime_status(user, kitsu_id, chosen["_raw_entry"]):
-            return None, None, any_failed
+            return None, None, any_failed or al_paused
     else:
         db_service.save_user_anime_meta_status(
             canonical_uid,
