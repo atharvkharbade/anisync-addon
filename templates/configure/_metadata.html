@@ -6,9 +6,7 @@
         {% set is_guest_user = user.get('is_guest', false) %}
         {{ preference_switch('catalog_only', 'Catalog only', ('Only adds catalogs.' if is_guest_user else 'Only adds catalogs and syncing.') ~ ' Show pages come from your other metadata addon, such as AIOMetadata.', catalog_only_on) }}
         <div class="as-note as-note--warn as-catalog-only-warning" id="catalog_only_warning" role="status"{% if not catalog_only_on %} hidden{% endif %}>
-            <p class="mb-1">Show pages and episodes come from your other metadata addon. AniSync’s show-page settings won’t apply. Catalog posters, badges and title language still work.</p>
-            <p class="mb-1">{% if not is_guest_user %}Syncing requires compatible anime episode IDs. Episodes using IMDb IDs won’t sync. {% endif %}Some titles may not open if your other addon doesn’t support their IDs.</p>
-            <p class="mb-0">Reinstall AniSync after changing this setting.</p>
+            <p class="mb-0">Show-page settings won’t apply.{% if not is_guest_user %} IMDb-ID episodes won’t sync.{% endif %}</p>
         </div>
         <p class="as-row-help as-catalog-only-note" data-catalog-only-note{% if not catalog_only_on %} hidden{% endif %}>Not used in Catalog only mode.</p>
         <div class="as-catalog-only-dim{% if catalog_only_on %} is-dimmed{% endif %}" data-catalog-only-dim{% if catalog_only_on %} inert{% endif %}>
