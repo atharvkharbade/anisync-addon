@@ -396,8 +396,10 @@ async def _install_once(key: str, grant: dict, uid: str, user: dict) -> str:
     else:
         # Just above the first addon that would take over AniSync's shows (else last), so the
         # app shows AniSync's seasons and episodes and the user's other rows keep their order.
+        # Catalog only serves no shows, so it goes last and leaves the user's rows where they are.
         from app.services.addon_order import stremio_install_index
-        latest.insert(stremio_install_index(latest), {"transportUrl": destination, "manifest": desired})
+        position = len(latest) if user.get("catalog_only") else stremio_install_index(latest)
+        latest.insert(position, {"transportUrl": destination, "manifest": desired})
         outcome = "installed"
         await stremio.addon_collection_set(key, latest)
     grants("stremio").update_one(

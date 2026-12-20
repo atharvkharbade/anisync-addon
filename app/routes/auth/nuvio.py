@@ -10,7 +10,7 @@ from app.lib.addon_url import manifest_url, owns_manifest_url
 from app.lib.log import get_logger
 from app.services import nuvio_user_auth
 from app.services.nuvio_catalog_push import reinstall as _reinstall, remember_names
-from app.services.addon_order import nuvio_make_room_at_top
+from app.services.addon_order import nuvio_install_position
 from app.services.db.playback_grants import (
     LinkConflict,
     account_lock,
@@ -156,7 +156,7 @@ def _installed(rows: list[dict], user: dict) -> bool:
     return any(owns_manifest_url(row.get("url"), user) for row in rows)
 
 
-async def _install(token: str, grant: dict, user: dict, confirmation: str):
+async def _install(token: str, grant: dict, user: dict, confirmation: str, above: str = "", last: bool = False):
     account_id = grant["account_id"]
     profiles = await nuvio.profiles(token, account_id)
     profile = nuvio_user_auth.linked_profile(profiles, grant)
@@ -193,8 +193,13 @@ async def _install(token: str, grant: dict, user: dict, confirmation: str):
                     if outcome != "reinstalled":
                         return response(ok=False, result=outcome, profile=profile.name)
                 else:
-                    # First in the list, so no addon above it replaces AniSync's details.
-                    position = await nuvio_make_room_at_top(token, rows)
+                    if user.get("catalog_only"):
+                        # Catalog only serves no details, so it goes last and the user's rows keep their places.
+                        position = max((row["sort_order"] for row in rows), default=-1) + 1
+                    else:
+                        # Just above the addon that would replace AniSync's details, last when none does,
+                        # first when the browser couldn't tell.
+                        position = await nuvio_install_position(token, rows, above_url=above, last=last)
                     try:
                         await nuvio.insert_addon(token, account_id, profile.index, manifest_url(user), position)
                     except nuvio.InvalidSession:
@@ -223,10 +228,12 @@ async def install_nuvio():
         if not limit_attempt("nuvio-install"):
             return response(429)
         confirmation = field(data, "confirmation", 128, required=False)
+        above = field(data, "above", 2048, required=False)
+        last = data.get("last") is True
         user = exact_user(uid)
         grant = grants(PROVIDER).find_one({"_id": uid})
         if not user or not grant or grant.get("expired"):
             return response(409)
-        return await nuvio_user_auth.with_access(grant, lambda token: _install(token, grant, user, confirmation))
+        return await nuvio_user_auth.with_access(grant, lambda token: _install(token, grant, user, confirmation, above, last))
     except Exception as error:
         return connect_error(error)

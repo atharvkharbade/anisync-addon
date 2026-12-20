@@ -6450,3 +6450,7 @@ body .as-addon-order-dialog-head .btn-close {
 .as-last-sync-what { display: flex; min-width: 0; color: var(--as-fg, inherit); }
 .as-last-sync-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
 .as-last-sync-ep { flex: 0 0 auto; white-space: pre; }
+
+/* Catalog only: settings for AniSync's own show pages stay saved but are greyed out. */
+.as-catalog-only-note { margin: 0 0 0.5rem; }
+.as-catalog-only-dim.is-dimmed { opacity: 0.45; pointer-events: none; user-select: none; }

@@ -282,6 +282,10 @@
         const hideNsfwVal = document.getElementById('hide_nsfw_val');
         if (hideNsfw && hideNsfwVal) hideNsfwVal.value = hideNsfw.checked ? 'true' : 'false';
 
+        const catalogOnly = document.getElementById('catalog_only');
+        const catalogOnlyVal = document.getElementById('catalog_only_val');
+        if (catalogOnly && catalogOnlyVal) catalogOnlyVal.value = catalogOnly.checked ? 'true' : 'false';
+
         const showWatched = document.getElementById('show_watched_tags');
         const showWatchedVal = document.getElementById('show_watched_tags_val');
         if (showWatched && showWatchedVal) showWatchedVal.value = showWatched.checked ? 'true' : 'false';

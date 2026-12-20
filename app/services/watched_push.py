@@ -17,7 +17,7 @@ from app.services.db.watched_push_state import (
     read_state,
 )
 from app.services.db.write_leases import claim_write_lease, release_write_lease, renew_write_lease
-from app.services.episode_skip import skip_options
+from app.services.episode_skip import effective_skip_options
 from app.services.recommendations.history import _date, _id, fetch_tracker_shows
 from app.services.watched_titles import MAX_EPISODES, PushResult, pending_titles, project_watched_titles, warm_metadata
 from config import Config
@@ -316,12 +316,12 @@ async def _sync(
         engine_options["full_read"] = mode == "full"
     guard = before_write
     if provider == "stremio":
-        options = skip_options(user)
+        options = effective_skip_options(user)
         engine_options["options"] = options
         if not options.any and any(title.kind == "series" for title, _ in pending):
             def guard():
                 before_write()
-                if skip_options(exact_user(uid)).any:
+                if effective_skip_options(exact_user(uid)).any:
                     raise LinkConflict()
 
     seen_confirmed: set[str] = set()

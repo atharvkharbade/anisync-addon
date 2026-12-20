@@ -33,7 +33,7 @@
                     <span>Refresh</span>
                 </a>
                 {% endif %}
-                <a class="as-btn as-btn--compact" href="{{ url_for('ui.configure') }}">Back to settings</a>
+                <a class="as-btn as-btn--compact" href="{{ url_for('ui.configure') }}">Back to config</a>
             </div>
         </div>
         {% if (comparison.all_trackers | default(comparison.trackers)) | length >= 2 %}

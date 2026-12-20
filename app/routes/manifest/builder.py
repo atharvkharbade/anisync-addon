@@ -47,8 +47,12 @@ def build_user_manifest(user_id: str, user: dict | None, *, schedule_recommendat
             {"name": name, "types": MANIFEST["types"].copy(), "idPrefixes": ["kitsu:", "mal:", "anilist:", "simkl:"]}
             for name in ("player", "library")
         )
-    # Show-page link catalogs are always listed, so the catalog and meta resources are always served.
-    user_manifest_data["resources"] = ["subtitles", "catalog", "meta", *resources[1:]]
+    if user.get("catalog_only"):
+        # Catalog only: another addon serves show pages, so AniSync leaves meta out (and its show-page rows).
+        user_manifest_data["resources"] = ["subtitles", "catalog", *resources[1:]]
+    else:
+        # Show-page link catalogs are always listed, so the catalog and meta resources are always served.
+        user_manifest_data["resources"] = ["subtitles", "catalog", "meta", *resources[1:]]
 
     # Trigger background recommendations update if enabled
     if enable_recommendations and schedule_recommendations:

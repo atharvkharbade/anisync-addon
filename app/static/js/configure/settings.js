@@ -44,6 +44,23 @@
         }
         syncMetadataProviderFields();
 
+        // Catalog only: show the warning and grey out settings for AniSync's own show pages.
+        function syncCatalogOnly() {
+            const toggle = document.getElementById("catalog_only");
+            if (!toggle) return;
+            const on = toggle.checked;
+            const warning = document.getElementById("catalog_only_warning");
+            if (warning) warning.hidden = !on;
+            document.querySelectorAll("[data-catalog-only-note]").forEach(note => { note.hidden = !on; });
+            document.querySelectorAll("[data-catalog-only-dim]").forEach(area => {
+                area.classList.toggle("is-dimmed", on);
+                area.inert = on;
+            });
+            document.querySelectorAll("[data-catalog-only-hide]").forEach(item => { item.hidden = on; });
+        }
+        document.getElementById("catalog_only")?.addEventListener("change", syncCatalogOnly);
+        syncCatalogOnly();
+
         function syncBackdropProviderFields() {
             const backdropInput = document.getElementById("meta_backdrop_provider");
             const fanartContainer = document.getElementById("fanart-key-container");

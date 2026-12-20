@@ -80,7 +80,7 @@ _MANIFEST_CATALOG_FIELDS = (
     "catalogs", "catalogs_order", "catalog_configs", "catalog_titles", "catalog_shapes", "catalog_placements",
     "enable_catalogs", "enable_recommendations", "enable_search", "enable_discovery_catalogs",
     "rec_item_slots", "rec_theme_rows", "title_language", "hide_nsfw", "combine_watchlists", "mal_enabled",
-    "anilist_enabled", "simkl_enabled", "kitsu_enabled", "anilist_custom_lists", "custom_catalogs",
+    "anilist_enabled", "simkl_enabled", "kitsu_enabled", "anilist_custom_lists", "custom_catalogs", "catalog_only",
 )
 
 _PREFERENCE_FIELDS = (
@@ -104,8 +104,16 @@ _PREFERENCE_FIELDS = (
     "rpdb_key_last_checked", "top_key_valid", "gemini_api_key", "gemini_key_valid",
     "deepseek_api_key", "deepseek_key_valid", "fanart_personal_key", "fanart_key_valid",
     "rec_excluded_movie_genres", "rec_excluded_series_genres", "manifest_token", "allow_legacy_uid",
-    "custom_catalogs", "mdblist_api_key",
+    "custom_catalogs", "mdblist_api_key", "catalog_only",
 )
+
+
+def _manifest_signature(user: dict) -> tuple:
+    """The saved values that shape the manifest. A missing catalog_only is off, so the first save
+    after it was added doesn't count as a change."""
+    return tuple(
+        bool(user.get(key)) if key == "catalog_only" else user.get(key) for key in _MANIFEST_CATALOG_FIELDS
+    )
 
 
 def possible_cats_for_user(user: dict) -> list[str]:
@@ -405,7 +413,7 @@ async def handle_configure_form(loaded_user: dict, form):
                 return await _art_validation_error(exc)
     temp_id_map = {}
     previous_mdb_key = user.get("mdblist_api_key") or ""
-    old_catalogs = tuple(loaded_user.get(key) for key in _MANIFEST_CATALOG_FIELDS)
+    old_catalogs = _manifest_signature(loaded_user)
     old_rec_signature = recommendation_signature(loaded_user)
     recs_were_on = bool(loaded_user.get("enable_recommendations"))
     kitsu_link_id = user.get("kitsu_link_id")
@@ -457,6 +465,8 @@ async def handle_configure_form(loaded_user: dict, form):
         user["enable_catalogs"] = form.get("enable_catalogs") == "true"
     if "enable_search" in form:
         user["enable_search"] = form.get("enable_search") == "true"
+    if "catalog_only" in form:
+        user["catalog_only"] = form.get("catalog_only") == "true"
     if "rpdb_in_search" in form:
         user["rpdb_in_search"] = form.get("rpdb_in_search") == "true"
     if "show_filler_tags" in form:
@@ -823,7 +833,7 @@ async def handle_configure_form(loaded_user: dict, form):
     loaded_user.clear()
     loaded_user.update(user)
 
-    if not user.get("is_guest") and old_catalogs != tuple(user.get(key) for key in _MANIFEST_CATALOG_FIELDS):
+    if not user.get("is_guest") and old_catalogs != _manifest_signature(user):
         from app.services.stremio_catalog_push import request_push
 
         request_push(str(uid))
