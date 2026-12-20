@@ -599,10 +599,9 @@ async def fetch_provider_overrides(
 
     async def _fetch_al() -> dict | None:
         try:
-            from app.api.anilist import get_media_status
+            from app.api.anilist import get_public_media
 
-            token = user.get("anilist_token", "") if user else ""
-            return await asyncio.wait_for(get_media_status(token, int(anilist_id)), timeout=3.0)
+            return await asyncio.wait_for(get_public_media(int(anilist_id)), timeout=3.0)
         except Exception as e:
             logger.warning("Failed to fetch AniList metadata for anilist_id=%s: %s", anilist_id, type(e).__name__)
             return None
