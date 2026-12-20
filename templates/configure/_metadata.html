@@ -6,7 +6,7 @@
         {% set is_guest_user = user.get('is_guest', false) %}
         {{ preference_switch('catalog_only', 'Catalog only', ('Only adds catalogs.' if is_guest_user else 'Only adds catalogs and syncing.') ~ ' Show pages come from your other metadata addon, such as AIOMetadata.', catalog_only_on) }}
         <div class="as-note as-note--warn as-catalog-only-warning" id="catalog_only_warning" role="status"{% if not catalog_only_on %} hidden{% endif %}>
-            <p class="mb-0">Show-page settings won’t apply.{% if not is_guest_user %} IMDb-ID episodes won’t sync.{% endif %}</p>
+            <p class="mb-0">Show-page config won’t apply.{% if not is_guest_user %} IMDb-ID episodes won’t sync.{% endif %}</p>
         </div>
         <p class="as-row-help as-catalog-only-note" data-catalog-only-note{% if not catalog_only_on %} hidden{% endif %}>Not used in Catalog only mode.</p>
         <div class="as-catalog-only-dim{% if catalog_only_on %} is-dimmed{% endif %}" data-catalog-only-dim{% if catalog_only_on %} inert{% endif %}>
@@ -88,7 +88,7 @@
         {{ preference_switch('skip_filler_episodes', 'Hide filler episodes', 'Leave filler episodes out of the episode list.', user.get('skip_filler_episodes', false)) }}
         {{ preference_switch('skip_mixed_episodes', 'Hide mixed episodes', 'Leave out episodes that mix canon and filler.', user.get('skip_mixed_episodes', false)) }}
         {{ preference_switch('skip_recap_episodes', 'Hide recap episodes', 'Leave recap episodes out of the episode list.', user.get('skip_recap_episodes', false)) }}
-        <p class="as-row-help"><strong>Stremio:</strong> turning these on or off can move watched checkmarks on shows you've already started. Choose your settings before starting a show. Nuvio isn't affected.</p>
+        <p class="as-row-help"><strong>Stremio:</strong> turning these on or off can move watched checkmarks on shows you've already started. Set these before starting a show. Nuvio isn't affected.</p>
         {{ select_row('spoiler_protection', 'Spoiler protection', "Blurs thumbnails and hides descriptions of episodes you haven't watched yet, based on your tracker progress.", spoiler_protection|default('off'), [
             ('off', 'Off'),
             ('airing', 'Airing shows'),
