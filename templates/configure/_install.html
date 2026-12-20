@@ -169,7 +169,7 @@
                                id="stremio-web-install" target="_blank" rel="noopener noreferrer">Stremio Web</a>
                         </p>
                         {% endif %}
-                        <p class="as-row-help as-install-manual-hint">Installing manually? Place AniSync above other anime metadata addons.</p>
+                        <p class="as-row-help as-install-manual-hint" data-catalog-only-hide{% if user.get('catalog_only') %} hidden{% endif %}>Installing manually? Place AniSync above other anime metadata addons.</p>
                     </div>
 
                     <div class="as-addon-order" id="addon-order"{% if stremio_ready or nuvio_ready %} data-addon-order-check{% endif %}>

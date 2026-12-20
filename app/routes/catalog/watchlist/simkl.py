@@ -36,6 +36,19 @@ from .common import (
 logger = get_logger("catalog")
 
 
+def simkl_item_id(kitsu_id, mal_id, al_id, simkl_id, *, catalog_only: bool = False) -> str:
+    """The catalog item's id: Kitsu when mapped, else simkl:.
+
+    In catalog-only mode another addon opens the item, and meta addons rarely know simkl: ids,
+    so MAL or AniList come before Simkl there.
+    """
+    if kitsu_id:
+        return f"kitsu:{kitsu_id}"
+    if catalog_only and (mal_id or al_id):
+        return f"mal:{mal_id}" if mal_id else f"anilist:{al_id}"
+    return f"simkl:{simkl_id}"
+
+
 async def handle_simkl_catalog(user, user_id, catalog_type, catalog_id, filters, extras=""):
     if not user.get("simkl_access_token") or not user.get("simkl_enabled", True) or user.get("simkl_token_expired"):
         return await respond_with({"metas": []})
@@ -421,7 +434,7 @@ async def handle_simkl_catalog(user, user_id, catalog_type, catalog_id, filters,
                     poster = f"{Config.PROTOCOL}://{Config.REDIRECT_URL}/{POSTER_PATH_SEGMENT}/poster/simkl_{simkl_id}_s_22.jpg?url={encoded_url}&badge=new&badge_type={badge_type}&tracker=simkl&style={badge_style}&v=hd_poster_v3"
 
                 kitsu_id = kitsu_mappings.get(f"simkl:{simkl_id}")
-                stremio_id = f"kitsu:{kitsu_id}" if kitsu_id else f"simkl:{simkl_id}"
+                stremio_id = simkl_item_id(kitsu_id, mal_id, al_id, simkl_id, catalog_only=bool(user.get("catalog_only")))
 
                 stremio_type = "movie" if is_movie else "series"
 

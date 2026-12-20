@@ -2,6 +2,16 @@
 <div class="anisync-tab-pane as-section" id="tab-metadata" role="region" aria-labelledby="tab-btn-metadata">
     <div class="as-card as-options-card">
         <h2>Source</h2>
+        {% set catalog_only_on = user.get('catalog_only', false) %}
+        {% set is_guest_user = user.get('is_guest', false) %}
+        {{ preference_switch('catalog_only', 'Catalog only', ('Only adds catalogs.' if is_guest_user else 'Only adds catalogs and syncing.') ~ ' Show pages come from your other metadata addon, such as AIOMetadata.', catalog_only_on) }}
+        <div class="as-note as-note--warn as-catalog-only-warning" id="catalog_only_warning" role="status"{% if not catalog_only_on %} hidden{% endif %}>
+            <p class="mb-1">Show pages and episodes come from your other metadata addon. AniSync’s show-page settings won’t apply. Catalog posters, badges and title language still work.</p>
+            <p class="mb-1">{% if not is_guest_user %}Syncing requires compatible anime episode IDs. Episodes using IMDb IDs won’t sync. {% endif %}Some titles may not open if your other addon doesn’t support their IDs.</p>
+            <p class="mb-0">Reinstall AniSync after changing this setting.</p>
+        </div>
+        <p class="as-row-help as-catalog-only-note" data-catalog-only-note{% if not catalog_only_on %} hidden{% endif %}>Not used in Catalog only mode.</p>
+        <div class="as-catalog-only-dim{% if catalog_only_on %} is-dimmed{% endif %}" data-catalog-only-dim{% if catalog_only_on %} inert{% endif %}>
         {{ select_row('metadata_provider', 'Metadata provider', 'Where titles, descriptions and scores come from.', user.get('metadata_provider', 'kitsu'), [
             ('kitsu', 'Kitsu'),
             ('anilist', 'AniList'),
@@ -37,6 +47,7 @@
             ('cinemeta', 'Cinemeta'),
             ('off', 'Off')
         ]) }}
+        </div>
     </div>
 
     {% set cur_meta_lang = (cur_metadata_language|default(user.get('metadata_language', 'eng')) or 'eng')|lower %}
@@ -58,6 +69,8 @@
     <div class="as-card as-options-card">
         <h2>Language</h2>
         {{ select_row('title_language', 'Catalog titles', 'Title language on catalog cards and search results.', user.get('title_language', 'english'), catalog_title_languages, note='Uses the romanized Japanese title when yours is unavailable.') }}
+        <p class="as-row-help as-catalog-only-note" data-catalog-only-note{% if not catalog_only_on %} hidden{% endif %}>Detail pages: not used in Catalog only mode.</p>
+        <div class="as-catalog-only-dim{% if catalog_only_on %} is-dimmed{% endif %}" data-catalog-only-dim{% if catalog_only_on %} inert{% endif %}>
         {% call field_row('metadata_language', 'Detail pages', 'Language for titles, synopses and episode summaries.', note='Falls back to English when a translation is missing.') %}
         <select id="metadata_language" name="metadata_language" aria-label="Metadata language" class="form-select as-select">
             {% for code, language in meta_lang_list.items() %}
@@ -65,10 +78,13 @@
             {% endfor %}
         </select>
         {% endcall %}
+        </div>
     </div>
 
     <div class="as-card as-options-card">
         <h2>Episode and description extras</h2>
+        <p class="as-row-help as-catalog-only-note" data-catalog-only-note{% if not catalog_only_on %} hidden{% endif %}>Not used in Catalog only mode.</p>
+        <div class="as-catalog-only-dim{% if catalog_only_on %} is-dimmed{% endif %}" data-catalog-only-dim{% if catalog_only_on %} inert{% endif %}>
         {{ preference_switch('show_filler_tags', 'Label filler episodes', 'Add [Filler] before filler episodes and [Mixed] before episodes that mix canon and filler.', user.get('show_filler_tags', false)) }}
         {{ preference_switch('show_recap_tags', 'Label recap episodes', 'Add [Recap] before recap episode titles.', user.get('show_recap_tags', false)) }}
         {{ preference_switch('skip_filler_episodes', 'Hide filler episodes', 'Leave filler episodes out of the episode list.', user.get('skip_filler_episodes', false)) }}
@@ -104,5 +120,6 @@
         {{ preference_switch('show_tracking_in_synopsis', 'Show my progress in descriptions', 'Example: [Watching · Progress: 9/12 Ep]', user.get('show_tracking_in_synopsis', false)) }}
         {% endif %}
         {{ preference_switch('show_airing_in_synopsis', 'Show when the next episode airs', 'Example: [Next Airing: Ep 10 in 23h]', user.get('show_airing_in_synopsis', false)) }}
+        </div>
     </div>
 </div>

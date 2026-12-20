@@ -16,8 +16,11 @@ document.addEventListener('DOMContentLoaded', () => {
         const config = JSON.parse(payload.get('catalog_configs') || '{}');
         const importNames = new Map(JSON.parse(payload.get('custom_catalogs_json') || '[]').map(entry => [entry.id, entry.name]));
         const catalogs = (payload.get('sorted_catalogs') || '').split(',').filter(id => payload.has('cat_' + id));
+        const values = fields.map(field => payload.get(field));
+        // Only when on, so fingerprints saved before this setting existed still match.
+        if (payload.get('catalog_only') === 'true') values.push('catalog_only');
         return JSON.stringify([
-            fields.map(field => payload.get(field)),
+            values,
             catalogs.map(id => {
                 const {title, shape, placement} = config[id] || {};
                 const settings = [id, title || '', shape || 'poster', placement || 'all'];

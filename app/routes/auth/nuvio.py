@@ -193,8 +193,12 @@ async def _install(token: str, grant: dict, user: dict, confirmation: str):
                     if outcome != "reinstalled":
                         return response(ok=False, result=outcome, profile=profile.name)
                 else:
-                    # First in the list, so no addon above it replaces AniSync's details.
-                    position = await nuvio_make_room_at_top(token, rows)
+                    if user.get("catalog_only"):
+                        # Catalog only serves no details, so it goes last and the user's rows keep their places.
+                        position = max((row["sort_order"] for row in rows), default=-1) + 1
+                    else:
+                        # First in the list, so no addon above it replaces AniSync's details.
+                        position = await nuvio_make_room_at_top(token, rows)
                     try:
                         await nuvio.insert_addon(token, account_id, profile.index, manifest_url(user), position)
                     except nuvio.InvalidSession:

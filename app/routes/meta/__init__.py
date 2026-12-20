@@ -13,7 +13,7 @@ from app.lib.meta_providers import get_effective_meta_providers
 from app.routes.install_access import is_notice_id, notice_meta, resolve_install
 from app.routes.utils import is_valid_user_id, rate_limit, respond_with
 from app.services.animeschedule import get_episode_schedule
-from app.services.episode_skip import skip_options
+from app.services.episode_skip import effective_skip_options
 from app.services.filler_list import get_afl_episode_types
 from app.services.show_details import (
     get_kitsu_cast,
@@ -268,7 +268,9 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
 
         show_filler = user.get("show_filler_tags", False) if user else False
         show_recap = user.get("show_recap_tags", False) if user else False
-        episode_skips = skip_options(user)
+        # Same switches as the Stremio watched push, so checkmark positions match the list shown,
+        # including installs not yet reinstalled after Catalog only was turned on.
+        episode_skips = effective_skip_options(user)
         spoiler_mode = normalize_spoiler_protection(user.get("spoiler_protection") if user else None)
         show_watched = user.get("show_watched_tags", False) if user else False
         need_progress = bool(show_watched or show_filler or spoiler_mode != "off")

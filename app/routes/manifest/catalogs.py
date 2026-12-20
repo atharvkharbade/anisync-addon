@@ -429,8 +429,10 @@ def filter_user_catalogs(user: dict, *, previous_slots: dict | None = None) -> l
     enable_discovery_catalogs = user.get("enable_discovery_catalogs", True if user.get("is_guest") else False)
 
     has_custom_catalogs = bool(not user.get("is_guest") and (user.get("custom_catalogs") or []))
+    # Show-page rows open AniSync's own meta, which catalog-only mode doesn't serve.
+    show_page_catalogs = [] if user.get("catalog_only") else SHOW_PAGE_CATALOGS
     if not enable_catalogs and not enable_search and not enable_recommendations and not enable_discovery_catalogs and not has_custom_catalogs:
-        return [deepcopy(cat) for cat in SHOW_PAGE_CATALOGS]
+        return [deepcopy(cat) for cat in show_page_catalogs]
 
     mal_enabled = user.get("mal_access_token") and user.get("mal_enabled", True)
     anilist_enabled = user.get("anilist_token") and user.get("anilist_enabled", True)
@@ -601,6 +603,6 @@ def filter_user_catalogs(user: dict, *, previous_slots: dict | None = None) -> l
             if configured_cat is not None and configured_cat not in active_catalogs:
                 active_catalogs.append(configured_cat)
 
-    active_catalogs.extend(deepcopy(cat) for cat in SHOW_PAGE_CATALOGS)
+    active_catalogs.extend(deepcopy(cat) for cat in show_page_catalogs)
 
     return active_catalogs

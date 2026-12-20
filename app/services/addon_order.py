@@ -225,6 +225,10 @@ async def status(user: dict, stremio_grant: dict | None, nuvio_grant: dict | Non
     """Each linked app's addon list, trimmed to what the takeover check needs."""
     from app.services import nuvio_user_auth
 
+    if user.get("catalog_only"):
+        # Catalog only wants the other addon's details, so an addon above AniSync is no conflict.
+        return {"stremio": None, "nuvio": None}
+
     async def stremio_part():
         if not stremio_grant or stremio_grant.get("expired"):
             return None

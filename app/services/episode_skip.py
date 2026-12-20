@@ -21,6 +21,16 @@ def skip_options(user: dict | None) -> SkipOptions:
     )
 
 
+def effective_skip_options(user: dict | None) -> SkipOptions:
+    """The hide switches that shape the episode list the user's app shows.
+
+    In catalog-only mode another addon lists the episodes, so AniSync's switches hide nothing there.
+    """
+    if (user or {}).get("catalog_only"):
+        return SkipOptions(filler=False, mixed=False, recap=False)
+    return skip_options(user)
+
+
 def is_hidden(options: SkipOptions, afl_type: str | None, flags: dict | None) -> bool | None:
     flags = flags or {}
     filler = flags.get("filler") if afl_type is None else afl_type == "filler"

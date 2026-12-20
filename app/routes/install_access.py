@@ -214,10 +214,11 @@ def add_notices(manifest: dict, access: InstallAccess) -> dict:
         }
     description = summary + (f"\n{manifest['description']}" if manifest["description"] else "")
     prefixes = [*manifest["idPrefixes"], *(p for p in (NOTICE_ID_PREFIX,) if p not in manifest["idPrefixes"])]
-    return {
-        **manifest, "description": description,
-        "resources": [*manifest["resources"], *(name for name in ("meta",) if name not in manifest["resources"])],
-        "idPrefixes": prefixes,
-    }
+    resources = list(manifest["resources"])
+    has_meta = any(r == "meta" or (isinstance(r, dict) and r.get("name") == "meta") for r in resources)
+    if not has_meta:
+        # Catalog only: serve meta for the notice poster alone, so other IDs stay with the user's meta addon.
+        resources.append({"name": "meta", "types": list(manifest["types"]), "idPrefixes": [NOTICE_ID_PREFIX]})
+    return {**manifest, "description": description, "resources": resources, "idPrefixes": prefixes}
 
 

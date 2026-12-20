@@ -52,6 +52,8 @@
                 {% endfor %}
                 <input type="hidden" id="hide_nsfw_val" name="hide_nsfw"
                     value="{{ 'true' if user.get('hide_nsfw', True) else 'false' }}">
+                <input type="hidden" id="catalog_only_val" name="catalog_only"
+                    value="{{ 'true' if user.get('catalog_only', False) else 'false' }}">
                 <input type="hidden" id="show_watched_tags_val" name="show_watched_tags"
                     value="{{ 'true' if user.get('show_watched_tags', False) else 'false' }}">
                 <input type="hidden" id="show_tracking_in_synopsis_val" name="show_tracking_in_synopsis"

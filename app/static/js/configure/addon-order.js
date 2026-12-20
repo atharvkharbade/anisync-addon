@@ -197,8 +197,19 @@
         dialog.querySelector('h2')?.focus();
     }
 
+    function isCatalogOnly() {
+        const toggle = document.getElementById('catalog_only');
+        if (toggle) return toggle.checked;
+        return document.getElementById('catalog_only_val')?.value === 'true';
+    }
+
     async function check(box, {withPopup = false} = {}) {
         const seq = ++checkSeq;
+        // Catalog only wants the other addon's details, so an addon above AniSync is no conflict.
+        if (isCatalogOnly()) {
+            box.replaceChildren();
+            return;
+        }
         let result;
         try {
             result = await post('/addon-order/status');
@@ -206,12 +217,20 @@
             return;
         }
         if (seq !== checkSeq || !result?.ok) return;
+        if (isCatalogOnly()) {
+            box.replaceChildren();
+            return;
+        }
         const pending = [];
         for (const app of Object.keys(APPS)) {
             const part = result[app];
             if (!part) continue;
             const entries = app === 'nuvio' ? await Promise.all(part.entries.map(nuvioEntry)) : part.entries;
             if (seq !== checkSeq) return;
+            if (isCatalogOnly()) {
+                box.replaceChildren();
+                return;
+            }
             const culprits = conflicts(entries);
             if (culprits?.length) pending.push({app, culprits, canMove: part.can_move});
         }
@@ -245,10 +264,24 @@
             document.addEventListener(event, () => runNow(true));
         }
         let shownAfterSave = false;
+        let lastCatalogOnly = isCatalogOnly();
+        document.getElementById('catalog_only')?.addEventListener('change', () => {
+            // Drop any check still in flight, so it can't bring the warning back.
+            checkSeq++;
+            if (isCatalogOnly()) box.replaceChildren();
+        });
         document.addEventListener('configure:saved', () => {
-            if (shownAfterSave) return;
+            const nowCatalogOnly = isCatalogOnly();
+            const toggled = nowCatalogOnly !== lastCatalogOnly;
+            lastCatalogOnly = nowCatalogOnly;
+            if (nowCatalogOnly) {
+                box.replaceChildren();
+                return;
+            }
+            if (shownAfterSave && !toggled) return;
+            const showPopup = !shownAfterSave;
             shownAfterSave = true;
-            runNow(true);
+            runNow(showPopup);
         });
         const dialog = document.getElementById('addon-order-dialog');
         dialog?.querySelectorAll('[data-addon-order-close]').forEach(button => button.addEventListener('click', () => dialog.close()));
