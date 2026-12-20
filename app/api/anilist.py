@@ -71,6 +71,34 @@ query ($mediaId: Int) {
 }
 """
 
+# Show data only: no mediaListEntry, so it can go without the user's token.
+PUBLIC_MEDIA_QUERY = """
+query ($mediaId: Int) {
+  Media(id: $mediaId, type: ANIME) {
+    id
+    title {
+      english
+      romaji
+      native
+    }
+    episodes
+    status
+    description
+    averageScore
+    coverImage {
+      large
+      extraLarge
+    }
+    bannerImage
+    nextAiringEpisode {
+      episode
+      airingAt
+      timeUntilAiring
+    }
+  }
+}
+"""
+
 SAVE_MUTATION = """
 mutation ($mediaId: Int, $progress: Int, $status: MediaListStatus, $repeat: Int, $startedAt: FuzzyDateInput) {
   SaveMediaListEntry(mediaId: $mediaId, progress: $progress, status: $status, repeat: $repeat, startedAt: $startedAt) {
@@ -114,6 +142,8 @@ async def _gql(
     query: str,
     variables: dict | None = None,
     timeout: float | None = None,
+    *,
+    retry_429: bool = True,
 ) -> dict:
     headers = {
         "Content-Type": "application/json",
@@ -155,7 +185,7 @@ async def _gql(
                 # In a rebuild, a long per-user lockout can't clear in time; give up and let it defer.
                 if budget is not None and token and raw_wait > 5:
                     resp.raise_for_status()
-                if attempt == retries - 1:
+                if not retry_429 or attempt == retries - 1:
                     resp.raise_for_status()
                 wait_time = min(raw_wait, 5.0)
                 logger.debug(
@@ -187,7 +217,8 @@ async def _gql(
             return resp.json()
 
         except (TimeoutError, httpx.HTTPStatusError, httpx.RequestError) as e:
-            if isinstance(e, httpx.HTTPStatusError) and e.response.status_code == 429:
+            # A 4xx gives the same answer on retry; 429 waits are handled above.
+            if isinstance(e, httpx.HTTPStatusError) and 400 <= e.response.status_code < 500:
                 raise e
             if attempt == retries - 1:
                 raise e
@@ -213,6 +244,20 @@ async def get_media_status(token: str, anilist_id: int, use_cache: bool = True) 
             return cached
 
     data = await _gql(token, MEDIA_QUERY, {"mediaId": anilist_id})
+    media = (data.get("data") or {}).get("Media")
+    if media:
+        cache_anilist_media(anilist_id, media)
+    return media
+
+
+async def get_public_media(anilist_id: int) -> dict | None:
+    """Public show data through the shared proxies, never with a user's token."""
+    from app.services.db import cache_anilist_media, get_cached_anilist_media
+
+    cached = get_cached_anilist_media(anilist_id)
+    if cached:
+        return cached
+    data = await _gql(None, PUBLIC_MEDIA_QUERY, {"mediaId": anilist_id})
     media = (data.get("data") or {}).get("Media")
     if media:
         cache_anilist_media(anilist_id, media)

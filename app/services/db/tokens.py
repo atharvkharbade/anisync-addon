@@ -28,6 +28,34 @@ def is_anilist_in_cooldown(user: dict) -> bool:
     return False
 
 
+ANILIST_RATE_LIMIT_MIN_SECONDS = 30
+ANILIST_RATE_LIMIT_MAX_SECONDS = 120
+ANILIST_RATE_LIMIT_DEFAULT_SECONDS = 60
+
+
+def anilist_rate_limit_seconds(retry_after: str | None) -> int:
+    """Pause length after a 429: Retry-After when given, clamped to 30-120 s."""
+    seconds = int(retry_after) if retry_after and retry_after.isdigit() else ANILIST_RATE_LIMIT_DEFAULT_SECONDS
+    return max(ANILIST_RATE_LIMIT_MIN_SECONDS, min(ANILIST_RATE_LIMIT_MAX_SECONDS, seconds))
+
+
+def set_anilist_rate_limited(user_id: str, seconds: int) -> float:
+    """Pause this user's AniList status lookups. Separate from the auth-error cooldown.
+
+    $max keeps the later end time when two 429s land at once."""
+    until = time.time() + seconds
+    try:
+        users_collection.update_one({"uid": str(user_id)}, {"$max": {"anilist_rate_limited_until": until}})
+    except Exception as e:
+        logger.error("Failed to store AniList rate-limit pause: %s", type(e).__name__)
+    return until
+
+
+def is_anilist_rate_limited(user: dict) -> bool:
+    until = user.get("anilist_rate_limited_until")
+    return isinstance(until, (int, float)) and until > time.time()
+
+
 def reset_anilist_error_counter(user_id: str):
     """Reset the AniList consecutive auth error counter to 0 on success."""
     try:
