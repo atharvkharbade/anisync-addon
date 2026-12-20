@@ -197,6 +197,30 @@ async def nuvio_make_room_at_top(token: str, rows: list[dict]) -> int:
     return 0
 
 
+async def nuvio_install_position(token: str, rows: list[dict], *, above_url: str = "", last: bool = False) -> int:
+    """Where a fresh install goes, like Stremio: just above the addon that would take over AniSync's shows.
+
+    Nuvio only stores URLs, so the owner's browser reads the manifests and says which row that is
+    (``above_url``), or that none is (``last``). Without either, or if that row is gone, AniSync goes
+    first, which is always safe.
+    """
+    ordered = sorted(rows, key=lambda row: row["sort_order"])
+    if above_url:
+        at = next((index for index, row in enumerate(ordered) if row.get("url") == above_url), None)
+        if at:
+            target = ordered[at]["sort_order"]
+            if target - ordered[at - 1]["sort_order"] > 1:
+                return target - 1
+            # Shift the target and everything below it down one, bottom first so no two rows share a slot.
+            for row in reversed(ordered[at:]):
+                await nuvio.set_addon_order(token, row["id"], row["sort_order"] + 1)
+            return target
+    elif last:
+        # No addon takes over AniSync's shows, so it goes last and the user's rows keep their places.
+        return max((row["sort_order"] for row in ordered), default=-1) + 1
+    return await nuvio_make_room_at_top(token, rows)
+
+
 async def nuvio_move(token: str, grant: dict, user: dict, above_url: str, *, profile_index: int | None = None) -> str:
     rows = await (nuvio_rows(token, grant, profile_index=profile_index) if profile_index is not None else nuvio_rows(token, grant))
     is_mine = lambda row: owns_manifest_url(row.get("url"), user)  # noqa: E731

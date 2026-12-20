@@ -241,6 +241,25 @@
         if (withPopup && pending.length) popup(pending, box);
     }
 
+    // Where a fresh Nuvio install should go, like Stremio: {above: url} for the first addon that would
+    // take over AniSync's shows, {last: true} when none does, or null (the server puts it first) when an
+    // addon before that point couldn't be read or AniSync is already there (a reinstall keeps its spot).
+    window.aniSyncNuvioPlacement = async () => {
+        if (isCatalogOnly()) return null;
+        try {
+            const result = await post('/addon-order/status');
+            const entries = result?.ok && result.nuvio?.entries;
+            if (!Array.isArray(entries) || entries.some(entry => entry.mine)) return null;
+            for (const entry of await Promise.all(entries.map(nuvioEntry))) {
+                if (entry.unreadable) return null;
+                if (takesOurShows(entry.meta)) return {above: entry.url};
+            }
+            return {last: true};
+        } catch {
+            return null;
+        }
+    };
+
     document.addEventListener('DOMContentLoaded', () => {
         const area = document.querySelector('[data-addon-order-check]');
         const box = document.getElementById('addon-order-warnings');

@@ -1235,7 +1235,8 @@
                 const reportInstall = dialogStatus ? message => { dialogStatus.textContent = message; } : report;
                 reportInstall('');
                 try {
-                    let result = await aniSync('/nuvio/install');
+                    const placement = await window.aniSyncNuvioPlacement?.() || {};
+                    let result = await aniSync('/nuvio/install', placement);
                     if (result.result === 'confirm_primary') {
                         const ok = await window.asConfirm({
                             title: `Install in ${result.profile} too?`,
@@ -1243,7 +1244,7 @@
                             confirmLabel: 'Install',
                         });
                         if (!ok) return;
-                        result = await aniSync('/nuvio/install', {confirmation: result.confirmation});
+                        result = await aniSync('/nuvio/install', {...placement, confirmation: result.confirmation});
                     }
                     if (result.ok) {
                         document.dispatchEvent(new Event('configure:nuvio-installed'));
