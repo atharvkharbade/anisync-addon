@@ -4,11 +4,9 @@
         <h2>Source</h2>
         {% set catalog_only_on = user.get('catalog_only', false) %}
         {% set is_guest_user = user.get('is_guest', false) %}
-        {{ preference_switch('catalog_only', 'Catalog only', ('Only adds catalogs.' if is_guest_user else 'Only adds catalogs and syncing.') ~ ' Show pages come from your other metadata addon, such as AIOMetadata.', catalog_only_on) }}
-        <div class="as-note as-note--warn as-catalog-only-warning" id="catalog_only_warning" role="status"{% if not catalog_only_on %} hidden{% endif %}>
-            <p class="mb-0">Show-page config won’t apply.{% if not is_guest_user %} IMDb-ID episodes won’t sync.{% endif %}</p>
-        </div>
-        <p class="as-row-help as-catalog-only-note" data-catalog-only-note{% if not catalog_only_on %} hidden{% endif %}>Not used in Catalog only mode.</p>
+        {{ preference_switch('catalog_only', 'Catalog only', ('Only adds catalogs.' if is_guest_user else 'Only adds catalogs and syncing.') ~ ' Show pages come from your other metadata addon, such as AIOMetadata.', catalog_only_on,
+            note='Show-page config won’t apply.' ~ ('' if is_guest_user else ' IMDb-ID episodes won’t sync.'),
+            note_id='catalog_only_warning', note_hidden=not catalog_only_on) }}
         <div class="as-catalog-only-dim{% if catalog_only_on %} is-dimmed{% endif %}" data-catalog-only-dim{% if catalog_only_on %} inert{% endif %}>
         {{ select_row('metadata_provider', 'Metadata provider', 'Where titles, descriptions and scores come from.', user.get('metadata_provider', 'kitsu'), [
             ('kitsu', 'Kitsu'),
