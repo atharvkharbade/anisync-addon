@@ -79,7 +79,7 @@ def simkl_rate_limit_seconds(retry_after: int | str | None) -> int:
 
 
 def _simkl_account_id(uid: str, simkl_id: str | int | None = None) -> str:
-    if simkl_id is not None and str(simkl_id).strip():
+    if simkl_id is not None:
         return str(simkl_id).strip()
     try:
         doc = users_collection.find_one({"uid": str(uid)}, {"simkl_id": 1}) or {}
@@ -92,6 +92,15 @@ def _simkl_account_id(uid: str, simkl_id: str | int | None = None) -> str:
 def simkl_account_id(uid: str) -> str:
     """The Simkl account connected right now; read it before a call so a later switch can't be paused."""
     return _simkl_account_id(str(uid))
+
+
+def _simkl_id_filter(sid: str) -> dict:
+    # Older connections may store a numeric ID.
+    if not sid:
+        return {"$in": [None, ""]}
+    if sid.isdecimal() and len(sid) < 19:
+        return {"$in": [sid, int(sid)]}
+    return {"$eq": sid}
 
 
 def set_simkl_rate_limited(
@@ -116,8 +125,10 @@ def set_simkl_rate_limited(
             {
                 "uid": uid_str,
                 "$or": [
-                    {"simkl_rate_limited_id": {"$ne": sid}},
-                    {"simkl_rate_limited_until": {"$not": {"$gte": until}}},
+                    {"simkl_rate_limited_id": {"$exists": False}},
+                    {"simkl_rate_limited_id": sid, "simkl_rate_limited_until": {"$not": {"$gte": until}}},
+                    # Only the connected account can replace another account's pause.
+                    {"simkl_id": _simkl_id_filter(sid), "simkl_rate_limited_id": {"$ne": sid}},
                 ],
             },
             {"$set": {"simkl_rate_limited_until": until, "simkl_rate_limited_id": sid}},
@@ -187,9 +198,8 @@ def simkl_pause_until(uid: str) -> float | None:
     return _pause_from(_read_simkl_limits(uid))
 
 
-# uid -> when this worker last cleared (or saw no) low-budget state. Low values saved by another
-# worker are still cleared within _BUDGET_CLEAR_EVERY seconds of a healthy reply here.
-_budget_cleared_at: dict[str, float] = {}
+# uid -> account and time of the last healthy budget check in this worker.
+_budget_cleared_at: dict[str, tuple[str, float]] = {}
 _BUDGET_CLEAR_EVERY = 300
 
 
@@ -204,11 +214,16 @@ def record_simkl_budget(
     if remaining is None:
         return
     uid_str = str(uid)
+    account = str(simkl_id).strip() if simkl_id is not None else ""
+    last_account, cleared_at = _budget_cleared_at.get(uid_str, ("", 0.0))
     now = time.time()
-    if remaining >= SIMKL_BUDGET_RECORD_THRESHOLD and now - _budget_cleared_at.get(uid_str, 0.0) < _BUDGET_CLEAR_EVERY:
+    if remaining >= SIMKL_BUDGET_RECORD_THRESHOLD and account == last_account and now - cleared_at < _BUDGET_CLEAR_EVERY:
         # Cleared recently in this worker: skip a write that would change nothing.
         return
     try:
+        scope: dict = {"uid": uid_str}
+        if simkl_id is not None:
+            scope["simkl_id"] = _simkl_id_filter(account)
         if remaining < SIMKL_BUDGET_RECORD_THRESHOLD:
             _budget_cleared_at.pop(uid_str, None)
             sid = _simkl_account_id(uid_str, simkl_id)
@@ -222,10 +237,10 @@ def record_simkl_budget(
                 set_fields["simkl_budget_reset_at"] = float(reset_at)
             else:
                 update["$unset"] = {"simkl_budget_reset_at": ""}
-            users_collection.update_one({"uid": uid_str}, update)
+            users_collection.update_one(scope, update)
         else:
             users_collection.update_one(
-                {"uid": uid_str, "simkl_budget_remaining": {"$exists": True}},
+                {**scope, "simkl_budget_remaining": {"$exists": True}},
                 {
                     "$unset": {
                         "simkl_budget_remaining": "",
@@ -237,7 +252,7 @@ def record_simkl_budget(
             )
             if len(_budget_cleared_at) >= 10_000:
                 _budget_cleared_at.clear()
-            _budget_cleared_at[uid_str] = now
+            _budget_cleared_at[uid_str] = (account, now)
     except Exception as e:
         logger.debug("Could not update Simkl budget state: %s", type(e).__name__)
 

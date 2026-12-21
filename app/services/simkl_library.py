@@ -93,21 +93,7 @@ def _anime_bucket(activities: dict) -> dict:
     return bucket if isinstance(bucket, dict) else {}
 
 
-def _record_429(uid: str, error: httpx.HTTPStatusError) -> None:
-    from app.services.db.tokens import set_simkl_rate_limited
-
-    if isinstance(error, simkl_api.SimklRateLimitError):
-        retry_after = error.retry_after
-        error_code = error.error_code
-        remaining = error.remaining
-    else:
-        retry_after = simkl_api.parse_retry_after(error.response.headers.get("Retry-After"))
-        error_code = simkl_api._error_code(error.response)
-        remaining = simkl_api._parse_int_header(error.response, "x-ratelimit-remaining")
-    set_simkl_rate_limited(uid, None, retry_after, error_code=error_code, remaining=remaining)
-
-
-async def _refresh(uid: str, token: str, entry: dict) -> tuple[list, dict | None]:
+async def _refresh(token: str, entry: dict) -> tuple[list, dict | None]:
     """Bring the cached list up to date. Returns (items, snapshot to save or None to keep the old one)."""
     snapshot = entry.get("snapshot") if isinstance(entry.get("snapshot"), dict) else None
     items = entry.get("items") if isinstance(entry.get("items"), list) else None
@@ -118,45 +104,38 @@ async def _refresh(uid: str, token: str, entry: dict) -> tuple[list, dict | None
             raise ValueError("Simkl activities without a timestamp")
     except httpx.HTTPStatusError as error:
         if error.response.status_code == 429:
-            _record_429(uid, error)
-            raise SimklLibraryRateLimitError from error
+            raise
         activities = None
     except (httpx.RequestError, ValueError, TypeError):
         activities = None
 
-    try:
-        if activities is None:
-            # No activities: keep serving what we have; with nothing cached, pull once without a snapshot.
-            if items is not None:
-                return items, None
-            return [_stored(item) for item in await simkl_api.get_user_anime_list(token)], None
+    if activities is None:
+        # No activities: keep serving what we have; with nothing cached, pull once without a snapshot.
+        if items is not None:
+            return items, None
+        return [_stored(item) for item in await simkl_api.get_user_anime_list(token)], None
 
-        if items is None or snapshot is None or not isinstance(snapshot.get("all"), str):
-            # Phase 1: the only full pull.
-            return [_stored(item) for item in await simkl_api.get_user_anime_list(token)], activities
+    if items is None or snapshot is None or not isinstance(snapshot.get("all"), str):
+        # Phase 1: the only full pull.
+        return [_stored(item) for item in await simkl_api.get_user_anime_list(token)], activities
 
-        if activities["all"] == snapshot["all"]:
-            return items, None  # Nothing changed anywhere.
+    if activities["all"] == snapshot["all"]:
+        return items, None  # Nothing changed anywhere.
 
-        before, after = _anime_bucket(snapshot), _anime_bucket(activities)
-        date_from = snapshot["all"]
-        if any(after.get(key) != before.get(key) for key in set(before) | set(after) if key not in _NOT_LIST_BUCKETS):
-            items = _merge(items, await simkl_api.get_anime_changes(token, date_from))
-        if after.get("rated_at") != before.get("rated_at"):
-            # Only rows already on a list matter; a rating on an unlisted show arrives with the list delta.
-            listed = {simkl_id_of(item) for item in items}
-            changes = [row for row in await simkl_api.get_anime_rating_changes(token, date_from)
-                       if simkl_id_of(row) in listed]
-            items = _merge(items, changes)
-        if after.get("removed_from_list") != before.get("removed_from_list"):
-            current = await simkl_api.get_anime_simkl_ids(token)
-            items = [item for item in items if simkl_id_of(item) is None or simkl_id_of(item) in current]
-        return items, activities
-    except httpx.HTTPStatusError as error:
-        if error.response.status_code == 429:
-            _record_429(uid, error)
-            raise SimklLibraryRateLimitError from error
-        raise
+    before, after = _anime_bucket(snapshot), _anime_bucket(activities)
+    date_from = snapshot["all"]
+    if any(after.get(key) != before.get(key) for key in set(before) | set(after) if key not in _NOT_LIST_BUCKETS):
+        items = _merge(items, await simkl_api.get_anime_changes(token, date_from))
+    if after.get("rated_at") != before.get("rated_at"):
+        # Only rows already on a list matter; a rating on an unlisted show arrives with the list delta.
+        listed = {simkl_id_of(item) for item in items}
+        changes = [row for row in await simkl_api.get_anime_rating_changes(token, date_from)
+                   if simkl_id_of(row) in listed]
+        items = _merge(items, changes)
+    if after.get("removed_from_list") != before.get("removed_from_list"):
+        current = await simkl_api.get_anime_simkl_ids(token)
+        items = [item for item in items if simkl_id_of(item) is None or simkl_id_of(item) in current]
+    return items, activities
 
 
 def _fresh(entry: dict, now: datetime, max_age: timedelta = _FRESH_FOR) -> bool:
@@ -184,8 +163,6 @@ async def _uncached(uid: str, token_hint: str, *, respect_budget: bool = False) 
         items = await call_with_simkl_token(uid, simkl_api.get_user_anime_list, token_hint=token_hint)
     except httpx.HTTPStatusError as error:
         if error.response.status_code == 429:
-            if not isinstance(error, simkl_api.SimklRateLimitError):
-                _record_429(uid, error)
             raise SimklLibraryRateLimitError from error
         raise
     return [_stored(item) for item in items]
@@ -259,7 +236,7 @@ async def get_simkl_library(
                 return cached
             raise SimklLibraryRateLimitError("Simkl is paused or over budget")
         items, snapshot = await call_with_simkl_token(
-            uid, lambda token: _refresh(uid, token, entry), count_strikes=count_strikes, token_hint=token_hint,
+            uid, lambda token: _refresh(token, entry), count_strikes=count_strikes, token_hint=token_hint,
         )
         fields = {"items": items, "format": _FORMAT, "checked_at": _now()}
         if snapshot is not None:
@@ -269,6 +246,11 @@ async def get_simkl_library(
         except PyMongoError as error:
             logger.warning("Could not cache Simkl library: %s", type(error).__name__)
         return items
+    except httpx.HTTPStatusError as error:
+        # The token wrapper records the pause against the account that made the request.
+        if error.response.status_code == 429:
+            raise SimklLibraryRateLimitError from error
+        raise
     finally:
         try:
             _collection.update_one(claim, {"$unset": {"claim_owner": "", "claim_until": ""}})

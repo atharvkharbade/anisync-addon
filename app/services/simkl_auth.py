@@ -3,6 +3,7 @@ from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 
+import httpx
 from quart import current_app
 
 from app.api import simkl as simkl_api
@@ -68,6 +69,14 @@ async def call_with_simkl_token[T](
         set_simkl_rate_limited(
             user_id, account_id, error.retry_after, error_code=error.error_code, remaining=error.remaining,
         )
+        raise
+    except httpx.HTTPStatusError as error:
+        if error.response.status_code == 429:
+            set_simkl_rate_limited(
+                user_id, account_id, simkl_api.parse_retry_after(error.response.headers.get("Retry-After")),
+                error_code=simkl_api._error_code(error.response),
+                remaining=simkl_api._parse_int_header(error.response, "x-ratelimit-remaining"),
+            )
         raise
     except simkl_api.SimklScrobbleLimitedError as error:
         if not error.collision:
