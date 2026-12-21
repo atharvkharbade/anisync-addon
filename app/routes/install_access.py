@@ -36,7 +36,7 @@ NOTICE_PREFIX = "anisync:notice:"
 NOTICE_ID_PREFIX = "kitsu:anisync-notice-"
 _OLD_NOTICE_IDS = {"anisync:notice:reinstall": NOTICE_ID, "anisync:notice:domain": DOMAIN_NOTICE_ID}
 NOTICE_CATALOG = {"type": "series", "id": "anisync_reinstall", "name": REINSTALL_TITLE}
-POSTER_VERSION = "4"
+POSTER_VERSION = "5"
 LEGACY_OBSERVATIONS = "legacy_uid_observations"
 DOMAIN_NOTICE_VIEWS = "domain_notice_views"
 # The old-domain install keeps working, so the move is offered, not forced: the poster shows
@@ -177,29 +177,27 @@ def domain_meta(*, landscape: bool = False) -> dict:
 
 
 def simkl_paused_meta(pause_until: float | None, *, landscape: bool = False) -> dict:
-    _, configure = _site()
     remaining_secs = max(0.0, (pause_until - time.time())) if isinstance(pause_until, (int, float)) else 0.0
-    hours = max(1, round(remaining_secs / 3600)) if remaining_secs >= 1800 else 0
-    if hours >= 1:
-        when = f"about {hours} h"
+    if remaining_secs >= 1800:
+        when = f"~{max(1, round(remaining_secs / 3600))} h"
     elif remaining_secs > 0:
-        mins = max(1, round(remaining_secs / 60))
-        when = f"about {mins} min"
+        when = f"~{max(1, round(remaining_secs / 60))} min"
     else:
-        when = "a little while"
-    title = f"Simkl is paused for {when} (daily limit)"
+        when = None
+    # Short so it fits under a portrait card.
+    title = f"Simkl 429 · back in {when}" if when else "Simkl 429 · back soon"
     detail = (
-        f"Simkl limits each account to 500 API requests per day. AniSync has paused Simkl requests "
-        f"for {when} so your account can reset cleanly. Your Simkl rows and syncing will resume "
-        f"automatically once the limit clears."
+        "Simkl is rate limiting your account (error 429), so AniSync has paused Simkl "
+        f"{f'for {when}' if when else 'for a short while'}. Your Simkl rows and sync come back "
+        "on their own after that. You don't need to do anything."
     )
     return {
         "id": SIMKL_PAUSED_NOTICE_ID,
         "type": NOTICE_CATALOG["type"],
         "name": title,
         **_poster("simkl_paused", landscape),
-        "description": f"{detail}\n\n{configure}",
-        "links": [{"name": REINSTALL_SETTINGS, "category": REINSTALL_CATEGORY, "url": configure}],
+        "description": detail,
+        "links": [],
         "videos": [],
     }
 
