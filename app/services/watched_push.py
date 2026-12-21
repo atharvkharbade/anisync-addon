@@ -443,8 +443,12 @@ def _finish(provider: str, grant: dict, mode: str, result: PushResult, status: s
                 else:
                     unset["watched_due_at"] = ""
         full_after = fields.get("watched_full_after") or _date(current.get("watched_full_after"))
-        if current.get("watched_full") and "watched_full" not in unset and full_after and full_after > now:
-            # A re-sync waiting on Simkl must still be woken up when the pause ends.
+        if (
+            current.get("watched_full") and "watched_full" not in unset and full_after
+            and (full_after > now or mode != "full")
+        ):
+            # A re-sync waiting on Simkl must still be woken up when the pause ends. Once it has
+            # ended, a failing full run keeps its own retry delay.
             if "watched_due_at" in unset:
                 due = None
             else:
