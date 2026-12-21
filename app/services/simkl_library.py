@@ -23,6 +23,7 @@ SIMKL_LIBRARY_COLLECTION = "simkl_library_cache"
 _collection = db.get_collection(SIMKL_LIBRARY_COLLECTION)
 # Calls within this window share one activities check.
 _FRESH_FOR = timedelta(seconds=60)
+SYNC_FRESH_FOR = _FRESH_FOR
 CATALOG_FRESH_FOR = timedelta(minutes=5)
 _CLAIM_FOR = timedelta(seconds=30)
 _FORMAT = 1
@@ -170,13 +171,10 @@ def _cached_items(entry: dict) -> list | None:
 
 
 def _should_skip_upstream(uid: str, *, respect_budget: bool) -> bool:
-    from app.services.db.tokens import is_simkl_budget_low, simkl_pause_until
+    from app.services.db.tokens import simkl_limits
 
-    if simkl_pause_until(uid) is not None:
-        return True
-    if respect_budget and is_simkl_budget_low(uid):
-        return True
-    return False
+    paused_until, budget_low = simkl_limits(uid)
+    return paused_until is not None or (respect_budget and budget_low)
 
 
 async def _uncached(uid: str, token_hint: str, *, respect_budget: bool = False) -> list:
@@ -235,11 +233,6 @@ async def get_simkl_library(
             entry = _collection.find_one(key) or {}
             if _fresh(entry, now, max_age):
                 return entry["items"]
-            if _should_skip_upstream(uid, respect_budget=respect_budget):
-                cached = _cached_items(entry)
-                if cached is not None:
-                    return cached
-                raise SimklLibraryRateLimitError("Simkl is paused or over budget") from None
             if not entry.get("claim_owner"):
                 break
             await asyncio.sleep(0.25)

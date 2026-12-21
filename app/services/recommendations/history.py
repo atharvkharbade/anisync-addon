@@ -456,6 +456,7 @@ async def _fetch_tracker_rows(user: dict, user_id: str, *, for_watched: bool = F
         try:
             from app.services.simkl_library import (
                 CATALOG_FRESH_FOR,
+                SYNC_FRESH_FOR as _SIMKL_SYNC_FRESH_FOR,
                 SimklLibraryRateLimitError,
                 get_simkl_library,
             )
@@ -464,8 +465,9 @@ async def _fetch_tracker_rows(user: dict, user_id: str, *, for_watched: bool = F
                 user_id,
                 user["simkl_access_token"],
                 count_strikes=False,
-                max_age=CATALOG_FRESH_FOR,
-                respect_budget=True,
+                # Watched sync keeps the exact 1-minute check and may spend the budget kept for sync.
+                max_age=_SIMKL_SYNC_FRESH_FOR if for_watched else CATALOG_FRESH_FOR,
+                respect_budget=not for_watched,
             )
             for item in items:
                 if isinstance(item, dict):

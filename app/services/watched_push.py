@@ -387,7 +387,8 @@ def _finish(provider: str, grant: dict, mode: str, result: PushResult, status: s
                     unset[f"watched_events.{kitsu_id}"] = ""
         if current.get("watched_request") == grant.get("watched_request"):
             unset["watched_sync_progress"] = ""
-            if result.retry and result.reasons == {"simkl_paused"}:
+            others = {reason.split(":", 1)[0] for reason in result.reasons} - {"simkl_paused"}
+            if result.retry and "simkl_paused" in result.reasons and others <= UNFINISHED_ONLY:
                 pause_at = (
                     datetime.fromtimestamp(result.simkl_paused_until, UTC)
                     if isinstance(result.simkl_paused_until, (int, float))
@@ -396,16 +397,21 @@ def _finish(provider: str, grant: dict, mode: str, result: PushResult, status: s
                 if pause_at <= now:
                     pause_at = now + timedelta(minutes=15)
                 unset["watched_failures"] = ""
-                if mode == "full":
-                    unset["watched_full"] = ""
+                # Simkl is read again once its pause ends; nothing here counts as a failure.
                 fields["watched_poll_at"] = pause_at
-                remaining_events = {
-                    key for key in current.get("watched_events", {}) if f"watched_events.{key}" not in unset
-                }
-                if remaining_events - result.skipped_hidden_episodes:
-                    fields["watched_due_at"] = now
+                if others:
+                    # Other work is still left over: carry on with it soon, as for any unfinished run.
+                    fields.update(watched_due_at=now + CONTINUE_AFTER, watched_bypass=True)
                 else:
-                    fields["watched_due_at"] = pause_at
+                    if mode == "full":
+                        unset["watched_full"] = ""
+                    remaining_events = {
+                        key for key in current.get("watched_events", {}) if f"watched_events.{key}" not in unset
+                    }
+                    if remaining_events - result.skipped_hidden_episodes:
+                        fields["watched_due_at"] = now
+                    else:
+                        fields["watched_due_at"] = pause_at
             elif result.retry and result.reasons and all(
                 reason.split(":", 1)[0] in UNFINISHED_ONLY for reason in result.reasons
             ):

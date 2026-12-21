@@ -251,9 +251,10 @@ async def get_cached_simkl_user_anime_list(user_id: str, token: str, status: str
         cached = None
 
     try:
-        from app.services.db.tokens import is_simkl_budget_low, simkl_pause_until
+        from app.services.db.tokens import simkl_limits
 
-        if simkl_pause_until(user_id) is not None or is_simkl_budget_low(user_id):
+        paused_until, budget_low = simkl_limits(user_id)
+        if paused_until is not None or budget_low:
             if cached:
                 return simkl_api.normalize_anime_list(cached["data"])
         # The shared library is kept current with Simkl's activities + date_from deltas.
