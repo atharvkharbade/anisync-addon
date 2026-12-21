@@ -15,7 +15,7 @@ from app.lib.log import get_logger
 from app.services.db import db, id_cache_collection, users_collection
 from app.services.db.kitsu_grants import get_kitsu_grant
 from app.services.kitsu_user_auth import call_with_kitsu_token
-from app.services.simkl_library import get_simkl_library
+from app.services.simkl_library import CATALOG_FRESH_FOR, get_simkl_library
 
 logger = get_logger("catalog")
 
@@ -613,7 +613,7 @@ async def _fetch_anilist_complete(user: dict, token: str) -> TrackerReadResult:
 async def _fetch_simkl_complete(uid: str, token: str) -> TrackerReadResult:
     try:
         # The shared library is kept current with Simkl's activities + date_from deltas.
-        raw_items = await get_simkl_library(uid, token)
+        raw_items = await get_simkl_library(uid, token, max_age=CATALOG_FRESH_FOR, respect_budget=True)
         entries = []
         bad_rows = False
         for item in raw_items:

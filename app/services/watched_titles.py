@@ -52,6 +52,7 @@ class PushResult:
     retry: bool = False
     # Short codes saying why a run was partial, logged so the cause is visible without a debugger.
     reasons: set[str] = field(default_factory=set)
+    simkl_paused_until: float | None = None
     skipped_hidden_episodes: set[str] = field(default_factory=set)
     checked_items: list[dict] = field(default_factory=list)
     updated_items: list[dict] = field(default_factory=list)

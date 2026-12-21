@@ -490,6 +490,21 @@ async def handle_simkl_catalog(user, user_id, catalog_type, catalog_id, filters,
         metas = await apply_catalog_dub_filter(metas, user, catalog_id)
 
     formatted_metas = await format_catalog_metas_async(metas, user, catalog_type, catalog_id)
+    if not formatted_metas and offset == 0:
+        from app.routes.install_access import simkl_paused_meta
+        from app.services.db.tokens import simkl_pause_until
+
+        pause_until = simkl_pause_until(str(user.get("uid") or user_id))
+        if pause_until is not None:
+            cat_cfg = (user.get("catalog_configs") or {}).get(catalog_id, {})
+            cat_shapes = user.get("catalog_shapes") or {}
+            is_landscape = (
+                (isinstance(cat_cfg, dict) and cat_cfg.get("shape") == "landscape")
+                or cat_shapes.get(catalog_id) == "landscape"
+            )
+            response = await respond_with({"metas": [simkl_paused_meta(pause_until, landscape=is_landscape)]})
+            response.headers["Cache-Control"] = "no-store"
+            return response
     return await respond_with(
         {"metas": formatted_metas},
         max_age=300,

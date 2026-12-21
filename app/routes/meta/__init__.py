@@ -10,7 +10,13 @@ from app.lib.episode_release import as_utc
 from app.lib.id_resolver import resolve, resolve_anilist_to_kitsu, resolve_mal_to_kitsu, resolve_simkl_to_kitsu
 from app.lib.log import get_logger
 from app.lib.meta_providers import get_effective_meta_providers
-from app.routes.install_access import is_notice_id, notice_meta, resolve_install
+from app.routes.install_access import (
+    SIMKL_PAUSED_NOTICE_ID,
+    is_notice_id,
+    notice_meta,
+    resolve_install,
+    simkl_paused_meta,
+)
 from app.routes.utils import is_valid_user_id, rate_limit, respond_with
 from app.services.animeschedule import get_episode_schedule
 from app.services.episode_skip import effective_skip_options
@@ -112,6 +118,13 @@ async def handle_meta(user_id: str, meta_type: str, meta_id: str):
 
     if access.has_notice and is_notice_id(meta_id):
         response = await respond_with({"meta": notice_meta(access, meta_id) or {}})
+        response.headers["Cache-Control"] = "no-store"
+        return response
+    if meta_id == SIMKL_PAUSED_NOTICE_ID:
+        from app.services.db.tokens import simkl_pause_until
+
+        pause_until = simkl_pause_until(str(access.user.get("uid") or user_id))
+        response = await respond_with({"meta": simkl_paused_meta(pause_until)})
         response.headers["Cache-Control"] = "no-store"
         return response
     if access.notice_only:

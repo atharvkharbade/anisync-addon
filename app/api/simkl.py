@@ -1,4 +1,9 @@
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
+from email.utils import parsedate_to_datetime
 from typing import Literal
 
 import httpx
@@ -13,10 +18,85 @@ TIMEOUT = 10
 
 logger = get_logger("sync")
 auth_logger = get_logger("auth")
+_rate_limit_observer: ContextVar[Callable[[dict], None] | None] = ContextVar("simkl_rate_limit_observer", default=None)
+
+
+@contextmanager
+def observe_rate_limits(callback: Callable[[dict], None]) -> Iterator[None]:
+    """Observe rate-limit headers from authenticated Simkl responses in this async context."""
+    tok = _rate_limit_observer.set(callback)
+    try:
+        yield
+    finally:
+        _rate_limit_observer.reset(tok)
+
+
+def parse_retry_after(value: str | None, *, now: datetime | None = None) -> int | None:
+    """Parse Retry-After as integer seconds or an HTTP date; return seconds or None."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    if text.isdigit():
+        return int(text)
+    try:
+        target = parsedate_to_datetime(text)
+        if target.tzinfo is None:
+            target = target.replace(tzinfo=UTC)
+        ref = now or datetime.now(UTC)
+        return max(0, int((target - ref).total_seconds()))
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _parse_int_header(resp: httpx.Response, name: str) -> int | None:
+    raw = resp.headers.get(name)
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        return None
+
+
+def _parse_reset_at(resp: httpx.Response) -> float | None:
+    raw = resp.headers.get("x-ratelimit-reset")
+    if not raw:
+        return None
+    text = str(raw).strip()
+    if text.isdigit():
+        val = int(text)
+        if val > 1_000_000_000:
+            return float(val)
+        return time.time() + max(0, val)
+    seconds = parse_retry_after(text)
+    return (time.time() + seconds) if seconds is not None else None
 
 
 class SimklTokenInvalidError(Exception):
     pass
+
+
+class SimklRateLimitError(httpx.HTTPStatusError):
+    def __init__(
+        self,
+        resp: httpx.Response,
+        *,
+        retry_after: int | None = None,
+        remaining: int | None = None,
+        error_code: str | None = None,
+        reset_at: float | None = None,
+    ):
+        self.retry_after = retry_after
+        self.remaining = remaining
+        self.error_code = error_code
+        self.reset_at = reset_at
+        detail = f", {error_code}" if error_code else ""
+        super().__init__(f"Simkl rate limited (HTTP 429{detail})", request=resp.request, response=resp)
 
 
 async def _request(
@@ -46,8 +126,26 @@ async def _request(
     url = f"{BASE_URL}{path}" if path.startswith("/") else path
     client = get_client()
     if method == "GET":
-        return await client.get(url, params=query, headers=headers, timeout=timeout)
-    return await client.post(url, params=query, headers=headers, json=json, data=data, auth=auth, timeout=timeout)
+        resp = await client.get(url, params=query, headers=headers, timeout=timeout)
+    else:
+        resp = await client.post(url, params=query, headers=headers, json=json, data=data, auth=auth, timeout=timeout)
+    if token:
+        observer = _rate_limit_observer.get()
+        if observer is not None:
+            remaining = _parse_int_header(resp, "x-ratelimit-remaining")
+            reset_at = _parse_reset_at(resp)
+            if remaining is not None or resp.status_code == 429:
+                try:
+                    observer({
+                        "status_code": resp.status_code,
+                        "remaining": remaining,
+                        "reset_at": reset_at,
+                        "retry_after": parse_retry_after(resp.headers.get("Retry-After")) if resp.status_code == 429 else None,
+                        "error_code": _error_code(resp) if resp.status_code == 429 else None,
+                    })
+                except Exception:
+                    pass
+    return resp
 
 
 async def get_anime(simkl_id: str) -> dict | None:
@@ -78,6 +176,14 @@ def _error_code(resp: httpx.Response) -> str | None:
 
 
 def _raise_for_status(resp: httpx.Response, token: str | None = None) -> None:
+    if resp.status_code == 429:
+        raise SimklRateLimitError(
+            resp,
+            retry_after=parse_retry_after(resp.headers.get("Retry-After")),
+            remaining=_parse_int_header(resp, "x-ratelimit-remaining"),
+            error_code=_error_code(resp),
+            reset_at=_parse_reset_at(resp),
+        )
     if resp.status_code in (401, 403):
         error = _error_code(resp)
         if resp.status_code == 401 and error == "user_token_required":
@@ -280,8 +386,20 @@ def _parse_anime_list(response: httpx.Response, token: str) -> list:
 
 
 class SimklScrobbleLimitedError(Exception):
-    def __init__(self, *, collision: bool):
+    def __init__(
+        self,
+        *,
+        collision: bool,
+        retry_after: int | None = None,
+        remaining: int | None = None,
+        error_code: str | None = None,
+        reset_at: float | None = None,
+    ):
         self.collision = collision
+        self.retry_after = retry_after
+        self.remaining = remaining
+        self.error_code = error_code
+        self.reset_at = reset_at
         super().__init__("Simkl scrobble is rate limited")
 
 
@@ -294,7 +412,13 @@ async def scrobble(token: str, action: str, payload: dict, *, min_progress: int)
         return "scrobble"
     collision = resp.status_code == 400 and _error_code(resp) == "RATE_LIMIT"
     if collision or resp.status_code == 429:
-        raise SimklScrobbleLimitedError(collision=collision)
+        raise SimklScrobbleLimitedError(
+            collision=collision,
+            retry_after=parse_retry_after(resp.headers.get("Retry-After")) if resp.status_code == 429 else None,
+            remaining=_parse_int_header(resp, "x-ratelimit-remaining") if resp.status_code == 429 else None,
+            error_code=_error_code(resp) if resp.status_code == 429 else None,
+            reset_at=_parse_reset_at(resp) if resp.status_code == 429 else None,
+        )
     _raise_for_status(resp, token)
     body = resp.json()
     result = body.get("action") if isinstance(body, dict) else None
@@ -359,7 +483,7 @@ async def sync_history(
         if isinstance(missing, dict) and any(missing.values()):
             return False
         return True
-    except (SimklTokenInvalidError, SimklScopeError):
+    except (SimklTokenInvalidError, SimklScopeError, SimklRateLimitError):
         raise
     except Exception as e:
         if raise_on_failure:
@@ -381,7 +505,7 @@ async def add_to_list(
         resp = await _request("POST", "/sync/add-to-list", token=token, json=payload)
         _raise_for_status(resp, token)
         return True
-    except (SimklTokenInvalidError, SimklScopeError):
+    except (SimklTokenInvalidError, SimklScopeError, SimklRateLimitError):
         raise
     except Exception as e:
         logger.error("Failed to update Simkl list status to %s: %s", status, type(e).__name__)
