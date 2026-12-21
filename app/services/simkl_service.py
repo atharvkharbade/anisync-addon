@@ -9,7 +9,7 @@ from app.services.simkl_membership import (
     SimklMembershipRateLimitError,
     get_simkl_membership,
 )
-from app.services.simkl_writes import SimklWriteBusyError, simkl_write_lease
+from app.services.simkl_writes import SimklWriteBusyError, SimklWritePausedError, simkl_write_lease
 from app.services.sync_result import TrackerResult
 
 logger = get_logger("sync")
@@ -190,15 +190,15 @@ async def sync_simkl_result(
                         logger.debug("Simkl marked as completed: %s", ids)
                 except SimklTokenInvalidError:
                     raise
-                except simkl_api.SimklRateLimitError:
-                    logger.debug("Simkl add_to_list hit 429; pause recorded")
+                except (simkl_api.SimklRateLimitError, SimklWritePausedError):
+                    logger.debug("Simkl add_to_list skipped: Simkl is paused (429)")
                 except Exception as list_err:
                     logger.warning("Simkl add_to_list failed (best-effort): %s", list_err)
 
             return TrackerResult.from_status(UpdateStatus.OK)
         else:
             return TrackerResult.from_status(UpdateStatus.FAIL, reason="history update failed")
-    except simkl_api.SimklRateLimitError:
+    except (simkl_api.SimklRateLimitError, SimklWritePausedError):
         return TrackerResult.from_status(UpdateStatus.FAIL, reason="rate limited", skipped=True)
     except SimklWriteBusyError:
         return TrackerResult("skipped", "busy")

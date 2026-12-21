@@ -11,6 +11,10 @@ class SimklWriteBusyError(Exception):
     pass
 
 
+class SimklWritePausedError(SimklWriteBusyError):
+    """Simkl got paused (429) while this write waited for the lease."""
+
+
 @asynccontextmanager
 async def simkl_write_lease(user: dict, *, wait: float = 5):
     account = user.get("simkl_id")
@@ -19,6 +23,11 @@ async def simkl_write_lease(user: dict, *, wait: float = 5):
     if owner is None:
         raise SimklWriteBusyError
     try:
+        from app.services.db.tokens import simkl_pause_until
+
+        # Another worker may have hit a 429 while this one waited: don't send into the pause.
+        if simkl_pause_until(str(user["uid"])) is not None:
+            raise SimklWritePausedError
         async with asyncio.timeout(25):
             yield
     finally:

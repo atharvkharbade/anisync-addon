@@ -89,6 +89,11 @@ def _simkl_account_id(uid: str, simkl_id: str | int | None = None) -> str:
         return ""
 
 
+def simkl_account_id(uid: str) -> str:
+    """The Simkl account connected right now; read it before a call so a later switch can't be paused."""
+    return _simkl_account_id(str(uid))
+
+
 def set_simkl_rate_limited(
     uid: str,
     simkl_id: str | int | None,
@@ -99,22 +104,24 @@ def set_simkl_rate_limited(
 ) -> float:
     """Pause Simkl calls for this user's connected Simkl account.
 
-    Uses $max when the same Simkl account is already paused so concurrent 429s never shorten it.
+    Never shortens an existing pause for the same Simkl account.
     """
     uid_str = str(uid)
     sid = _simkl_account_id(uid_str, simkl_id)
     clamped = simkl_rate_limit_seconds(seconds)
     until = time.time() + clamped
     try:
-        res = users_collection.update_one(
-            {"uid": uid_str, "simkl_rate_limited_id": sid},
-            {"$max": {"simkl_rate_limited_until": until}},
+        # One conditional write: a pause for this account only ever grows, even with 429s racing.
+        users_collection.update_one(
+            {
+                "uid": uid_str,
+                "$or": [
+                    {"simkl_rate_limited_id": {"$ne": sid}},
+                    {"simkl_rate_limited_until": {"$not": {"$gte": until}}},
+                ],
+            },
+            {"$set": {"simkl_rate_limited_until": until, "simkl_rate_limited_id": sid}},
         )
-        if not res.matched_count:
-            users_collection.update_one(
-                {"uid": uid_str},
-                {"$set": {"simkl_rate_limited_until": until, "simkl_rate_limited_id": sid}},
-            )
     except Exception as e:
         logger.error("Failed to store Simkl rate-limit pause: %s", type(e).__name__)
     logger.warning(
@@ -180,6 +187,12 @@ def simkl_pause_until(uid: str) -> float | None:
     return _pause_from(_read_simkl_limits(uid))
 
 
+# uid -> when this worker last cleared (or saw no) low-budget state. Low values saved by another
+# worker are still cleared within _BUDGET_CLEAR_EVERY seconds of a healthy reply here.
+_budget_cleared_at: dict[str, float] = {}
+_BUDGET_CLEAR_EVERY = 300
+
+
 def record_simkl_budget(
     uid: str,
     remaining: int | None,
@@ -191,8 +204,13 @@ def record_simkl_budget(
     if remaining is None:
         return
     uid_str = str(uid)
+    now = time.time()
+    if remaining >= SIMKL_BUDGET_RECORD_THRESHOLD and now - _budget_cleared_at.get(uid_str, 0.0) < _BUDGET_CLEAR_EVERY:
+        # Cleared recently in this worker: skip a write that would change nothing.
+        return
     try:
         if remaining < SIMKL_BUDGET_RECORD_THRESHOLD:
+            _budget_cleared_at.pop(uid_str, None)
             sid = _simkl_account_id(uid_str, simkl_id)
             set_fields: dict = {
                 "simkl_budget_remaining": int(remaining),
@@ -217,6 +235,9 @@ def record_simkl_budget(
                     }
                 },
             )
+            if len(_budget_cleared_at) >= 10_000:
+                _budget_cleared_at.clear()
+            _budget_cleared_at[uid_str] = now
     except Exception as e:
         logger.debug("Could not update Simkl budget state: %s", type(e).__name__)
 

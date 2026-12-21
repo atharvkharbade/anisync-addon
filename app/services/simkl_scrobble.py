@@ -9,7 +9,7 @@ from app.services.simkl_membership import (
     get_simkl_membership,
 )
 from app.services.simkl_service import is_completed_on_list, matches_membership, rewatch_completed_enabled
-from app.services.simkl_writes import SimklWriteBusyError, simkl_write_lease
+from app.services.simkl_writes import SimklWriteBusyError, SimklWritePausedError, simkl_write_lease
 from app.services.sync_result import TrackerResult
 
 _logger = get_logger("sync")
@@ -82,7 +82,7 @@ async def sync_scrobble(user, ids, played, action, before_write) -> TrackerResul
             outcome = await call_with_simkl_token(
                 user["uid"], update, count_strikes=action == "stop", token_hint=token
             )
-    except simkl_api.SimklScrobbleLimitedError:
+    except (simkl_api.SimklScrobbleLimitedError, SimklWritePausedError):
         return TrackerResult("skipped", "rate limited")
     except SimklWriteBusyError:
         return TrackerResult("skipped", "busy")

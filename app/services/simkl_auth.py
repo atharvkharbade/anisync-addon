@@ -27,6 +27,7 @@ async def call_with_simkl_token[T](
         record_simkl_budget,
         reset_simkl_error_counter,
         set_simkl_rate_limited,
+        simkl_account_id,
     )
     from app.services.db.tokens import mark_simkl_reconnect
 
@@ -37,9 +38,12 @@ async def call_with_simkl_token[T](
     if not token:
         raise SimklTokenUnavailableError("Simkl token is unavailable")
 
+    # Read the account before the call: a 429 must pause the account that made the request.
+    account_id = simkl_account_id(user_id)
+
     def _observe(info: dict) -> None:
         if info.get("remaining") is not None:
-            record_simkl_budget(user_id, info["remaining"], reset_at=info.get("reset_at"))
+            record_simkl_budget(user_id, info["remaining"], reset_at=info.get("reset_at"), simkl_id=account_id)
 
     try:
         with simkl_api.observe_rate_limits(_observe):
@@ -62,13 +66,13 @@ async def call_with_simkl_token[T](
                     raise
     except simkl_api.SimklRateLimitError as error:
         set_simkl_rate_limited(
-            user_id, None, error.retry_after, error_code=error.error_code, remaining=error.remaining,
+            user_id, account_id, error.retry_after, error_code=error.error_code, remaining=error.remaining,
         )
         raise
     except simkl_api.SimklScrobbleLimitedError as error:
         if not error.collision:
             set_simkl_rate_limited(
-                user_id, None, error.retry_after, error_code=error.error_code, remaining=error.remaining,
+                user_id, account_id, error.retry_after, error_code=error.error_code, remaining=error.remaining,
             )
         raise
     except simkl_api.SimklScopeError as error:

@@ -157,6 +157,7 @@ def set_preference(provider: str, grant: dict, enabled: bool) -> bool:
     if enabled:
         if not grant.get("watched_started"):
             fields.update(watched_full=token_hex(16), watched_started=True)
+            update["$unset"] = {"watched_full_after": ""}
         request_id = token_hex(16)
         fields.update(
             watched_request=request_id,
@@ -167,7 +168,7 @@ def set_preference(provider: str, grant: dict, enabled: bool) -> bool:
     else:
         update["$unset"] = dict.fromkeys((
             "watched_due_at", "watched_poll_at", "watched_request", "watched_events",
-            "watched_bypass", "watched_failures", "watched_sync_progress",
+            "watched_bypass", "watched_failures", "watched_sync_progress", "watched_full_after",
         ), "")
     if not grants(provider).update_one(selector(grant), update).matched_count:
         raise LinkConflict()
@@ -184,7 +185,7 @@ def request_full(provider: str, grant: dict) -> bool:
         "watched_full": token_hex(16), "watched_request": request_id, "watched_resync_at": now,
         "watched_due_at": now, "watched_bypass": True,
         "watched_sync_progress": _progress_doc("queued", "queued", request_id, 0, 0),
-    }}).matched_count:
+    }, "$unset": {"watched_full_after": ""}}).matched_count:
         raise LinkConflict()
     return True
 
@@ -398,13 +399,15 @@ def _finish(provider: str, grant: dict, mode: str, result: PushResult, status: s
                     pause_at = now + timedelta(minutes=15)
                 unset["watched_failures"] = ""
                 # Simkl is read again once its pause ends; nothing here counts as a failure.
-                fields["watched_poll_at"] = pause_at
                 if others:
-                    # Other work is still left over: carry on with it soon, as for any unfinished run.
+                    # Other work is still left over: carry on with it soon in the same mode.
                     fields.update(watched_due_at=now + CONTINUE_AFTER, watched_bypass=True)
                 else:
                     if mode == "full":
-                        unset["watched_full"] = ""
+                        # Keep the re-sync for when Simkl is back; new episodes still push meanwhile.
+                        fields["watched_full_after"] = pause_at
+                    else:
+                        fields["watched_poll_at"] = pause_at
                     remaining_events = {
                         key for key in current.get("watched_events", {}) if f"watched_events.{key}" not in unset
                     }
@@ -427,6 +430,7 @@ def _finish(provider: str, grant: dict, mode: str, result: PushResult, status: s
                 unset["watched_failures"] = ""
                 if mode == "full":
                     unset["watched_full"] = ""
+                    unset["watched_full_after"] = ""
                 if mode in ("full", "poll"):
                     fields["watched_poll_at"] = now + POLL_INTERVAL
                 remaining_events = {
@@ -438,10 +442,29 @@ def _finish(provider: str, grant: dict, mode: str, result: PushResult, status: s
                     fields["watched_due_at"] = now + POLL_INTERVAL
                 else:
                     unset["watched_due_at"] = ""
+        full_after = fields.get("watched_full_after") or _date(current.get("watched_full_after"))
+        if current.get("watched_full") and "watched_full" not in unset and full_after:
+            # A re-sync waiting on Simkl must still be woken up when the pause ends.
+            if "watched_due_at" in unset:
+                due = None
+            else:
+                due = fields.get("watched_due_at") or _date(current.get("watched_due_at"))
+            if due is None or due > full_after:
+                fields["watched_due_at"] = full_after
+                unset.pop("watched_due_at", None)
         update = {"$set": fields}
         if unset:
             update["$unset"] = unset
         collection.update_one(scope, update)
+
+
+def _pick_mode(grant: dict, now: datetime) -> str:
+    poll_at = _date(grant.get("watched_poll_at"))
+    full_after = _date(grant.get("watched_full_after"))
+    # A re-sync waiting on a Simkl pause lets event and poll runs go first.
+    if grant.get("watched_full") and not (full_after and full_after > now):
+        return "full"
+    return "poll" if poll_at and poll_at <= now else "events"
 
 
 async def _run_claimed(uid: str, provider: str, key: str, owner: str) -> None:
@@ -452,8 +475,7 @@ async def _run_claimed(uid: str, provider: str, key: str, owner: str) -> None:
         return
     request = {**consent_scope(grant), "watched_request": grant.get("watched_request")}
     last = _date(grant.get("watched_attempted_at"))
-    poll_at = _date(grant.get("watched_poll_at"))
-    mode = "full" if grant.get("watched_full") else "poll" if poll_at and poll_at <= now else "events"
+    mode = _pick_mode(grant, now)
     gap = EVENT_GAP if mode == "events" and not grant.get("watched_failures") else MIN_INTERVAL
     if not grant.get("watched_bypass") and last and last + gap > now:
         collection.update_one(
