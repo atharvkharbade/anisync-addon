@@ -23,6 +23,7 @@ SIMKL_LIBRARY_COLLECTION = "simkl_library_cache"
 _collection = db.get_collection(SIMKL_LIBRARY_COLLECTION)
 # Calls within this window share one activities check.
 _FRESH_FOR = timedelta(seconds=60)
+CATALOG_FRESH_FOR = timedelta(minutes=5)
 _CLAIM_FOR = timedelta(seconds=30)
 _FORMAT = 1
 # Activity buckets that are not list membership or status.
@@ -91,7 +92,21 @@ def _anime_bucket(activities: dict) -> dict:
     return bucket if isinstance(bucket, dict) else {}
 
 
-async def _refresh(token: str, entry: dict) -> tuple[list, dict | None]:
+def _record_429(uid: str, error: httpx.HTTPStatusError) -> None:
+    from app.services.db.tokens import set_simkl_rate_limited
+
+    if isinstance(error, simkl_api.SimklRateLimitError):
+        retry_after = error.retry_after
+        error_code = error.error_code
+        remaining = error.remaining
+    else:
+        retry_after = simkl_api.parse_retry_after(error.response.headers.get("Retry-After"))
+        error_code = simkl_api._error_code(error.response)
+        remaining = simkl_api._parse_int_header(error.response, "x-ratelimit-remaining")
+    set_simkl_rate_limited(uid, None, retry_after, error_code=error_code, remaining=remaining)
+
+
+async def _refresh(uid: str, token: str, entry: dict) -> tuple[list, dict | None]:
     """Bring the cached list up to date. Returns (items, snapshot to save or None to keep the old one)."""
     snapshot = entry.get("snapshot") if isinstance(entry.get("snapshot"), dict) else None
     items = entry.get("items") if isinstance(entry.get("items"), list) else None
@@ -102,6 +117,7 @@ async def _refresh(token: str, entry: dict) -> tuple[list, dict | None]:
             raise ValueError("Simkl activities without a timestamp")
     except httpx.HTTPStatusError as error:
         if error.response.status_code == 429:
+            _record_429(uid, error)
             raise SimklLibraryRateLimitError from error
         activities = None
     except (httpx.RequestError, ValueError, TypeError):
@@ -137,41 +153,74 @@ async def _refresh(token: str, entry: dict) -> tuple[list, dict | None]:
         return items, activities
     except httpx.HTTPStatusError as error:
         if error.response.status_code == 429:
+            _record_429(uid, error)
             raise SimklLibraryRateLimitError from error
         raise
 
 
-def _fresh(entry: dict, now: datetime) -> bool:
+def _fresh(entry: dict, now: datetime, max_age: timedelta = _FRESH_FOR) -> bool:
     checked_at = entry.get("checked_at")
-    return entry.get("format") == _FORMAT and "items" in entry and checked_at is not None and checked_at > now - _FRESH_FOR
+    return entry.get("format") == _FORMAT and "items" in entry and checked_at is not None and checked_at > now - max_age
 
 
-async def _uncached(uid: str, token_hint: str) -> list:
+def _cached_items(entry: dict) -> list | None:
+    if isinstance(entry.get("items"), list) and entry.get("format") == _FORMAT:
+        return entry["items"]
+    return None
+
+
+def _should_skip_upstream(uid: str, *, respect_budget: bool) -> bool:
+    from app.services.db.tokens import is_simkl_budget_low, simkl_pause_until
+
+    if simkl_pause_until(uid) is not None:
+        return True
+    if respect_budget and is_simkl_budget_low(uid):
+        return True
+    return False
+
+
+async def _uncached(uid: str, token_hint: str, *, respect_budget: bool = False) -> list:
+    if _should_skip_upstream(uid, respect_budget=respect_budget):
+        raise SimklLibraryRateLimitError("Simkl is paused or over budget")
     try:
         items = await call_with_simkl_token(uid, simkl_api.get_user_anime_list, token_hint=token_hint)
     except httpx.HTTPStatusError as error:
         if error.response.status_code == 429:
+            if not isinstance(error, simkl_api.SimklRateLimitError):
+                _record_429(uid, error)
             raise SimklLibraryRateLimitError from error
         raise
     return [_stored(item) for item in items]
 
 
-async def get_simkl_library(uid: str, token_hint: str, *, count_strikes: bool = True) -> list:
-    """The user's whole Simkl anime list (every status), refreshed at most once a minute across workers."""
+async def get_simkl_library(
+    uid: str,
+    token_hint: str,
+    *,
+    count_strikes: bool = True,
+    max_age: timedelta = _FRESH_FOR,
+    respect_budget: bool = False,
+) -> list:
+    """The user's whole Simkl anime list (every status), refreshed at most once per ``max_age`` across workers."""
     now = _now()
     key = {"_id": uid}
     owner = token_hex(16)
     try:
         _ensure_indexes()
         entry = _collection.find_one(key) or {}
-        if _fresh(entry, now):
+        if _fresh(entry, now, max_age):
             return entry["items"]
+        if _should_skip_upstream(uid, respect_budget=respect_budget):
+            cached = _cached_items(entry)
+            if cached is not None:
+                return cached
+            raise SimklLibraryRateLimitError("Simkl is paused or over budget")
         _collection.update_one(
             {
                 **key,
                 "$and": [
                     {"$or": [
-                        {"checked_at": {"$exists": False}}, {"checked_at": {"$lte": now - _FRESH_FOR}},
+                        {"checked_at": {"$exists": False}}, {"checked_at": {"$lte": now - max_age}},
                         {"format": {"$ne": _FORMAT}},
                     ]},
                     {"$or": [{"claim_until": {"$exists": False}}, {"claim_until": {"$lte": now}}]},
@@ -184,17 +233,25 @@ async def get_simkl_library(uid: str, token_hint: str, *, count_strikes: bool = 
         # Another worker is refreshing: wait for its result.
         for _ in range(40):
             entry = _collection.find_one(key) or {}
-            if _fresh(entry, now):
+            if _fresh(entry, now, max_age):
                 return entry["items"]
+            if _should_skip_upstream(uid, respect_budget=respect_budget):
+                cached = _cached_items(entry)
+                if cached is not None:
+                    return cached
+                raise SimklLibraryRateLimitError("Simkl is paused or over budget") from None
             if not entry.get("claim_owner"):
                 break
             await asyncio.sleep(0.25)
-        if isinstance(entry.get("items"), list) and entry.get("format") == _FORMAT:
-            return entry["items"]
+        cached = _cached_items(entry)
+        if cached is not None:
+            return cached
+        if _should_skip_upstream(uid, respect_budget=respect_budget):
+            raise SimklLibraryRateLimitError("Simkl is paused or over budget") from None
         raise SimklLibraryBusyError from None
     except PyMongoError as error:
         logger.warning("Simkl library cache unavailable: %s", type(error).__name__)
-        return await _uncached(uid, token_hint)
+        return await _uncached(uid, token_hint, respect_budget=respect_budget)
 
     claim = {**key, "claim_owner": owner}
     try:
@@ -202,8 +259,14 @@ async def get_simkl_library(uid: str, token_hint: str, *, count_strikes: bool = 
         entry = _collection.find_one(claim) or {}
         if entry.get("format") != _FORMAT:
             entry = {}
+        # Re-check right before calling Simkl in case another worker hit 429 while we claimed.
+        if _should_skip_upstream(uid, respect_budget=respect_budget):
+            cached = _cached_items(entry)
+            if cached is not None:
+                return cached
+            raise SimklLibraryRateLimitError("Simkl is paused or over budget")
         items, snapshot = await call_with_simkl_token(
-            uid, lambda token: _refresh(token, entry), count_strikes=count_strikes, token_hint=token_hint,
+            uid, lambda token: _refresh(uid, token, entry), count_strikes=count_strikes, token_hint=token_hint,
         )
         fields = {"items": items, "format": _FORMAT, "checked_at": _now()}
         if snapshot is not None:

@@ -112,6 +112,22 @@ async def handle_combined_catalog(user, user_id, catalog_type, catalog_id, filte
         partial = partial or bool(kitsu_link)
         logger.exception("Combined watchlist catalog load failed for status %s", comb_status)
 
+    if not metas and offset == 0 and simkl_enabled:
+        from app.routes.install_access import simkl_paused_meta
+        from app.services.db.tokens import simkl_pause_until
+
+        pause_until = simkl_pause_until(str(user.get("uid") or user_id))
+        if pause_until is not None:
+            cat_cfg = (user.get("catalog_configs") or {}).get(catalog_id, {})
+            cat_shapes = user.get("catalog_shapes") or {}
+            is_landscape = (
+                (isinstance(cat_cfg, dict) and cat_cfg.get("shape") == "landscape")
+                or cat_shapes.get(catalog_id) == "landscape"
+            )
+            response = await respond_with({"metas": [simkl_paused_meta(pause_until, landscape=is_landscape)]})
+            response.headers["Cache-Control"] = "no-store"
+            return response
+
     if kitsu_contributed or partial:
         response = await respond_with({"metas": metas})
         response.headers["Cache-Control"] = "private, no-store" if kitsu_contributed else "no-store"

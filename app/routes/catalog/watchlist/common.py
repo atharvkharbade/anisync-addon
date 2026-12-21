@@ -251,10 +251,18 @@ async def get_cached_simkl_user_anime_list(user_id: str, token: str, status: str
         cached = None
 
     try:
-        # The shared library is kept current with Simkl's activities + date_from deltas.
-        from app.services.simkl_library import get_simkl_library, items_with_status
+        from app.services.db.tokens import is_simkl_budget_low, simkl_pause_until
 
-        collection = items_with_status(await get_simkl_library(user_id, token), status)
+        if simkl_pause_until(user_id) is not None or is_simkl_budget_low(user_id):
+            if cached:
+                return simkl_api.normalize_anime_list(cached["data"])
+        # The shared library is kept current with Simkl's activities + date_from deltas.
+        from app.services.simkl_library import CATALOG_FRESH_FOR, get_simkl_library, items_with_status
+
+        collection = items_with_status(
+            await get_simkl_library(user_id, token, max_age=CATALOG_FRESH_FOR, respect_budget=True),
+            status,
+        )
         try:
             cache_col.update_one(
                 {"uid": user_id, "tracker": "simkl", "status": status},

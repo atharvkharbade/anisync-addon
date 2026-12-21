@@ -33,6 +33,7 @@ class HistoryShows(dict):
         self.complete = True
         # A source could not be read at all (unlike a capped or partial list).
         self.failed = False
+        self.simkl_paused_until: float | None = None
         self.conflicts: list[dict] = []
 
 
@@ -451,13 +452,33 @@ async def _fetch_tracker_rows(user: dict, user_id: str, *, for_watched: bool = F
             logger.warning("AniList recommendation history incomplete: %s", type(error).__name__)
 
     if user.get("simkl_access_token") and user.get("simkl_enabled", True):
+        was_complete = merged.complete
         try:
-            from app.services.simkl_library import get_simkl_library
+            from app.services.simkl_library import (
+                CATALOG_FRESH_FOR,
+                SimklLibraryRateLimitError,
+                get_simkl_library,
+            )
 
-            items = await get_simkl_library(user_id, user["simkl_access_token"], count_strikes=False)
+            items = await get_simkl_library(
+                user_id,
+                user["simkl_access_token"],
+                count_strikes=False,
+                max_age=CATALOG_FRESH_FOR,
+                respect_budget=True,
+            )
             for item in items:
                 if isinstance(item, dict):
                     add("simkl", _simkl_show(item))
+        except SimklLibraryRateLimitError:
+            from app.services.db.tokens import simkl_pause_until
+
+            merged.complete = False
+            merged.failed = True
+            pause_until = simkl_pause_until(user_id)
+            if was_complete and pause_until is not None:
+                merged.simkl_paused_until = pause_until
+            logger.warning("Simkl recommendation history incomplete: SimklLibraryRateLimitError")
         except Exception as error:
             merged.complete = False
             merged.failed = True
@@ -467,6 +488,7 @@ async def _fetch_tracker_rows(user: dict, user_id: str, *, for_watched: bool = F
         grant = get_kitsu_grant(user, {"link_id": 1, "token_expired": 1})
         if not grant or grant.get("token_expired"):
             merged.complete = False
+            merged.simkl_paused_until = None
         else:
             try:
                 library = await call_with_kitsu_token(
@@ -479,11 +501,15 @@ async def _fetch_tracker_rows(user: dict, user_id: str, *, for_watched: bool = F
                     for entry in library.entries:
                         add("kitsu", _kitsu_show(entry, language), kitsu_attributes=entry.get("anime"))
                     merged.complete &= library.complete
+                    if not library.complete:
+                        merged.simkl_paused_until = None
                 else:
                     merged.complete = False
+                    merged.simkl_paused_until = None
             except Exception as error:
                 merged.complete = False
                 merged.failed = True
+                merged.simkl_paused_until = None
                 logger.warning("Kitsu recommendation history incomplete: %s", type(error).__name__)
 
     return rows, merged

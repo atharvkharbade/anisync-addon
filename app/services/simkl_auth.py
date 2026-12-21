@@ -24,7 +24,9 @@ async def call_with_simkl_token[T](
     from app.services.db import (
         get_or_refresh_simkl_token,
         handle_invalid_simkl_token,
+        record_simkl_budget,
         reset_simkl_error_counter,
+        set_simkl_rate_limited,
     )
     from app.services.db.tokens import mark_simkl_reconnect
 
@@ -35,24 +37,40 @@ async def call_with_simkl_token[T](
     if not token:
         raise SimklTokenUnavailableError("Simkl token is unavailable")
 
+    def _observe(info: dict) -> None:
+        if info.get("remaining") is not None:
+            record_simkl_budget(user_id, info["remaining"], reset_at=info.get("reset_at"))
+
     try:
-        try:
-            result = await fn(token)
-        except simkl_api.SimklTokenInvalidError:
-            if simkl_version_for_token(token) == "v1":
-                if count_strikes:
-                    handle_invalid_simkl_token(user_id)
-                raise
-            replacement = await get_or_refresh_simkl_token(user_id, force=True, rejected_token=token)
-            if not replacement or replacement == token:
-                raise
-            token = replacement
+        with simkl_api.observe_rate_limits(_observe):
             try:
                 result = await fn(token)
             except simkl_api.SimklTokenInvalidError:
-                if count_strikes:
-                    handle_invalid_simkl_token(user_id, expected_token=token)
-                raise
+                if simkl_version_for_token(token) == "v1":
+                    if count_strikes:
+                        handle_invalid_simkl_token(user_id)
+                    raise
+                replacement = await get_or_refresh_simkl_token(user_id, force=True, rejected_token=token)
+                if not replacement or replacement == token:
+                    raise
+                token = replacement
+                try:
+                    result = await fn(token)
+                except simkl_api.SimklTokenInvalidError:
+                    if count_strikes:
+                        handle_invalid_simkl_token(user_id, expected_token=token)
+                    raise
+    except simkl_api.SimklRateLimitError as error:
+        set_simkl_rate_limited(
+            user_id, None, error.retry_after, error_code=error.error_code, remaining=error.remaining,
+        )
+        raise
+    except simkl_api.SimklScrobbleLimitedError as error:
+        if not error.collision:
+            set_simkl_rate_limited(
+                user_id, None, error.retry_after, error_code=error.error_code, remaining=error.remaining,
+            )
+        raise
     except simkl_api.SimklScopeError as error:
         mark_simkl_reconnect(user_id, token, error.reason)
         raise

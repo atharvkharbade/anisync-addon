@@ -56,6 +56,175 @@ def is_anilist_rate_limited(user: dict) -> bool:
     return isinstance(until, (int, float)) and until > time.time()
 
 
+SIMKL_RATE_LIMIT_DEFAULT_SECONDS = 15 * 60
+SIMKL_RATE_LIMIT_MAX_SECONDS = 24 * 3600
+SIMKL_BUDGET_RECORD_THRESHOLD = 100
+SIMKL_BUDGET_LOW_THRESHOLD = 50
+SIMKL_BUDGET_STALE_SECONDS = 6 * 3600
+
+
+def simkl_rate_limit_seconds(retry_after: int | str | None) -> int:
+    """Pause length after a Simkl 429: Retry-After when given, else 15 min, capped at 24 h."""
+    if isinstance(retry_after, str):
+        from app.api.simkl import parse_retry_after
+
+        seconds = parse_retry_after(retry_after)
+    elif isinstance(retry_after, (int, float)):
+        seconds = int(retry_after)
+    else:
+        seconds = None
+    if seconds is None or seconds <= 0:
+        seconds = SIMKL_RATE_LIMIT_DEFAULT_SECONDS
+    return min(SIMKL_RATE_LIMIT_MAX_SECONDS, seconds)
+
+
+def _simkl_account_id(uid: str, simkl_id: str | int | None = None) -> str:
+    if simkl_id is not None and str(simkl_id).strip():
+        return str(simkl_id).strip()
+    try:
+        doc = users_collection.find_one({"uid": str(uid)}, {"simkl_id": 1}) or {}
+        val = doc.get("simkl_id")
+        return str(val).strip() if val is not None else ""
+    except Exception:
+        return ""
+
+
+def set_simkl_rate_limited(
+    uid: str,
+    simkl_id: str | int | None,
+    seconds: int | str | None,
+    *,
+    error_code: str | None = None,
+    remaining: int | None = None,
+) -> float:
+    """Pause Simkl calls for this user's connected Simkl account.
+
+    Uses $max when the same Simkl account is already paused so concurrent 429s never shorten it.
+    """
+    uid_str = str(uid)
+    sid = _simkl_account_id(uid_str, simkl_id)
+    clamped = simkl_rate_limit_seconds(seconds)
+    until = time.time() + clamped
+    try:
+        res = users_collection.update_one(
+            {"uid": uid_str, "simkl_rate_limited_id": sid},
+            {"$max": {"simkl_rate_limited_until": until}},
+        )
+        if not res.matched_count:
+            users_collection.update_one(
+                {"uid": uid_str},
+                {"$set": {"simkl_rate_limited_until": until, "simkl_rate_limited_id": sid}},
+            )
+    except Exception as e:
+        logger.error("Failed to store Simkl rate-limit pause: %s", type(e).__name__)
+    logger.warning(
+        "Simkl rate limited uid=%s error=%s retry_after=%ss remaining=%s",
+        uid_str,
+        error_code or "unknown",
+        clamped,
+        remaining if remaining is not None else "unknown",
+    )
+    return until
+
+
+def simkl_pause_until(uid: str) -> float | None:
+    """Return the active Simkl pause end timestamp for the user's current Simkl account, or None."""
+    try:
+        doc = users_collection.find_one(
+            {"uid": str(uid)},
+            {"simkl_id": 1, "simkl_rate_limited_until": 1, "simkl_rate_limited_id": 1},
+        )
+    except Exception as e:
+        logger.debug("Could not read Simkl pause state: %s", type(e).__name__)
+        return None
+    if not doc:
+        return None
+    until = doc.get("simkl_rate_limited_until")
+    if not isinstance(until, (int, float)) or until <= time.time():
+        return None
+    current_id = str(doc.get("simkl_id") or "").strip()
+    paused_id = str(doc.get("simkl_rate_limited_id") or "").strip()
+    if current_id != paused_id:
+        return None
+    return float(until)
+
+
+def record_simkl_budget(
+    uid: str,
+    remaining: int | None,
+    *,
+    reset_at: float | None = None,
+    simkl_id: str | int | None = None,
+) -> None:
+    """Track x-ratelimit-remaining when under 100; clear a saved low value once a reply shows 100+."""
+    if remaining is None:
+        return
+    uid_str = str(uid)
+    try:
+        if remaining < SIMKL_BUDGET_RECORD_THRESHOLD:
+            sid = _simkl_account_id(uid_str, simkl_id)
+            set_fields: dict = {
+                "simkl_budget_remaining": int(remaining),
+                "simkl_budget_at": time.time(),
+                "simkl_budget_id": sid,
+            }
+            update: dict = {"$set": set_fields}
+            if reset_at is not None:
+                set_fields["simkl_budget_reset_at"] = float(reset_at)
+            else:
+                update["$unset"] = {"simkl_budget_reset_at": ""}
+            users_collection.update_one({"uid": uid_str}, update)
+        else:
+            users_collection.update_one(
+                {"uid": uid_str, "simkl_budget_remaining": {"$exists": True}},
+                {
+                    "$unset": {
+                        "simkl_budget_remaining": "",
+                        "simkl_budget_at": "",
+                        "simkl_budget_reset_at": "",
+                        "simkl_budget_id": "",
+                    }
+                },
+            )
+    except Exception as e:
+        logger.debug("Could not update Simkl budget state: %s", type(e).__name__)
+
+
+def is_simkl_budget_low(uid: str) -> bool:
+    """True when the user's remaining Simkl daily budget is under 50 and still fresh."""
+    try:
+        doc = users_collection.find_one(
+            {"uid": str(uid)},
+            {
+                "simkl_id": 1,
+                "simkl_budget_remaining": 1,
+                "simkl_budget_at": 1,
+                "simkl_budget_reset_at": 1,
+                "simkl_budget_id": 1,
+            },
+        )
+    except Exception as e:
+        logger.debug("Could not read Simkl budget state: %s", type(e).__name__)
+        return False
+    if not doc:
+        return False
+    remaining = doc.get("simkl_budget_remaining")
+    if not isinstance(remaining, (int, float)) or remaining >= SIMKL_BUDGET_LOW_THRESHOLD:
+        return False
+    current_id = str(doc.get("simkl_id") or "").strip()
+    budget_id = str(doc.get("simkl_budget_id") or "").strip()
+    if current_id != budget_id:
+        return False
+    now = time.time()
+    reset_at = doc.get("simkl_budget_reset_at")
+    if isinstance(reset_at, (int, float)) and now >= reset_at:
+        return False
+    recorded_at = doc.get("simkl_budget_at")
+    if not isinstance(recorded_at, (int, float)) or now - recorded_at >= SIMKL_BUDGET_STALE_SECONDS:
+        return False
+    return True
+
+
 def reset_anilist_error_counter(user_id: str):
     """Reset the AniList consecutive auth error counter to 0 on success."""
     try:

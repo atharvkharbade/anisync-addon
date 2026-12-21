@@ -23,6 +23,11 @@ async def sync_scrobble(user, ids, played, action, before_write) -> TrackerResul
         return TrackerResult("skipped", "sync off")
     if user.get("simkl_token_expired"):
         return TrackerResult("skipped", "token expired")
+    from app.services.db.tokens import simkl_pause_until
+
+    if simkl_pause_until(str(user["uid"])) is not None:
+        _logger.debug("Skipping Simkl scrobble: user is in Simkl 429 pause")
+        return TrackerResult("skipped", "rate limited")
     if played["content_type"] == "movie" or not played["duration"]:
         return TrackerResult("skipped", "invalid playback")
     media_ids = {
