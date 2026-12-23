@@ -2,12 +2,14 @@
 import asyncio
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from math import ceil
 from re import fullmatch
 
 from app.api import nuvio, stremio
 from app.lib.log import get_logger
 from app.services import nuvio_user_auth
 from app.services.db.playback_grants import HISTORY_CACHE, account_lock, db, expire, grants, selector
+from app.services.stremio_credentials import stremio_key
 
 logger = get_logger("recs")
 CACHE_TTL = timedelta(hours=6)
@@ -240,7 +242,7 @@ def stremio_rows(items: list[dict]) -> PlaybackHistory:
 
 async def _fetch_stremio(grant: dict) -> PlaybackHistory:
     try:
-        return stremio_rows(await stremio.datastore_get_library(grant["auth_key"]))
+        return stremio_rows(await stremio.datastore_get_library(stremio_key(grant)))
     except stremio.InvalidKey:
         from app.services.stremio_renewal import renew_stremio_session
         new_key = await renew_stremio_session(grant)
@@ -286,7 +288,7 @@ async def _fetch_nuvio(grant: dict) -> PlaybackHistory:
         progress = await nuvio.watch_progress(token, profile.index)
         watched = []
         complete = False
-        for page in range(1, MAX_ROWS // nuvio.PAGE_SIZE + 1):
+        for page in range(1, ceil(MAX_ROWS / nuvio.PAGE_SIZE) + 1):
             rows = await nuvio.watched_page(token, profile.index, page)
             watched.extend(rows[:nuvio.PAGE_SIZE])
             if len(rows) < nuvio.PAGE_SIZE:

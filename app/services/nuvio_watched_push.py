@@ -1,8 +1,10 @@
 """Push missing AniSync episode marks to the linked Nuvio profile."""
 
-from collections.abc import Callable
-from functools import cache
+import asyncio
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from functools import cache, partial
+from itertools import count
 
 from app.api import nuvio
 from app.lib.log import get_logger
@@ -11,7 +13,11 @@ from app.services.watched_titles import PushResult, WatchedTitle
 
 logger = get_logger("sync")
 
-PAGE_LIMIT = 100
+# Rows of every addon count, not only AniSync's. A saved copy of this many rows is about 12 MB, under
+# MongoDB's 16 MB document limit.
+MAX_HISTORY_ROWS = 200_000
+RETRY_PAUSE = 1
+WAIT_BEAT = 15
 CHUNK_SIZE = 200
 WRITE_LIMIT = 10_000
 
@@ -20,6 +26,10 @@ WRITE_LIMIT = 10_000
 _OWN_PREFIX = "kitsu:"
 DELTA_PAGE_LIMIT = 20
 RowKey = tuple[str, int | None, int | None]
+# Runs one request with a valid access token, so an expired one repeats that request and not the whole read.
+Call = Callable[[Callable[[str], Awaitable]], Awaitable]
+# A long history takes minutes and tens of MB; more than this many at once per worker wait their turn.
+_full_reads = asyncio.Semaphore(2)
 
 
 @cache
@@ -52,19 +62,21 @@ def _load_snapshot(grant: dict, profile_index: int) -> dict | None:
         return None
 
 
-def _save_snapshot(grant: dict, profile_index: int, cursor: int, rows: dict[RowKey, str]) -> None:
+def _save_snapshot(grant: dict, profile_index: int, cursor: int, rows: dict[RowKey, str], resync: str | None = None) -> None:
     try:
         _snapshots().replace_one(
             {"_id": _snapshot_key(grant, profile_index)},
             {
                 "_id": _snapshot_key(grant, profile_index), "uid": grant["_id"], "account_id": grant["account_id"],
                 "profile": profile_index, "cursor": cursor, "updated_at": datetime.now(UTC),
+                "resync": resync,
                 "rows": [[cid, season, episode, kind] for (cid, season, episode), kind in rows.items()],
             },
             upsert=True,
         )
     except Exception as error:
-        logger.debug("Nuvio watched snapshot not saved: %s", type(error).__name__)
+        # An older copy stays valid: its cursor still says which changes to read.
+        logger.warning("Nuvio watched snapshot not saved: %s", type(error).__name__)
 
 
 def _row_key(row: dict) -> RowKey | None:
@@ -104,15 +116,67 @@ def _classify(rows: dict[RowKey, str], kinds: dict[str, str]) -> tuple[set, set[
     return watched, unsafe, whole_show
 
 
-async def _read_full(token: str, grant: dict, profile, why: list[str]) -> tuple[int, dict[RowKey, str]] | None:
-    """Every watched row (paged). The cursor must not move while reading, or the read is retried later."""
-    cursor = await nuvio.watched_cursor(token, profile.index)
+class _OutOfTime(Exception):
+    pass
+
+
+def _check_time(long_read) -> None:
+    if long_read and not long_read.tick():
+        raise _OutOfTime()
+
+
+async def _retry_once(call: Call, operation):
+    """One slow or failed request must not throw away a read of hundreds of pages."""
+    try:
+        return await call(operation)
+    except nuvio.InvalidSession:
+        raise
+    except nuvio.NuvioError:
+        await asyncio.sleep(RETRY_PAUSE)
+        return await call(operation)
+
+
+async def _read_full(
+    call: Call, grant: dict, profile, why: list[str], long_read=None,
+) -> tuple[int, dict[RowKey, str]] | None:
+    """Every watched row (paged), plus whatever changed while reading."""
+    for _ in range(2):
+        cursor = await call(lambda token: nuvio.watched_cursor(token, profile.index))
+        read = await _read_pages(call, grant, profile, why, long_read)
+        if read is None:
+            return None
+        rows, newest = read
+        _check_time(long_read)
+        if await call(lambda token: nuvio.watched_cursor(token, profile.index)) == cursor:
+            return cursor, rows
+        changed = await _apply_changes(call, profile, cursor, rows, newest=newest, long_read=long_read)
+        if changed is None:
+            break
+        cursor, shifted = changed
+        # Pages are newest first, so a new row only makes later ones repeat. A row removed or given an
+        # older date pulls them forward: one can slip past between two pages without a change of its own.
+        if not shifted:
+            return cursor, rows
+    why.append("nuvio_history_changed")
+    return None
+
+
+async def _read_pages(call: Call, grant: dict, profile, why: list[str], long_read) -> tuple[dict[RowKey, str], int | None] | None:
+    """The rows, and the newest watched date when the read began."""
     rows: dict[RowKey, str] = {}
-    row_ids = set()
-    for page in range(1, PAGE_LIMIT + 1):
-        page_rows = await nuvio.watched_page(token, profile.index, page)
+    newest = None
+    total = 0
+    previous = None
+    for page in count(1):
+        _check_time(long_read)
+        page_rows = await _retry_once(call, lambda token, page=page: nuvio.watched_page(token, profile.index, page))
         if len(page_rows) > nuvio.PAGE_SIZE:
             why.append("nuvio_page_oversize")
+            return None
+        if page == 1 and page_rows:
+            newest = page_rows[0].get("watched_at")
+        if page_rows and page_rows == previous:
+            why.append("nuvio_duplicate_page")
             return None
         for row in page_rows:
             if row.get("user_id", grant["account_id"]) != grant["account_id"]:
@@ -121,25 +185,58 @@ async def _read_full(token: str, grant: dict, profile, why: list[str]) -> tuple[
             if row.get("profile_id", profile.index) != profile.index:
                 why.append("nuvio_foreign_profile_row")
                 return None
-            row_id = row.get("id")
-            if isinstance(row_id, str):
-                if row_id in row_ids:
-                    why.append("nuvio_duplicate_row")
-                    return None
-                row_ids.add(row_id)
             key = _row_key(row)
             if key is not None:
-                rows[key] = row.get("content_type")
-        if len(page_rows) < nuvio.PAGE_SIZE:
-            if await nuvio.watched_cursor(token, profile.index) == cursor:
-                return cursor, rows
-            why.append("nuvio_history_changed")
+                # The newest copy comes first; a repeat further down is older.
+                rows.setdefault(key, row.get("content_type"))
+        total += len(page_rows)
+        if total > MAX_HISTORY_ROWS:
+            why.append("nuvio_history_too_long")
             return None
-    why.append("nuvio_history_too_long")
+        if len(page_rows) < nuvio.PAGE_SIZE:
+            # A lower page cap on Nuvio's side would look like the end of the history.
+            if page == 1 and len(page_rows) >= 100 and await _retry_once(
+                call, lambda token: nuvio.watched_page(token, profile.index, 2)
+            ):
+                why.append("nuvio_page_short")
+                return None
+            return rows, newest
+        previous = page_rows
+
+
+async def _apply_changes(
+    call: Call, profile, cursor: int, rows: dict[RowKey, str], *, newest: int | None = None, long_read=None,
+) -> tuple[int, bool] | None:
+    """Apply Nuvio's changes since ``cursor`` to ``rows``.
+
+    Also says whether any row, of any addon, was removed or dated before ``newest``.
+    """
+    shifted = False
+    for _ in range(DELTA_PAGE_LIMIT):
+        _check_time(long_read)
+        events = await _retry_once(call, lambda token, since=cursor: nuvio.watched_delta(token, profile.index, since))
+        for event in events:
+            event_id, operation = event.get("event_id"), event.get("operation")
+            if type(event_id) is not int or event_id <= cursor or operation not in ("upsert", "delete"):
+                return None
+            cursor = event_id
+            watched_at = event.get("watched_at")
+            shifted |= operation == "delete" or (
+                type(watched_at) is int and type(newest) is int and watched_at < newest
+            )
+            key = _row_key(event)
+            if key is None:
+                continue
+            if operation == "upsert":
+                rows[key] = event.get("content_type")
+            else:
+                rows.pop(key, None)
+        if len(events) < nuvio.DELTA_LIMIT:
+            return cursor, shifted
     return None
 
 
-async def _read_delta(token: str, profile, saved: dict) -> tuple[int, dict[RowKey, str]] | None:
+async def _read_delta(call: Call, profile, saved: dict) -> tuple[int, dict[RowKey, str]] | None:
     """The saved rows plus Nuvio's changes since the saved cursor; None means read everything instead."""
     cursor = saved.get("cursor")
     if saved.get("profile") != profile.index or type(cursor) is not int or cursor < 0:
@@ -149,44 +246,63 @@ async def _read_delta(token: str, profile, saved: dict) -> tuple[int, dict[RowKe
         if not (isinstance(item, list) and len(item) == 4 and isinstance(item[0], str)):
             return None
         rows[(item[0], item[1], item[2])] = item[3]
-    for _ in range(DELTA_PAGE_LIMIT):
-        events = await nuvio.watched_delta(token, profile.index, cursor)
-        for event in events:
-            event_id, operation = event.get("event_id"), event.get("operation")
-            if type(event_id) is not int or event_id <= cursor or operation not in ("upsert", "delete"):
-                return None
-            cursor = event_id
-            key = _row_key(event)
-            if key is None:
-                continue
-            if operation == "upsert":
-                rows[key] = event.get("content_type")
-            else:
-                rows.pop(key, None)
-        if len(events) < nuvio.DELTA_LIMIT:
-            return cursor, rows
-    return None
+    changed = await _apply_changes(call, profile, cursor, rows)
+    return (changed[0], rows) if changed else None
+
+
+async def _wait_for_turn(long_read) -> None:
+    """Hold one of this worker's full-read places; waiting for it doesn't use up the reading time."""
+    if long_read is None:
+        await _full_reads.acquire()
+        return
+    while True:
+        long_read.restart()
+        try:
+            await asyncio.wait_for(_full_reads.acquire(), WAIT_BEAT)
+            return
+        except TimeoutError:
+            continue
 
 
 async def _read_watched(
-    token: str, grant: dict, kinds: dict[str, str], why: list[str] | None = None, *, full_read: bool = False,
+    call: Call, grant: dict, kinds: dict[str, str], why: list[str] | None = None, *,
+    resync: str | None = None, allow_full: bool = True, long_read=None,
 ) -> tuple[int, set, set[str], set[str]] | None:
+    """``resync`` names a requested re-sync: its first pass reads everything, later ones only the changes."""
     why = why if why is not None else []
-    profiles = await nuvio.profiles(token, grant["account_id"])
+    profiles = await call(lambda token: nuvio.profiles(token, grant["account_id"]))
     profile = nuvio_user_auth.linked_profile(profiles, grant)
     read = None
-    saved = None if full_read else _load_snapshot(grant, profile.index)
+    saved = _load_snapshot(grant, profile.index)
+    if saved and resync and saved.get("resync") != resync:
+        saved = None
     if saved:
         try:
-            read = await _read_delta(token, profile, saved)
+            read = await _read_delta(call, profile, saved)
+        except (nuvio.InvalidSession, nuvio.RequestTimeout):
+            raise
         except nuvio.NuvioError:
             read = None
     if read is None:
-        read = await _read_full(token, grant, profile, why)
+        if not allow_full:
+            why.append("nuvio_history_waiting")
+            return None
+        await _wait_for_turn(long_read)
+        try:
+            if long_read:
+                long_read.restart()
+            read = await _read_full(call, grant, profile, why, long_read)
+        except _OutOfTime:
+            why.append("nuvio_read_timeout")
+            return None
+        finally:
+            _full_reads.release()
         if read is None:
             return None
+        if long_read:
+            long_read.done()
     cursor, rows = read
-    _save_snapshot(grant, profile.index, cursor, rows)
+    _save_snapshot(grant, profile.index, cursor, rows, resync or (saved or {}).get("resync"))
     return (profile.index, *_classify(rows, kinds))
 
 
@@ -199,19 +315,23 @@ async def push(
     result: PushResult,
     completed_marked: set[str] | None = None,
     mark_completed: Callable[[set[str]], None] | None = None,
-    full_read: bool = False,
+    resync: str | None = None,
+    allow_full: bool = True,
+    long_read=None,
 ) -> None:
     if not pending:
         return
     kinds = {title.content_id: title.kind for title, _ in pending}
     why: list[str] = []
-    snapshot = await nuvio_user_auth.with_access(
-        grant, lambda token: _read_watched(token, grant, kinds, why, full_read=full_read),
+    snapshot = await _read_watched(
+        partial(nuvio_user_auth.with_access, grant), grant, kinds, why,
+        resync=resync, allow_full=allow_full, long_read=long_read,
     )
     if snapshot is None:
         result.partial = result.retry = True
         result.reasons.update(why or ["nuvio_history_unreadable"])
         return
+    result.history_read = True
     profile_index, watched, unsafe, whole_show = snapshot
     already_marked = completed_marked or set()
     changes = []

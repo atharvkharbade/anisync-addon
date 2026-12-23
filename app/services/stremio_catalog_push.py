@@ -24,6 +24,7 @@ from app.services.db.install_links import (
 from app.services.db.playback_grants import LinkConflict, account_lock, exact_user, expire, grants, selector
 from app.services.db.users import legacy_uid_allowed, observed_user_fields, user_document_selector
 from app.services.db.write_leases import claim_write_lease, release_write_lease
+from app.services.stremio_credentials import stremio_key
 
 logger = get_logger("recs")
 INTERVAL = timedelta(hours=1)
@@ -72,7 +73,7 @@ def _ensure_show_page_resources(manifest: dict, catalogs: list[dict]) -> list | 
 
 
 async def _push(grant: dict, user: dict, catalogs: list[dict]) -> tuple[str, str | None]:
-    key = grant["auth_key"]
+    key = stremio_key(grant)
     addons, last_modified = await stremio.addon_collection_get(key)
     matches = [i for i, addon in enumerate(addons) if _matches(addon, user)]
     if len(matches) != 1:
@@ -134,7 +135,7 @@ def _replacement_scope(user: dict, job: dict, field: str) -> dict:
 
 
 async def _replace_install(grant: dict, user: dict, job: dict, field: str = STREMIO_REPLACEMENT) -> str:
-    auth_key = grant["auth_key"]
+    auth_key = stremio_key(grant)
     addons, last_modified = await stremio.addon_collection_get(auth_key)
     destination = manifest_url(user)
     old_indices = []
@@ -419,7 +420,7 @@ async def install_to_collection(uid: str, user: dict, grant: dict) -> str:
     try:
         async with asyncio.timeout(22):
             try:
-                return await _install_once(grant["auth_key"], grant, uid, user)
+                return await _install_once(stremio_key(grant), grant, uid, user)
             except stremio.InvalidKey:
                 from app.services.stremio_renewal import renew_stremio_session
                 new_key = await renew_stremio_session(grant)

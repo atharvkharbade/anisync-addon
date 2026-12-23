@@ -15,19 +15,20 @@ async def _refresh_playback_profile_names(uid: str) -> bool:
     from app.api import nuvio, stremio
     from app.services import nuvio_user_auth
     from app.services.db.playback_grants import grants, selector
+    from app.services.stremio_credentials import key_filter, stremio_key
 
     checked = False
     stremio_grant = grants("stremio").find_one({"_id": uid, "expired": {"$ne": True}})
-    if stremio_grant and stremio_grant.get("auth_key") and stremio_grant.get("link_id"):
+    if stremio_grant and stremio_grant.get("link_id"):
         try:
             async with asyncio.timeout(10):
-                profiles = stremio.profiles(await stremio.get_user(stremio_grant["auth_key"]))
+                profiles = stremio.profiles(await stremio.get_user(stremio_key(stremio_grant)))
             wanted = stremio_grant.get("profile_id")
             match = next((p for p in profiles if (p.id == wanted if wanted else p.primary)), None)
             checked = True
             if match and match.name != stremio_grant.get("profile_name"):
                 grants("stremio").update_one(
-                    {**selector(stremio_grant), "auth_key": stremio_grant["auth_key"]},
+                    {**selector(stremio_grant), **key_filter(stremio_grant)},
                     {"$set": {"profile_name": match.name}},
                 )
         except Exception as error:

@@ -12,7 +12,9 @@ from app.services.http import get_client
 from config import Config
 
 TIMEOUT = httpx.Timeout(7, connect=4, pool=2)
-PAGE_SIZE = 200
+# The page size Nuvio's own app uses; the server caps a page at 1000 rows.
+PAGE_SIZE = 900
+PAGE_TIMEOUT = httpx.Timeout(20, connect=4, pool=2)
 # Nuvio returns at most p_limit progress rows; 200 cut off active accounts (368 seen), which left
 # recommendation history permanently incomplete and blocked new theme rows and slot rotation.
 PROGRESS_LIMIT = 2000
@@ -94,7 +96,7 @@ def _refresh_rejected(status: int, body) -> bool:
 
 async def _request(
     method: str, path: str, *, token: str | None = None, body=None, params=None, headers=None,
-    expected_status: int | None = None,
+    expected_status: int | None = None, timeout: httpx.Timeout = TIMEOUT,
 ):
     config = browser_config()
     if not config:
@@ -105,7 +107,7 @@ async def _request(
     try:
         response = await get_client().request(
             method, config["base"] + path, headers=outgoing, json=body,
-            params=params, timeout=TIMEOUT, follow_redirects=False,
+            params=params, timeout=timeout, follow_redirects=False,
         )
         try:
             data = response.json()
@@ -180,8 +182,8 @@ async def logout(token: str) -> None:
     await _request("POST", "/auth/v1/logout", token=token, params={"scope": "local"})
 
 
-async def _rpc(name: str, token: str, body=None) -> list[dict]:
-    rows = await _request("POST", f"/rest/v1/rpc/{name}", token=token, body=body)
+async def _rpc(name: str, token: str, body=None, *, timeout: httpx.Timeout = TIMEOUT) -> list[dict]:
+    rows = await _request("POST", f"/rest/v1/rpc/{name}", token=token, body=body, timeout=timeout)
     if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
         raise NuvioError()
     return rows
@@ -249,10 +251,10 @@ async def set_addon_order(token: str, row_id: str, sort_order: int) -> None:
 
 
 async def watched_page(token: str, profile_index: int, page: int) -> list[dict]:
-    # Unverified live: effective page size and title/episode fields written for AniSync playback.
+    """One page of watched rows, newest ``watched_at`` first."""
     return await _rpc("sync_pull_watched_items", token, {
         "p_profile_id": profile_index, "p_page": page, "p_page_size": PAGE_SIZE,
-    })
+    }, timeout=PAGE_TIMEOUT)
 
 
 DELTA_LIMIT = 1000

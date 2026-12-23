@@ -51,6 +51,7 @@ from app.services.db.users import observed_user_fields, user_document_selector
 from app.services.db.write_leases import claim_write_lease, release_write_lease, renew_write_lease
 from app.services.simkl_auth import collect_simkl_revocations, schedule_simkl_revocation
 from app.services.simkl_membership import SIMKL_LIBRARY_COLLECTION, SIMKL_MEMBERSHIP_COLLECTION
+from app.services.stremio_credentials import seal
 
 logger = get_logger("auth")
 TRANSFERS = TRACKER_TRANSFERS
@@ -181,7 +182,8 @@ def prepare_transfer(claim, winner, loser, action, moves, keys):
         "created_at": _utc_now(),
     }
     if action in ("keep", "move"):
-        job["fields"] = claim["fields"]
+        # A claim saved before v2.0.5 can still hold a plain Stremio key.
+        job["fields"] = seal(claim["fields"]) if provider == "stremio" else claim["fields"]
         job["replaced_simkl_refresh"] = winner.get("simkl_refresh_token") if provider == "simkl" else None
     db.get_collection(TRANSFERS).insert_one(job)
     return job

@@ -241,6 +241,7 @@ Copy `.env.example` to `.env` and fill it in. The main settings:
 
 ```env
 # ── App ───────────────────────────────────────────────────────────────────
+# Also encrypts saved Stremio and Nuvio logins. If you change it later, those users must connect again.
 SECRET_KEY=generate_a_secure_random_string_here
 FLASK_DEBUG=0
 FLASK_RUN_HOST=yourdomain.com       # public hostname, no protocol

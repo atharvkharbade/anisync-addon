@@ -1,10 +1,12 @@
-{% macro watched_note_text(status, counts, provider='', sync_items=none) -%}
+{% macro watched_note_text(status, counts, provider='', sync_items=none, reason='') -%}
 {%- set foreign = counts.get('skipped_foreign', 0) -%}
 {%- set hidden_ep = counts.get('skipped_hidden_episodes', 0) -%}
 {%- set written = counts.get('written', 0) or 0 -%}
 {%- set updated = counts.get('titles_updated') if counts.get('titles_updated') is not none else written -%}
 {%- set skipped_list = (sync_items.get('skipped') if sync_items is mapping else []) or [] -%}
-{%- if status == 'failed' -%}Watch sync failed. Check your connection or try Sync everything.
+{%- if reason == 'nuvio_history_too_long' -%}Your Nuvio watch history is too long for AniSync to read, so episodes can't be marked there. Your trackers still update.
+{%- elif reason == 'nuvio_read_timeout' -%}AniSync couldn't finish reading your Nuvio watch history in time, so episodes aren't marked there yet. It will try again within a day. Your trackers still update.
+{%- elif status == 'failed' -%}Watch sync failed. Check your connection or try Sync everything.
 {%- elif status == 'partial' and skipped_list -%}
 {%- if skipped_list|length == 1 -%}Skipped: {{ skipped_list[0].get('title', 'Unknown') }}{% if skipped_list[0].get('detail') %} ({{ skipped_list[0].get('detail') }}){% endif %}.
 {%- elif skipped_list|length == 2 -%}Skipped: {{ skipped_list[0].get('title', 'Unknown') }}, {{ skipped_list[1].get('title', 'Unknown') }}. Tap Skipped above for reasons.
@@ -33,7 +35,7 @@
 {% set written_raw = counts.get('written', 0) or 0 %}
 {% set updated_total = counts.get('titles_updated') if counts.get('titles_updated') is not none else (written_raw if provider == 'stremio' or written_raw <= checked_total else '-') %}
 {% set skipped_total = (counts.get('skipped_foreign', 0) or 0) + (counts.get('skipped_conflicts', 0) or 0) + (counts.get('skipped_hidden_episodes', 0) or 0) %}
-{% set note = watched_note_text(sync_status, counts, provider, sync_items) if grant.get('watched_synced_at') else '' %}
+{% set note = watched_note_text(sync_status, counts, provider, sync_items, grant.get('watched_sync_reason')) if grant.get('watched_synced_at') else '' %}
 <div class="as-watched-head">
     <div class="as-watched-head-copy">
         {% if playback_split %}
@@ -99,7 +101,7 @@
 <div class="as-watched-progress" id="{{ provider }}-watched-progress"{% if not is_running %} hidden{% endif %}>
     <div class="as-watched-progress-head">
         <span id="{{ provider }}-watched-stage">
-            {{ 'Sync queued…' if progress.get('state') == 'queued' else ('Checking tracker history…' if progress.get('stage') == 'fetching' else 'Syncing watched progress…') }}
+            {{ 'Sync queued…' if progress.get('state') == 'queued' else {'fetching': 'Checking tracker history…', 'reading': "Reading your Nuvio watch history. This can take a few minutes if it's long."}.get(progress.get('stage'), 'Syncing watched progress…') }}
         </span>
         <span class="as-watched-pct" id="{{ provider }}-watched-pct">
             {% if total > 0 %}{{ pct }}% ({{ processed }}/{{ total }}){% else %}Preparing…{% endif %}
@@ -287,7 +289,7 @@
                                 Use email and password
                                 <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
                             </button>
-                            <p class="as-row-help mb-0" id="stremio-password-help">Your Stremio password is stored encrypted so your connection can renew automatically.</p>
+                            <p class="as-row-help mb-0" id="stremio-password-help">Your Stremio email and password are stored encrypted so your connection can renew automatically.</p>
                         </div>
                     </div>
                     {% elif manage_reconnect %}
@@ -308,7 +310,7 @@
                                 {% if not stremio_web %}
                                 <p class="as-row-help mb-3">
                                     {% if provider == 'stremio' %}
-                                    Your Stremio password is stored encrypted so your connection can renew automatically.
+                                    Your Stremio email and password are stored encrypted so your connection can renew automatically.
                                     {% else %}
                                     Your password goes directly to Nuvio. An encrypted refresh token keeps your connection active.
                                     {% endif %}
@@ -836,7 +838,13 @@
             return '-';
         }
 
-        function formatNote(status, counts, items) {
+        function formatNote(status, counts, items, reason) {
+            if (reason === 'nuvio_history_too_long') {
+                return "Your Nuvio watch history is too long for AniSync to read, so episodes can't be marked there. Your trackers still update.";
+            }
+            if (reason === 'nuvio_read_timeout') {
+                return "AniSync couldn't finish reading your Nuvio watch history in time, so episodes aren't marked there yet. It will try again within a day. Your trackers still update.";
+            }
             const foreign = counts?.skipped_foreign || 0;
             const hiddenEp = counts?.skipped_hidden_episodes || 0;
             const written = counts?.written || 0;
@@ -1024,7 +1032,10 @@
                 if (stageEl) {
                     stageEl.textContent = prog.state === 'queued'
                         ? 'Sync queued…'
-                        : (prog.stage === 'fetching' ? 'Checking tracker history…' : 'Syncing watched progress…');
+                        : ({
+                            fetching: 'Checking tracker history…',
+                            reading: "Reading your Nuvio watch history. This can take a few minutes if it's long.",
+                        }[prog.stage] || 'Syncing watched progress…');
                 }
                 if (pctEl) {
                     pctEl.textContent = total > 0 ? `${pct}% (${processed}/${total})` : 'Preparing…';
@@ -1065,7 +1076,7 @@
                 if (statWritten) statWritten.textContent = updatedDisplay(counts);
                 if (statSkipped) statSkipped.textContent = String(bucketTotal('skipped'));
                 if (noteEl) {
-                    const noteText = formatNote(status, counts, currentItems);
+                    const noteText = formatNote(status, counts, currentItems, last.reason);
                     noteEl.textContent = noteText;
                     noteEl.hidden = !noteText;
                 }
@@ -1075,7 +1086,7 @@
 
         async function pollWatchedStatus() {
             clearTimeout(pollTimer);
-            if (!progressBox || pollAttempts >= 90) {
+            if (!progressBox || pollAttempts >= 320) {
                 syncingNow = false;
                 if (progressBox) progressBox.hidden = true;
                 setResyncSpin(false);
