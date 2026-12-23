@@ -355,7 +355,7 @@ async def configure(user_id: str = ""):
             fields = dict.fromkeys((
                 "email_hint", "profile_name", "expired", "push_enabled", "login_enabled", "can_manage_addons",
                 "watched_sync_enabled", "resume_sync_enabled", "watched_synced_at", "watched_sync_status",
-                "watched_sync_counts", "watched_sync_items", "watched_sync_progress",
+                "watched_sync_counts", "watched_sync_items", "watched_sync_progress", "watched_sync_reason",
             ), 1)
             playback_grants = {provider: grants(provider).find_one({"_id": uid}, fields) for provider in PROVIDERS}
             for grant in playback_grants.values():

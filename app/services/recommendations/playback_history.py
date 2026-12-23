@@ -2,6 +2,7 @@
 import asyncio
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from math import ceil
 from re import fullmatch
 
 from app.api import nuvio, stremio
@@ -286,7 +287,7 @@ async def _fetch_nuvio(grant: dict) -> PlaybackHistory:
         progress = await nuvio.watch_progress(token, profile.index)
         watched = []
         complete = False
-        for page in range(1, MAX_ROWS // nuvio.PAGE_SIZE + 1):
+        for page in range(1, ceil(MAX_ROWS / nuvio.PAGE_SIZE) + 1):
             rows = await nuvio.watched_page(token, profile.index, page)
             watched.extend(rows[:nuvio.PAGE_SIZE])
             if len(rows) < nuvio.PAGE_SIZE:

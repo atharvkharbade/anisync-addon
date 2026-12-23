@@ -50,6 +50,8 @@ class PushResult:
     titles: int = 0
     partial: bool = False
     retry: bool = False
+    # Nuvio's history was actually read; a run with nothing to mark doesn't need it.
+    history_read: bool = False
     # Short codes saying why a run was partial, logged so the cause is visible without a debugger.
     reasons: set[str] = field(default_factory=set)
     simkl_paused_until: float | None = None

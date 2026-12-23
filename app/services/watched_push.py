@@ -1,6 +1,7 @@
 """Durably schedule opt-in watched imports and tracker updates."""
 
 import asyncio
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from secrets import token_hex
 from time import monotonic
@@ -37,9 +38,50 @@ UNFINISHED_ONLY = frozenset({
 RESYNC_INTERVAL = timedelta(minutes=10)
 LEASE_SECONDS = 180
 RUN_SECONDS = 120
+# Reading a whole Nuvio history gets its own time, whatever kind of run needs it.
+FULL_READ_SECONDS = 360
+READ_BEAT = 15
+# A history that couldn't be read is tried again after this; until then runs use the saved copy, if any.
+READ_AGAIN_AFTER = timedelta(hours=24)
+READ_LIMITS = ("nuvio_history_too_long", "nuvio_read_timeout")
 _ENGINES = {"stremio": stremio_watched_push.push, "nuvio": nuvio_watched_push.push}
 _workers: dict[tuple[str, str], asyncio.Task] = {}
 _event_tasks: set[asyncio.Task] = set()
+
+
+class _LongRead:
+    """Time, lease and progress for a full history read, which may outlast a normal run."""
+
+    def __init__(self, clock: asyncio.Timeout, beat: Callable[[], None]):
+        self._clock = clock
+        self._beat = beat
+        self._left: float | None = None
+        self._ends = self._next_beat = 0.0
+
+    def restart(self) -> None:
+        now = asyncio.get_running_loop().time()
+        if self._left is None:
+            self._left = max(0.0, (self._clock.when() or now) - now)
+        self._ends = now + FULL_READ_SECONDS
+        # The read stops itself when its time is up; the run's own limit is only a safety net behind it.
+        self._clock.reschedule(self._ends + 60)
+        self._next_beat = now + READ_BEAT
+        self._beat()
+
+    def tick(self) -> bool:
+        now = asyncio.get_running_loop().time()
+        if now >= self._ends:
+            return False
+        if now >= self._next_beat:
+            self._next_beat = now + READ_BEAT
+            self._beat()
+        return True
+
+    def done(self) -> None:
+        """Back to a normal run, with the time it had left."""
+        if self._left is not None:
+            self._clock.reschedule(asyncio.get_running_loop().time() + self._left)
+            self._left = None
 
 
 def available(provider: str) -> bool:
@@ -127,6 +169,7 @@ def get_sync_status(provider: str, grant: dict) -> dict:
         last = {
             "synced_at": synced_at.isoformat(),
             "status": grant.get("watched_sync_status") or "ok",
+            "reason": grant.get("watched_sync_reason"),
             "counts": {
                 "titles": int(counts.get("titles") or 0),
                 "written": int(counts.get("written") or 0),
@@ -169,6 +212,7 @@ def set_preference(provider: str, grant: dict, enabled: bool) -> bool:
         update["$unset"] = dict.fromkeys((
             "watched_due_at", "watched_poll_at", "watched_request", "watched_events",
             "watched_bypass", "watched_failures", "watched_sync_progress", "watched_full_after",
+            "watched_read_after", "watched_sync_reason",
         ), "")
     if not grants(provider).update_one(selector(grant), update).matched_count:
         raise LinkConflict()
@@ -185,7 +229,7 @@ def request_full(provider: str, grant: dict) -> bool:
         "watched_full": token_hex(16), "watched_request": request_id, "watched_resync_at": now,
         "watched_due_at": now, "watched_bypass": True,
         "watched_sync_progress": _progress_doc("queued", "queued", request_id, 0, 0),
-    }, "$unset": {"watched_full_after": ""}}).matched_count:
+    }, "$unset": {"watched_full_after": "", "watched_read_after": "", "watched_sync_reason": ""}}).matched_count:
         raise LinkConflict()
     return True
 
@@ -263,7 +307,7 @@ def _check_write(provider: str, grant: dict, key: str, owner: str) -> None:
 
 
 async def _sync(
-    provider: str, grant: dict, mode: str, result: PushResult, before_write, *, on_progress=None
+    provider: str, grant: dict, mode: str, result: PushResult, before_write, *, on_progress=None, clock=None
 ) -> None:
     uid = grant["_id"]
     user = exact_user(uid)
@@ -317,8 +361,24 @@ async def _sync(
         on_progress("pushing", 0, result.titles, result)
     engine_options = {"completed_marked": completed_marked}
     if provider == "nuvio":
-        # Re-sync and first connect read Nuvio's whole history; other runs read only what changed.
-        engine_options["full_read"] = mode == "full"
+        # Re-sync and first connect read Nuvio's whole history once; other runs read only what changed.
+        read_after = _date(grant.get("watched_read_after"))
+        engine_options.update(
+            resync=import_token,
+            allow_full=mode == "full" or not (read_after and read_after > datetime.now(UTC)),
+        )
+        if clock:
+            request = {**consent_scope(grant), "watched_request": grant.get("watched_request")}
+
+            def beat():
+                before_write()
+                # A re-sync asked for meanwhile reads everything itself, so it doesn't wait for this one.
+                if not grants(provider).find_one(request, {"_id": 1}):
+                    raise LinkConflict()
+                if on_progress:
+                    on_progress("reading", 0, 0, result)
+
+            engine_options["long_read"] = _LongRead(clock, beat)
     guard = before_write
     if provider == "stremio":
         options = effective_skip_options(user)
@@ -386,10 +446,35 @@ def _finish(provider: str, grant: dict, mode: str, result: PushResult, status: s
                     continue
                 if current.get("watched_events", {}).get(kitsu_id, {}).get("token") == entry["token"]:
                     unset[f"watched_events.{kitsu_id}"] = ""
+        limit = next((reason for reason in READ_LIMITS if reason in result.reasons), None)
+        waiting = "nuvio_history_waiting" in result.reasons
+        if result.history_read or (mode == "full" and not result.retry):
+            unset["watched_sync_reason"] = ""
+        if mode == "full" and not result.retry:
+            unset["watched_read_after"] = ""
         if current.get("watched_request") == grant.get("watched_request"):
             unset["watched_sync_progress"] = ""
             others = {reason.split(":", 1)[0] for reason in result.reasons} - {"simkl_paused"}
-            if result.retry and "simkl_paused" in result.reasons and others <= UNFINISHED_ONLY:
+            if limit or waiting:
+                # Trying again soon would only fail again, so the next full read waits a day.
+                read_after = _date(current.get("watched_read_after"))
+                if limit or not read_after or read_after <= now:
+                    read_after = now + READ_AGAIN_AFTER
+                unset["watched_failures"] = ""
+                fields.update(watched_read_after=read_after, watched_poll_at=read_after, watched_due_at=read_after)
+                if limit:
+                    fields["watched_sync_reason"] = limit
+                if current.get("watched_full"):
+                    fields["watched_full_after"] = read_after
+                if limit and mode == "full":
+                    # A saved copy from before can still be brought up to date and used.
+                    fields.update(
+                        watched_poll_at=now, watched_due_at=now, watched_bypass=True,
+                        # Keeps an open page watching until that run has said how it went.
+                        watched_sync_progress=_progress_doc("queued", "queued", current.get("watched_request"), 0, 0),
+                    )
+                    unset.pop("watched_sync_progress")
+            elif result.retry and "simkl_paused" in result.reasons and others <= UNFINISHED_ONLY:
                 pause_at = (
                     datetime.fromtimestamp(result.simkl_paused_until, UTC)
                     if isinstance(result.simkl_paused_until, (int, float))
@@ -499,11 +584,11 @@ async def _run_claimed(uid: str, provider: str, key: str, owner: str) -> None:
     status = "ok"
     started = monotonic()
     loop = asyncio.get_running_loop()
-    deadline = loop.time() + RUN_SECONDS
+    clock = asyncio.timeout_at(loop.time() + RUN_SECONDS)
 
     def before_write():
         _check_write(provider, grant, key, owner)
-        if loop.time() >= deadline:
+        if loop.time() >= clock.when():
             raise TimeoutError()
 
     def report_progress(stage: str, processed: int, total: int, current_result: PushResult) -> None:
@@ -519,8 +604,8 @@ async def _run_claimed(uid: str, provider: str, key: str, owner: str) -> None:
             pass
 
     try:
-        async with asyncio.timeout_at(deadline):
-            await _sync(provider, grant, mode, result, before_write, on_progress=report_progress)
+        async with clock:
+            await _sync(provider, grant, mode, result, before_write, on_progress=report_progress, clock=clock)
         if result.partial:
             status = "partial"
     except LinkConflict:
@@ -540,7 +625,7 @@ async def _run_claimed(uid: str, provider: str, key: str, owner: str) -> None:
                     status = "ok"
                     # The retry handles errors like the first attempt: only a rejected key is terminal.
                     try:
-                        async with asyncio.timeout_at(deadline):
+                        async with asyncio.timeout_at(clock.when()):
                             await _sync(provider, grant, mode, result, before_write, on_progress=report_progress)
                         if result.partial:
                             status = "partial"
