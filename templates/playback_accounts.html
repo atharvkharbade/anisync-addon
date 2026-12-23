@@ -289,7 +289,7 @@
                                 Use email and password
                                 <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
                             </button>
-                            <p class="as-row-help mb-0" id="stremio-password-help">Your Stremio password is stored encrypted so your connection can renew automatically.</p>
+                            <p class="as-row-help mb-0" id="stremio-password-help">Your Stremio email and password are stored encrypted so your connection can renew automatically.</p>
                         </div>
                     </div>
                     {% elif manage_reconnect %}
@@ -310,7 +310,7 @@
                                 {% if not stremio_web %}
                                 <p class="as-row-help mb-3">
                                     {% if provider == 'stremio' %}
-                                    Your Stremio password is stored encrypted so your connection can renew automatically.
+                                    Your Stremio email and password are stored encrypted so your connection can renew automatically.
                                     {% else %}
                                     Your password goes directly to Nuvio. An encrypted refresh token keeps your connection active.
                                     {% endif %}

@@ -10,6 +10,7 @@ from app.services.db.playback_grants import LinkConflict, account_lock, bind, db
 from app.services.db.install_links import mark_install_delivered
 from app.services.db.write_leases import claim_write_lease, release_write_lease
 from app.services.stremio_catalog_push import install_to_collection, request_push
+from app.services.stremio_credentials import seal, stremio_email, stremio_key
 
 from .blueprint import auth_bp
 from .playback import (
@@ -53,8 +54,9 @@ def _connect(
         fields["email"] = email
         fields["encrypted_password"] = enc_password
     if profile_pin:
-        from app.services.crypto import encrypt_credential
-        fields["encrypted_profile_pin"] = encrypt_credential(profile_pin)
+        fields["profile_pin"] = profile_pin
+    # Sealed here, so an account-choice claim never stores the plain values either.
+    fields = seal(fields)
     try:
         uid, created, enabled = bind(PROVIDER, identity, fields, target, session.get(PROOF), expected_signin_uid=signin_uid)
     except LinkConflict:
@@ -110,7 +112,7 @@ async def connect_stremio():
         if local_key and email and enc_password:
             attempt_doc["email"] = email
             attempt_doc["encrypted_password"] = enc_password
-        collection.insert_one(attempt_doc)
+        collection.insert_one(seal(attempt_doc))
         return response(202, ok=True, attempt=attempt, profiles=[_public_profile(p) for p in profiles])
     except Exception as error:
         return connect_error(error)
@@ -163,14 +165,14 @@ async def select_stremio_profile():
             if not choice or (choice["has_pin"] and not pin):
                 return response(400)
             profile = stremio.Profile(**choice)
-            key = pending["auth_key"]
+            key = stremio_key(pending)
             async with asyncio.timeout(22):
                 if not profile.primary or profile.has_pin:
                     key = await stremio.authenticate_profile(key, profile_id, pin)
                 user = await stremio.get_user(key)
             if stremio.account_identity(user)[0] != pending["account_id"]:
                 return response(400)
-            email = pending.get("email")
+            email = stremio_email(pending)
             enc_password = pending.get("encrypted_password")
             res = _connect(
                 key, user, profile, pending["local_key"], where["target_uid"], where["signin_uid"],
@@ -243,7 +245,7 @@ async def stremio_callback():
         attempt = token_urlsafe(24)
         collection = db.get_collection("stremio_signin_attempts")
         collection.delete_many({"binding": binding})
-        collection.insert_one({
+        collection.insert_one(seal({
             "_id": identity_digest(attempt), "binding": binding, "target_uid": target, "signin_uid": signin_uid,
             "auth_key": key, "local_key": False, "account_id": stremio.account_identity(user)[0],
             "email_hint": private_hint(user.get("email")),
@@ -251,7 +253,7 @@ async def stremio_callback():
                 "primary": p.primary, "can_manage_addons": p.can_manage_addons,
             } for p in profiles],
             "expires_at": datetime.now(UTC) + timedelta(minutes=5),
-        })
+        }))
         if session.get("user"):
             return redirect(f"{url_for('ui.configure')}?stremio_attempt={attempt}#accounts")
         return redirect(f"/?stremio_attempt={attempt}")
@@ -264,12 +266,12 @@ async def stremio_callback():
 _BG_LOGOUT_TASKS: set[asyncio.Task] = set()
 
 
-async def _logout_stremio_bg(uid: str, identity: str, auth_key: str) -> None:
+async def _logout_stremio_bg(uid: str, grant: dict) -> None:
     try:
         with account_lock(uid):
-            if not grants(PROVIDER).find_one({"identity": identity}, {"_id": 1}):
+            if not grants(PROVIDER).find_one({"identity": grant["identity"]}, {"_id": 1}):
                 async with asyncio.timeout(5):
-                    await stremio.logout(auth_key)
+                    await stremio.logout(stremio_key(grant))
     except Exception as error:
         logger.warning("Stremio logout failed: %s", type(error).__name__)
 
@@ -286,7 +288,7 @@ async def disconnect_stremio():
             refresh_recommendations(uid)
         # Pasted keys may still be in use by the user's client; revoke generated keys in the background.
         if grant and grant.get("local_key"):
-            task = asyncio.create_task(_logout_stremio_bg(uid, grant["identity"], grant["auth_key"]))
+            task = asyncio.create_task(_logout_stremio_bg(uid, grant))
             _BG_LOGOUT_TASKS.add(task)
             task.add_done_callback(_BG_LOGOUT_TASKS.discard)
         return response(ok=True, signed_in=after_disconnect(uid))

@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from app.api import stremio
 from app.lib.watched_bitfield import InvalidWatchedField, add_watched, parse
 from app.services.episode_skip import SkipOptions
+from app.services.stremio_credentials import stremio_key
 from app.services.watched_titles import PushResult, WatchedTitle
 
 CHUNK_SIZE = 25
@@ -202,7 +203,7 @@ async def push(
         pending = eligible
     if not pending:
         return
-    key = grant["auth_key"]
+    key = stremio_key(grant)
     library = await _read_all(key)
     if library is None:
         result.partial = result.retry = True

@@ -10,6 +10,7 @@ import asyncio
 from app.api import nuvio, stremio
 from app.lib.addon_url import owns_manifest_url
 from app.lib.log import get_logger
+from app.services.stremio_credentials import stremio_key
 
 logger = get_logger("auth")
 OUR_IDS = ("kitsu:1", "mal:1", "anilist:1", "simkl:1")
@@ -93,7 +94,7 @@ def stremio_entries(addons: list[dict], is_mine) -> list[dict]:
 
 async def _with_stremio_key(grant: dict, operation):
     try:
-        return await operation(grant["auth_key"])
+        return await operation(stremio_key(grant))
     except stremio.InvalidKey:
         from app.services.db.playback_grants import expire
         from app.services.stremio_renewal import renew_stremio_session

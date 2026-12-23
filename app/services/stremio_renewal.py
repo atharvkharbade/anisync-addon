@@ -3,21 +3,13 @@ from app.api import stremio
 from app.lib.log import get_logger
 from app.services.crypto import decrypt_credential
 from app.services.db.playback_grants import grants
+from app.services.stremio_credentials import seal, stored_profile_pin, stremio_email
 
 logger = get_logger("auth")
 
 
 class RenewalUnavailable(Exception):
     """Transient network or server error preventing Stremio session renewal."""
-
-
-def stored_profile_pin(grant: dict) -> str:
-    """The profile PIN is stored encrypted; older grants may still hold it in plain text."""
-    encrypted = grant.get("encrypted_profile_pin")
-    if encrypted:
-        return decrypt_credential(encrypted)
-    pin = grant.get("profile_pin")
-    return pin if isinstance(pin, str) else ""
 
 
 async def renew_stremio_session(grant: dict) -> str | None:
@@ -28,7 +20,7 @@ async def renew_stremio_session(grant: dict) -> str | None:
     if not isinstance(grant, dict):
         return None
 
-    email = grant.get("email")
+    email = stremio_email(grant)
     enc_password = grant.get("encrypted_password")
     if not email or not enc_password:
         return None
@@ -49,14 +41,17 @@ async def renew_stremio_session(grant: dict) -> str | None:
             logger.warning("Stremio renewal returned a different account or profile; not saved")
             return None
 
+        sealed = seal({"auth_key": new_key})
         updated = grants("stremio").update_one(
             {"_id": grant["_id"], "link_id": grant["link_id"]},
-            {"$set": {"auth_key": new_key, "expired": False}, "$unset": {"expired_at": ""}},
+            {"$set": {**sealed, "expired": False}, "$unset": {"auth_key": "", "expired_at": ""}},
         )
         if not updated.matched_count:
             return None
         logger.info("Renewed a Stremio session")
-        grant["auth_key"] = new_key
+        # Callers retry with this same grant.
+        grant.pop("auth_key", None)
+        grant.update(sealed)
         grant["expired"] = False
         return new_key
     except stremio.SignInRejected as err:

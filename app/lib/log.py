@@ -207,9 +207,9 @@ _USER_DATA = (
     "latest update. Pending playback and subtitle jobs expire after up to two days, or one day after processing. "
     "Episode records that prevent duplicate watched updates are kept about 12 hours. When Simkl is connected "
     "and progress sync is enabled, AniSync sends title, episode and playback progress to Simkl.",
-    "If you connect Stremio, AniSync stores the profile auth key, account and profile IDs, profile name, "
+    "If you connect Stremio, AniSync stores the profile auth key (encrypted), account and profile IDs, profile name, "
     "a masked email hint and catalog update status. If you sign in with email and password, AniSync also "
-    "stores your email and your password, encrypted, so it can renew the connection; a profile PIN is stored "
+    "stores both, encrypted, so it can renew the connection; a profile PIN is stored "
     "encrypted too. It uses the key to read the profile library and, "
     "when row name updates are enabled, changes only its own installed catalog list.",
     "If you connect Nuvio, AniSync stores the refresh token (encrypted), session and account IDs, profile ID and index, "
@@ -217,7 +217,7 @@ _USER_DATA = (
     "to read that profile's watched items and progress and to add AniSync when you request installation.",
     "Normalized anime history from Stremio and Nuvio expires after six hours. "
     "Disconnect removes the stored grant, history cache and recommendations derived from that connection. "
-    "A Stremio profile-selection attempt may retain its temporary auth key for up to five minutes.",
+    "A Stremio profile-selection attempt may retain its temporary auth key, encrypted, for up to five minutes.",
     "If you turn on Continue Watching sync, AniSync copies the resume point of unfinished episodes between your "
     "linked Stremio and Nuvio profiles, and keeps pending copy jobs only until they are done.",
     "Tracker compare only reads your lists; it never changes them. The comparison is cached for 10 minutes, or removed sooner "

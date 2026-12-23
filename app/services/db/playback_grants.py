@@ -204,6 +204,11 @@ def bind(
     *, expected_signin_uid: str | None = None, locked: bool = False,
 ) -> tuple[str, bool, bool]:
     """Return canonical UID, whether it was provisioned, and whether this connection is a sign-in."""
+    if provider == "stremio":
+        # An account-choice claim saved before v2.0.5 can still hold plain credentials.
+        from app.services.stremio_credentials import seal
+
+        fields = seal(fields)
     collection = grants(provider)
     owned = collection.find_one({"identity": identity}, {"login_enabled": 1})
     if expected_signin_uid and (not owned or owned["_id"] != expected_signin_uid or not owned.get("login_enabled")):

@@ -13,6 +13,7 @@ from app.services.db import events as store
 from app.services.db.playback_grants import grants
 from app.services.db.write_leases import claim_write_lease, release_write_lease
 from app.services.progress_sync import DEFAULT_TRACKING_THRESHOLD, ParsedId, ResolvedIds, resolve_ids, tracking_threshold
+from app.services.stremio_credentials import stremio_key
 from app.services.stremio_renewal import RenewalUnavailable, renew_stremio_session
 from app.services.watched_titles import WatchedTitle
 from config import kitsu_login_enabled
@@ -176,7 +177,7 @@ RETRYABLE_ERRORS = (httpx.HTTPError, TimeoutError, nuvio.NuvioError, stremio.Str
 
 async def _stremio_with_key(grant: dict, operation):
     try:
-        return await operation(grant["auth_key"])
+        return await operation(stremio_key(grant))
     except stremio.InvalidKey as err:
         new_key = await renew_stremio_session(grant)
         if not new_key:

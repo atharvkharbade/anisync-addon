@@ -109,6 +109,14 @@ def create_app() -> App:
         except Exception:
             _http_logger.exception("Failed to finish interrupted account deletions")
 
+        try:
+            from app.services.stremio_credentials import encrypt_stored_credentials
+
+            encrypt_stored_credentials()
+        except Exception as error:
+            # Only the type: a database error can quote the document it failed on.
+            _http_logger.error("Failed to encrypt stored Stremio logins: %s", type(error).__name__)
+
         from app.routes.auth.tracker_transfers import run_stale_transfer_sweep, sweep_stale_transfers
 
         try:
