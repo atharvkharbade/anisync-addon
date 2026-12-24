@@ -641,7 +641,7 @@ async def _run_claimed(uid: str, provider: str, key: str, owner: str) -> None:
                         status = "partial"
                     except Exception as error:
                         result.retry = True
-                        result.reasons.add(f"error:{type(error).__name__}")
+                        result.reasons.add(stremio.error_reason(error))
                         status = "partial" if result.written else "failed"
                 else:
                     result.retry = False
@@ -657,7 +657,7 @@ async def _run_claimed(uid: str, provider: str, key: str, owner: str) -> None:
         status = "partial"
     except Exception as error:
         result.retry = True
-        result.reasons.add(f"error:{type(error).__name__}")
+        result.reasons.add(stremio.error_reason(error))
         status = "partial" if result.written else "failed"
     if not renew_write_lease(key, owner, LEASE_SECONDS):
         return

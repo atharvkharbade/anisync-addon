@@ -14,7 +14,11 @@ TIMEOUT = httpx.Timeout(7, connect=4, pool=2)
 
 
 class StremioError(Exception):
-    pass
+    """``code`` is a short fixed word for the logs. It never holds anything Stremio sent."""
+
+    def __init__(self, code: str = ""):
+        super().__init__(code)
+        self.code = code
 
 
 class InvalidKey(StremioError):
@@ -39,6 +43,18 @@ class AddonCollection(NamedTuple):
     last_modified: str | int | None
 
 
+class LibraryList(NamedTuple):
+    modified: dict[str, int]
+    # Ids Stremio lists more than once.
+    repeated: set[str]
+
+
+def error_reason(error: Exception) -> str:
+    """Name an error for the logs, with the failed Stremio check when there is one."""
+    code = error.code if isinstance(error, StremioError) else ""
+    return f"error:{type(error).__name__}" + (f":{code}" if code else "")
+
+
 def _invalid_key(status: int, error) -> bool:
     message = error.get("message", "") if isinstance(error, dict) else error
     message = str(message or "").casefold().strip()
@@ -60,7 +76,7 @@ async def _post(path: str, payload: dict):
         except ValueError:
             body = None
     except httpx.HTTPError:
-        raise StremioError() from None
+        raise StremioError("network") from None
     error = body.get("error") if isinstance(body, dict) else None
     if "authKey" in payload and _invalid_key(response.status_code, error):
         raise InvalidKey()
@@ -71,8 +87,10 @@ async def _post(path: str, payload: dict):
         error or wrong_password or response.status_code in (400, 401, 403)
     ):
         raise SignInRejected()
-    if not response.is_success or not isinstance(body, dict) or "result" not in body:
-        raise StremioError()
+    if not response.is_success:
+        raise StremioError(f"http_{response.status_code}")
+    if not isinstance(body, dict) or "result" not in body:
+        raise StremioError("no_result")
     return body["result"]
 
 
@@ -170,17 +188,17 @@ async def addon_collection_get(key: str) -> AddonCollection:
     result = await _post("addonCollectionGet", {"type": "AddonCollectionGet", "authKey": key, "update": False})
     addons = result.get("addons") if isinstance(result, dict) else None
     if not isinstance(addons, list) or any(not isinstance(item, dict) for item in addons):
-        raise StremioError()
+        raise StremioError("addons_shape")
     last_modified = result.get("lastModified")
     if last_modified is not None and type(last_modified) not in (str, int):
-        raise StremioError()
+        raise StremioError("addons_shape")
     return AddonCollection(addons, last_modified)
 
 
 async def addon_collection_set(key: str, addons: list[dict]) -> None:
     result = await _post("addonCollectionSet", {"type": "AddonCollectionSet", "authKey": key, "addons": addons})
     if not isinstance(result, dict) or result.get("success") is not True:
-        raise StremioError()
+        raise StremioError("addons_not_saved")
 
 
 async def datastore_get_library(key: str, *, ids: list[str] | None = None) -> list[dict]:
@@ -192,29 +210,32 @@ async def datastore_get_library(key: str, *, ids: list[str] | None = None) -> li
         body["ids"] = ids
     result = await _post("datastoreGet", body)
     if not isinstance(result, list) or any(not isinstance(item, dict) for item in result):
-        raise StremioError()
+        raise StremioError("library_shape")
     return result
 
 
-async def datastore_meta_library(key: str) -> dict[str, int]:
+async def datastore_meta_library(key: str) -> LibraryList:
     result = await _post("datastoreMeta", {"authKey": key, "collection": "libraryItem"})
     if not isinstance(result, list):
-        raise StremioError()
-    items = {}
+        raise StremioError("library_list_shape")
+    modified: dict[str, int] = {}
+    repeated = set()
     for pair in result:
         if (
             not isinstance(pair, list) or len(pair) != 2 or not isinstance(pair[0], str)
-            or not pair[0] or pair[0] in items or type(pair[1]) is not int or pair[1] < 0
+            or not pair[0] or type(pair[1]) is not int or pair[1] < 0
         ):
-            raise StremioError()
-        items[pair[0]] = pair[1]
-    return items
+            raise StremioError("library_list_shape")
+        if pair[0] in modified:
+            repeated.add(pair[0])
+        modified[pair[0]] = max(pair[1], modified.get(pair[0], 0))
+    return LibraryList(modified, repeated)
 
 
 async def datastore_put_library(key: str, items: list[dict]) -> None:
     result = await _post("datastorePut", {"authKey": key, "collection": "libraryItem", "changes": items})
     if not isinstance(result, dict) or result.get("success") is not True:
-        raise StremioError()
+        raise StremioError("library_not_saved")
 
 
 def has_watched_video(value) -> bool:
