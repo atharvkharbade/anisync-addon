@@ -192,6 +192,9 @@ def _pick_stremio_copy(kitsu_id: str, items: list[dict], preferred_aliases: tupl
     by_id = {item["_id"]: item for item in items if isinstance(item, dict) and item.get("_id")}
     if not by_id:
         return None, None
+    if len(by_id) < sum(1 for item in items if isinstance(item, dict) and item.get("_id")):
+        # The same entry is listed twice, and which copy a save would change is unknown.
+        raise _NonRetryableSkip("stremio_listed_twice")
     if len(by_id) == 1:
         key = next(iter(by_id))
         return key, by_id[key]
@@ -404,7 +407,7 @@ async def push_resume(job: dict) -> bool | None:
             _log(provider, uid, video, "skip", skip.reason)
             outcomes[provider] = "ok"
         except Exception as err:
-            reason = f"error:{type(err).__name__}"
+            reason = stremio.error_reason(err)
             _log(provider, uid, video, "skip", reason)
             if isinstance(err, RETRYABLE_ERRORS):
                 needs_retry = True
@@ -573,7 +576,7 @@ async def clear_resume(job: dict) -> bool | None:
             _log(provider, uid, video, "skip", skip.reason)
             outcomes[provider] = "ok"
         except Exception as err:
-            reason = f"error:{type(err).__name__}"
+            reason = stremio.error_reason(err)
             _log(provider, uid, video, "skip", reason)
             if isinstance(err, RETRYABLE_ERRORS):
                 needs_retry = True

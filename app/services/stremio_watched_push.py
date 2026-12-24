@@ -12,31 +12,40 @@ from app.services.watched_titles import PushResult, WatchedTitle
 
 CHUNK_SIZE = 25
 CREATE_LIMIT = 500
+LISTED_TWICE = "Listed twice in Stremio library"
 
 
-def _by_id(items: list[dict]) -> dict[str, dict]:
-    indexed = {}
+def _by_id(items: list[dict]) -> tuple[dict[str, dict], set[str]]:
+    """Index entries by id, and name the ids Stremio lists more than once.
+
+    Which copy a save would change is unknown, so a repeated id must never be written to.
+    """
+    indexed: dict[str, dict] = {}
+    repeated = set()
     for item in items:
         key = item.get("_id")
-        if not isinstance(key, str) or not key or key in indexed:
-            raise stremio.StremioError()
+        if not isinstance(key, str) or not key:
+            raise stremio.StremioError("library_id_shape")
+        if key in indexed:
+            repeated.add(key)
         indexed[key] = item
-    return indexed
+    return indexed, repeated
 
 
-async def _read_all(key: str) -> dict[str, dict] | None:
-    meta = await stremio.datastore_meta_library(key)
-    items = _by_id(await stremio.datastore_get_library(key))
+async def _read_all(key: str) -> tuple[dict[str, dict], set[str]] | None:
+    meta, listed_twice = await stremio.datastore_meta_library(key)
+    items, repeated = _by_id(await stremio.datastore_get_library(key))
     if items.keys() - meta.keys():
         return None
     missing = sorted(meta.keys() - items.keys())
     for start in range(0, len(missing), CHUNK_SIZE):
         ids = missing[start:start + CHUNK_SIZE]
-        received = _by_id(await stremio.datastore_get_library(key, ids=ids))
+        received, received_twice = _by_id(await stremio.datastore_get_library(key, ids=ids))
         if received.keys() != set(ids):
             return None
         items.update(received)
-    return items
+        repeated |= received_twice
+    return items, repeated | listed_twice
 
 
 def _timestamp(value: datetime) -> str:
@@ -204,17 +213,20 @@ async def push(
     if not pending:
         return
     key = stremio_key(grant)
-    library = await _read_all(key)
-    if library is None:
+    read = await _read_all(key)
+    if read is None:
         result.partial = result.retry = True
         result.reasons.add("stremio_library_unreadable")
         return
+    library, repeated = read
     planned = []
     owners = Counter(alias for title, _ in pending for alias in (title.content_id, *title.aliases))
     for title, start in pending:
         ids = (title.content_id, *title.aliases)
         known = library.keys() & set(ids)
-        if any(owners[alias] > 1 for alias in ids):
+        if repeated & set(ids):
+            _foreign(result, title, LISTED_TWICE)
+        elif any(owners[alias] > 1 for alias in ids):
             _foreign(result, title)
         elif len(known) > 1:
             # The ids are this show's own mapped aliases, so these are copies of one show
@@ -231,9 +243,10 @@ async def push(
     for offset in range(0, len(planned), CHUNK_SIZE):
         chunk = planned[offset:offset + CHUNK_SIZE]
         new_ids = {alias for _, _, existing, ids in chunk if existing is None for alias in ids}
-        metadata = await stremio.datastore_meta_library(key) if new_ids else {}
+        metadata, listed_twice = await stremio.datastore_meta_library(key) if new_ids else ({}, set())
         target_ids = new_ids | {existing for _, _, existing, _ in chunk if existing is not None}
-        current = _by_id(await stremio.datastore_get_library(key, ids=sorted(target_ids)))
+        current, received_twice = _by_id(await stremio.datastore_get_library(key, ids=sorted(target_ids)))
+        repeated |= received_twice | listed_twice
         if current.keys() - target_ids:
             result.partial = result.retry = True
             result.reasons.add("stremio_library_changed")
@@ -248,6 +261,9 @@ async def push(
         synced_records: list[WatchedTitle] = []
         for title, start, existing, aliases in chunk:
             known = current.keys() & set(aliases)
+            if repeated & set(aliases):
+                _foreign(result, title, LISTED_TWICE)
+                continue
             if existing is None and len(known) > 1:
                 _foreign(result, title)
                 continue
