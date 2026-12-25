@@ -8,6 +8,7 @@ from app.lib.notices import SIGN_IN_TO_LINK, TRACKER_ACCOUNT_CONFLICT
 from app.routes.auth.access import owning_user, refresh_proof_after_disconnect
 from app.routes.auth.blueprint import auth_bp
 from app.routes.auth.helpers import (
+    TrackerAccountChoice,
     TrackerAccountConflict,
     TrackerLinkCollision,
     TrackerSignInRequired,
@@ -16,6 +17,7 @@ from app.routes.auth.helpers import (
     resolve_or_create_user,
     save_tracker_connection,
     start_tracker_attempt,
+    store_signin_choice,
     store_tracker_claim,
 )
 from app.routes.utils import rate_limit
@@ -81,6 +83,9 @@ async def mal_callback():
     except TrackerLinkCollision as collision:
         store_tracker_claim(session, collision, "mal", mal_id, fields)
         return redirect(url_for("ui.configure", _anchor="accounts"), code=303)
+    except TrackerAccountChoice as choice:
+        store_signin_choice(session, choice, "mal", mal_id, fields)
+        return redirect(url_for("auth.signin_account_choice"), code=303)
     except TrackerAccountConflict:
         await flash(TRACKER_ACCOUNT_CONFLICT, "warning")
         return redirect(url_for("ui.configure", _anchor="accounts"))

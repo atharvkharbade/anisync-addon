@@ -47,6 +47,7 @@ from app.services.db.playback_grants import (
 from app.services.db.playback_grants import (
     transfer_in_progress as _transfer_in_progress,
 )
+from app.services.db.tokens import _usable_mal_token, _usable_simkl_token
 from app.services.db.users import observed_user_fields, user_document_selector
 from app.services.db.write_leases import claim_write_lease, release_write_lease, renew_write_lease
 from app.services.secret_fields import has_unreadable
@@ -168,7 +169,12 @@ def _utc_now() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
 
 
-def prepare_transfer(claim, winner, loser, action, moves, keys):
+def prepare_transfer(claim, winner, loser, action, moves, keys, *, shared=None, step=None):
+    """Save a transfer. `shared` trackers also leave the loser, because the winner has them too.
+
+    With `step` (position, total) it is one of several that belong together: the caller saves them all at once, and
+    only the last one gives the winner the tracker, after every other account has given it up.
+    """
     provider = claim["provider"]
     guards = {"manifest_token", "kitsu_link_id"}
     for tracker, fields in TRACKER_FIELDS.items():
@@ -183,12 +189,36 @@ def prepare_transfer(claim, winner, loser, action, moves, keys):
         "moves": {tracker: _move_fields(loser, tracker, identity) for tracker, identity in moves.items()},
         "created_at": _utc_now(),
     }
-    if action in ("keep", "move"):
+    if shared:
+        job["shared"] = shared
+    if step:
+        job.update(batch=claim["_id"], step=step[0])
+    if step and step[0] < step[1]:
+        job["_id"] = f"{claim['_id']}:{step[0]}"
+        job["fields"] = None
+    elif action in ("keep", "move"):
         # A claim saved before v2.0.5 can still hold a plain Stremio key.
         job["fields"] = seal(claim["fields"]) if provider == "stremio" else claim["fields"]
         job["replaced_simkl_refresh"] = winner.get("simkl_refresh_token") if provider == "simkl" else None
-    db.get_collection(TRANSFERS).insert_one(job)
+    if not step:
+        db.get_collection(TRANSFERS).insert_one(job)
     return job
+
+
+def _discard(transfers, job):
+    """Drop a transfer that can't go ahead, with the ones that depend on it."""
+    transfers.delete_many({"batch": job["batch"]} if job.get("batch") else {"_id": job["_id"]})
+
+
+def _in_order(jobs):
+    return sorted(jobs, key=lambda job: job.get("step") or 0)
+
+
+def login_works(user, provider):
+    token = user.get(TRACKER_FIELDS[provider][1])
+    if not token or has_unreadable([token]) or user.get(f"{provider}_token_expired"):
+        return False
+    return bool({"mal": _usable_mal_token, "simkl": _usable_simkl_token}.get(provider, lambda _: token)(user))
 
 
 def invalidate_transfer_caches(user):
@@ -233,7 +263,7 @@ def _delete_loser(job, winner, users, transfers):
         or job["loser_connections"] != account_connections(loser)
         or not _can_attach_moves(job, winner, users)
     ):
-        transfers.delete_one({"_id": job["_id"]})
+        _discard(transfers, job)
         raise TrackerAccountConflict()
     guards = observed_user_fields(job["loser_fields"], job["loser_guard_fields"])
     retire_prefixed_install_key(db, selector["uid"])
@@ -241,7 +271,7 @@ def _delete_loser(job, winner, users, transfers):
         return
     if users.find_one(selector):
         # No deletion occurred. Fresh sign-in can use both accounts as before.
-        transfers.delete_one({"_id": job["_id"]})
+        _discard(transfers, job)
     raise TrackerAccountConflict()
 
 
@@ -328,11 +358,11 @@ def _detach_source(job, users, transfers):
     selector = job["loser"]
     source = users.find_one(selector)
     if source is None:
-        transfers.delete_one({"_id": job["_id"]})
+        _discard(transfers, job)
         raise TrackerAccountConflict()
     if not job.get("detaching"):
         if job["loser_slots"] != tracker_slots(source) or job["loser_connections"] != account_connections(source):
-            transfers.delete_one({"_id": job["_id"]})
+            _discard(transfers, job)
             raise TrackerAccountConflict()
         transfers.update_one({"_id": job["_id"]}, {"$set": {"detaching": True}})
     provider, tracker_id = job["provider"], job["tracker_id"]
@@ -342,6 +372,8 @@ def _detach_source(job, users, transfers):
         _detach_playback(source, provider, tracker_id)
     else:
         _detach_tracker(source, provider, tracker_id, users)
+        for shared, identity in (job.get("shared") or {}).items():
+            _detach_tracker(users.find_one(selector) or source, shared, identity, users)
     invalidate_transfer_caches(source)
 
 
@@ -351,10 +383,18 @@ def complete_transfer(job):
     transfers = db.get_collection(TRANSFERS)
     winner = users.find_one(job["winner"])
     if winner is None:
-        transfers.delete_one({"_id": job["_id"]})
+        _discard(transfers, job)
         raise TrackerAccountConflict()
     if has_unreadable([job.get("fields"), job["moves"]]):
         # Stop before anything is removed; the job stays saved and is tried again.
+        raise TrackerAccountConflict()
+    shared = job.get("shared") or {}
+    if (
+        shared and not job.get("detaching") and users.find_one(job["loser"], {"_id": 1})
+        and not all(tracker_slots(winner).get(key) == value and login_works(winner, key) for key, value in shared.items())
+    ):
+        # The winner lost one of these logins meanwhile, so the loser may hold the only one left.
+        _discard(transfers, job)
         raise TrackerAccountConflict()
     if job["action"] == "move":
         _detach_source(job, users, transfers)
@@ -362,7 +402,7 @@ def complete_transfer(job):
         _delete_loser(job, winner, users, transfers)
         clear_deleted_account(db, job["loser"]["uid"], job["cache_keys"])
 
-    if job["action"] in ("keep", "move"):
+    if job["action"] in ("keep", "move") and job["fields"]:
         if job["provider"] == "kitsu":
             winner = _attach_kitsu(winner, job["tracker_id"], job["fields"])
         elif job["provider"] in PROVIDERS:
@@ -374,7 +414,7 @@ def complete_transfer(job):
     invalidate_transfer_caches(winner)
 
     discarded = {job.get("replaced_simkl_refresh")}
-    if job["action"] != "move" or job["provider"] == "simkl":
+    if job["action"] != "move" or job["provider"] == "simkl" or "simkl" in shared:
         discarded.add(job["loser_fields"].get("simkl_refresh_token"))
     discarded.discard(winner.get("simkl_refresh_token"))
     discarded.discard(None)
@@ -425,7 +465,7 @@ def resume_stale_transfers(older_than_seconds: int = 300, *, revocations: set[st
                 {"created_at": {"$lt": cutoff}},
             ],
         }
-        for job in list(transfers.find(query)):
+        for job in _in_order(transfers.find(query)):
             if not renew_write_lease(_SWEEP_LEASE_KEY, owner, _SWEEP_LEASE_SECONDS, database=db):
                 logger.warning("Stale tracker transfer sweep lost its lease")
                 break
@@ -492,7 +532,7 @@ def tracker_signin_lock(key, lock):
                 yield
                 return
 
-        job = transfers.find_one({"keys": key})
+        job = next(iter(_in_order(transfers.find({"keys": key}))), None)
         if not job:
             continue
         try:

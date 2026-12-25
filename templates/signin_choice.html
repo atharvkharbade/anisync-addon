@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}Choose your account | AniSync{% endblock %}
+{% block content %}
+<main class="container as-signin as-choose">
+  <div class="as-card as-choose-card">
+    <header>
+        <img src="{{ static_asset('img/logo.png') }}" width="36" height="36" alt="AniSync">
+        {% if keep %}
+        <h1>Keep Account {{ keep.number }}?</h1>
+        <p>{% if blocked %}These accounts can't be split this way.{% else %}{{ label }} will only be on Account {{ keep.number }}.{% endif %}</p>
+        {% else %}
+        <h1>Which account do you want to keep?</h1>
+        <p>{% if accounts | length > 1 %}Your {{ label }} is on {{ accounts | length }} AniSync accounts. It can only be on one.{% else %}Your {{ label }} is on this AniSync account.{% endif %}</p>
+        {% endif %}
+    </header>
+
+    {% if keep %}
+    <ul class="as-choose-list">
+        <li class="as-choose-row">
+            <div><strong>Account {{ keep.number }}</strong><small>{{ keep.also | join(', ') if keep.also else 'Only ' ~ label }}</small></div>
+            {% if not blocked %}<span class="as-choose-tag as-choose-tag--ok">Kept</span>{% endif %}
+        </li>
+        {% for other in others %}
+        <li class="as-choose-row">
+            <div>
+                <strong>Account {{ other.number }}</strong>
+                {% if other.blocked %}<small>Was made with {{ label }} and also has {{ other.logins | join(', ') }}</small>
+                {% elif other.deleted %}<small>{% if other.connections %}{{ other.connections | join(' and ') }} will be disconnected{% else %}No other way to sign in{% endif %}</small>
+                {% if other.created %}<small>Made {{ other.created }}</small>{% endif %}
+                {% else %}<small>Stays. Open it with {{ other.logins | join(' or ') }}</small>{% endif %}
+            </div>
+            {% if not blocked %}
+            {% if other.deleted %}<span class="as-choose-tag as-choose-tag--danger">Deleted</span>
+            {% else %}<span class="as-choose-tag">{{ other.removed | join(', ') }} removed</span>{% endif %}
+            {% endif %}
+        </li>
+        {% endfor %}
+    </ul>
+    {% set deleted = others | selectattr('deleted') | list %}
+    {% if blocked %}
+    {% set own = others | selectattr('blocked') | first %}
+    <p class="as-choose-note">{{ label }} can't be removed from Account {{ own.number }}. Go back and keep Account {{ own.number }} instead.</p>
+    {% elif deleted %}
+    <p class="as-choose-note">Deleting {{ 'an account' if deleted | length == 1 else 'accounts' }} also removes the configuration, API keys and install link. Nothing is copied over. If your app uses {{ 'that account' if deleted | length == 1 else 'one of them' }}, reinstall AniSync from Account {{ keep.number }}. This can't be undone.</p>
+    {% endif %}
+    {% if guest and not blocked %}<p class="as-choose-note">Your guest configuration will be removed too.{% if not deleted %} This can't be undone.{% endif %}</p>{% endif %}
+    <footer>
+        <a class="as-btn" href="{{ url_for('auth.signin_account_choice') }}">Back</a>
+        {% if not blocked %}
+        <form method="post" action="{{ url_for('auth.keep_signin_account') }}">
+            <input type="hidden" name="choice" value="{{ keep.choice }}">
+            <input type="hidden" name="csrf_token" value="{{ keep.csrf }}">
+            <input type="hidden" name="confirmation" value="{{ confirmation }}">
+            <button class="as-btn as-btn--primary" type="submit">{% if deleted | length > 1 %}Keep this, delete {{ deleted | length }} accounts{% elif deleted %}Keep this, delete Account {{ deleted[0].number }}{% else %}Keep this account{% endif %}</button>
+        </form>
+        {% endif %}
+    </footer>
+    {% else %}
+    <ul class="as-choose-list">
+        {% for account in accounts %}
+        <li>
+            <a class="as-choose-row" href="{{ url_for('auth.signin_account_choice', keep=account.choice) }}">
+                <div>
+                    <strong>Account {{ account.number }}{% if account.latest %} <span class="as-choose-tag as-choose-tag--ok">Last synced</span>{% endif %}</strong>
+                    <small>{{ account.also | join(', ') if account.also else 'Only ' ~ label }}</small>
+                    {% if account.created or account.synced %}<small>{% if account.created %}Made {{ account.created }}{% endif %}{% if account.created and account.synced %} · {% endif %}{% if account.synced %}Synced {{ account.synced }}{% endif %}</small>{% endif %}
+                </div>
+                <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
+            </a>
+        </li>
+        {% endfor %}
+    </ul>
+    <p class="as-choose-note">Nothing changes until you confirm on the next page.</p>
+    <footer>
+        <form method="post" action="{{ url_for('auth.keep_signin_account') }}">
+            <input type="hidden" name="choice" value="cancel">
+            <input type="hidden" name="csrf_token" value="{{ cancel_csrf }}">
+            <button class="as-btn" type="submit">Cancel</button>
+        </form>
+    </footer>
+    {% endif %}
+  </div>
+</main>
+<script>
+    // A second tap would send the same choice twice.
+    document.querySelectorAll('.as-choose form').forEach(form => form.addEventListener('submit', event => {
+        if (document.body.dataset.sent) return event.preventDefault();
+        document.body.dataset.sent = '1';
+    }));
+    window.addEventListener('pageshow', () => delete document.body.dataset.sent);
+</script>
+{% endblock %}
