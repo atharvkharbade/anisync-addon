@@ -292,6 +292,10 @@ class SecretCollection:
         document.setdefault("_id", stored["_id"])
         return result
 
+    def insert_many(self, documents, *args, **kwargs):
+        places = self._places if ENCRYPT_WRITES else None
+        return self._raw.insert_many([_stored_values(document, places) for document in documents], *args, **kwargs)
+
     def replace_one(self, filter, replacement, *args, **kwargs):
         stored = _stored_values(replacement, self._places if ENCRYPT_WRITES else None)
         return self._raw.replace_one(self._filter(filter), stored, *args, **kwargs)

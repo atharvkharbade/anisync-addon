@@ -57,7 +57,7 @@ def clear_deleted_account(database, uid, keys):
     database.get_collection("kitsu_user_grants").delete_one({"_id": uid})
     clear_accounts(database, {uid})
     database.get_collection("tracker_account_claims").delete_many({
-        "$or": [{"old_uid": uid}, {"current_uid": uid}],
+        "$or": [{"old_uid": uid}, {"current_uid": uid}, {"account_uids": uid}],
     })
     database.get_collection("recommendations_cache").delete_many({"$or": [{"uid": uid}, {"user_id": uid}]})
     database.get_collection("recommendation_themes").delete_one({"_id": uid})

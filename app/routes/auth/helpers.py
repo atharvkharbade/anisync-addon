@@ -56,6 +56,7 @@ _GRANT_FIELDS = {
     "anilist": ("anilist_token",),
     "simkl": ("simkl_access_token", *SIMKL_V2_GRANT_FIELDS, "simkl_refresh_lock_owner"),
 }
+_MAX_ACCOUNTS = 20
 _PREFIXES = {"anilist": "al_", "simkl": "simkl_"}
 
 
@@ -73,9 +74,39 @@ class TrackerLinkCollision(Exception):
         self.current = current
 
 
+class TrackerAccountChoice(Exception):
+    """A verified tracker that is on more than one AniSync account. The person picks the one that keeps it."""
+
+    def __init__(self, accounts, guest_uid=None):
+        self.uids = [str(account["uid"]) for account in accounts]
+        self.guest_uid = guest_uid
+
+
+def _drop_previous_claim(session_obj):
+    if claim_id := session_obj.pop(CLAIM_SESSION_KEY, None):
+        db.get_collection(CLAIMS).delete_one({"_id": claim_id, "binding": session_obj.get("tracker_attempt_binding")})
+
+
+def store_signin_choice(session_obj, choice, provider, tracker_id, fields):
+    now = datetime.now(UTC)
+    claim_id = secrets.token_urlsafe(32)
+    _drop_previous_claim(session_obj)
+    # From here this browser can open the account, so it gets a new session ID, as after a finished sign-in.
+    if hasattr(session_obj, "rotate"):
+        session_obj.rotate()
+    binding = session_obj["tracker_attempt_binding"] = secrets.token_urlsafe(24)
+    db.get_collection(CLAIMS).insert_one({
+        "_id": claim_id, "binding": binding, "provider": provider, "tracker_id": tracker_id, "fields": fields,
+        "account_uids": choice.uids, "guest_uid": choice.guest_uid,
+        "created_at": now, "expires_at": now + timedelta(minutes=10),
+    })
+    session_obj[CLAIM_SESSION_KEY] = claim_id
+
+
 def store_tracker_claim(session_obj, collision, provider, tracker_id, fields):
     now = datetime.now(UTC)
     claim_id = secrets.token_urlsafe(32)
+    _drop_previous_claim(session_obj)
     binding = session_obj.setdefault("tracker_attempt_binding", secrets.token_urlsafe(24))
     db.get_collection(CLAIMS).insert_one({
         "_id": claim_id, "binding": binding,
@@ -211,7 +242,11 @@ def _identity_query(provider: str, tracker_id: str) -> dict:
     if pinned_uids:
         clauses.append({"uid": {"$in": pinned_uids}, id_field: {"$in": [None, ""]}})
     if provider in _PREFIXES:
-        clauses.append({"uid": f"{_PREFIXES[provider]}{tracker_id}", id_field: {"$in": [None, ""]}})
+        uid = f"{_PREFIXES[provider]}{tracker_id}"
+        pins = (db.get_collection(AUTHORITY).find_one({"_id": uid}) or {}).get("ids") or {}
+        # An old uid only counts while nothing newer pins the account to another tracker account.
+        if str(pins.get(provider) or tracker_id) == tracker_id:
+            clauses.append({"uid": uid, id_field: {"$in": [None, ""]}})
     return {"is_guest": {"$ne": True}, "$or": clauses}
 
 
@@ -247,15 +282,12 @@ def resolve_or_create_user(session_obj, attempt: dict, provider: str, tracker_id
                 raise TrackerSignInRequired()
             uid = target
         else:
-            if target:
-                matched = users.find_one({**query, "uid": target})
-                if not matched:
-                    raise TrackerAccountConflict()
-            else:
-                matches = list(users.find(query).limit(2))
-                if len(matches) > 1:
-                    raise TrackerAccountConflict()
-                matched = matches[0] if matches else None
+            matches = list(users.find(query).limit(_MAX_ACCOUNTS))
+            if target and not any(match["uid"] == target for match in matches):
+                raise TrackerAccountConflict()
+            if len(matches) > 1:
+                raise TrackerAccountChoice(matches, attempt.get("guest_uid"))
+            matched = matches[0] if matches else None
             uid = str(matched["uid"]) if matched else _available_uid(users, tracker_id)
 
         with account_lock(uid):
@@ -267,8 +299,10 @@ def resolve_or_create_user(session_obj, attempt: dict, provider: str, tracker_id
             if linking:
                 if transfer_in_progress(uid):
                     raise LinkConflict()
-                matches = list(users.find(query).limit(2))
+                matches = list(users.find(query).limit(_MAX_ACCOUNTS))
                 if len(matches) > 1:
+                    if any(match["uid"] == uid for match in matches):
+                        raise TrackerAccountChoice(matches)
                     raise TrackerAccountConflict()
                 if matches and matches[0]["uid"] != uid:
                     raise TrackerLinkCollision(matches[0], original)

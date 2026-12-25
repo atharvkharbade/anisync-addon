@@ -2624,6 +2624,125 @@ body .as-signin-card #playback-accounts .as-playback-trigger {
     transition: background-color 150ms ease, border-color 150ms ease;
 }
 
+.as-choose-card {
+    margin-block: auto;
+    padding: clamp(1.25rem, 4vw, 1.75rem);
+}
+
+.as-choose-card h1 {
+    margin: .9rem 0 .25rem;
+    font-size: 1.25rem;
+}
+
+.as-choose-card header p,
+.as-choose-note {
+    margin: 0;
+    color: var(--as-muted-fg);
+    font-size: var(--as-text-sm);
+}
+
+.as-choose-list {
+    list-style: none;
+    margin: 1.1rem 0 .9rem;
+    padding: 0;
+    border: 1px solid var(--as-hairline);
+    border-radius: 12px;
+    overflow: hidden;
+}
+
+.as-choose-list li + li {
+    border-top: 1px solid var(--as-hairline);
+}
+
+.as-choose-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .75rem;
+    width: 100%;
+    padding: .7rem .9rem;
+    color: var(--as-fg);
+    text-decoration: none;
+}
+
+a.as-choose-row:hover {
+    background: var(--as-hover);
+    color: var(--as-fg);
+}
+
+a.as-choose-row:focus-visible {
+    outline: 2px solid var(--as-accent-border);
+    outline-offset: -2px;
+}
+
+.as-choose-row > div {
+    min-width: 0;
+}
+
+.as-choose-row strong {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    font-size: var(--as-text-sm);
+    font-weight: 600;
+}
+
+.as-choose-row small {
+    display: block;
+    color: var(--as-muted-fg);
+    font-size: var(--as-text-xs);
+    overflow-wrap: anywhere;
+}
+
+.as-choose-row > i {
+    color: var(--as-subtle-fg);
+    font-size: .75rem;
+}
+
+.as-choose-tag {
+    flex-shrink: 0;
+    max-width: 55%;
+    padding: .1rem .5rem;
+    border-radius: 999px;
+    background: var(--as-accent-soft);
+    color: var(--as-muted-fg);
+    font-size: var(--as-text-xs);
+    font-weight: 500;
+}
+
+.as-choose-tag--ok {
+    background: var(--as-ok-bg);
+    color: var(--as-ok-fg);
+}
+
+.as-choose-tag--danger {
+    background: var(--as-danger-bg);
+    color: var(--as-danger-fg);
+}
+
+.as-choose-note + .as-choose-note {
+    margin-top: .5rem;
+}
+
+.as-choose-card footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: .5rem;
+    margin-top: 1.25rem;
+    padding: 0;
+    border: 0;
+}
+
+@media (max-width: 480px) {
+    .as-choose-card footer form:last-child {
+        flex: 1;
+    }
+
+    .as-choose-card footer form .as-btn {
+        width: 100%;
+    }
+}
+
 body .as-signin-method:hover,
 body .as-signin-card #playback-accounts .as-playback-trigger:hover {
     background: var(--as-hover);

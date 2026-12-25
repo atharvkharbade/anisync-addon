@@ -22,6 +22,7 @@ from app.routes.auth.mal import (
 )
 from app.routes.auth.nuvio import connect_nuvio, disconnect_nuvio, install_nuvio, start_nuvio_signin
 from app.routes.auth.session import logout
+from app.routes.auth.signin_choice import keep_signin_account, signin_account_choice
 from app.routes.auth.simkl import (
     authorize_simkl,
     disconnect_simkl,
@@ -60,4 +61,6 @@ __all__ = [
     "watched_sync_preference",
     "watched_sync_resync",
     "tracker_account_choice",
+    "signin_account_choice",
+    "keep_signin_account",
 ]

@@ -7,6 +7,7 @@ from app.lib.notices import SIGN_IN_TO_LINK, TRACKER_ACCOUNT_CONFLICT
 from app.routes.auth.access import owning_user, refresh_proof_after_disconnect
 from app.routes.auth.blueprint import auth_bp
 from app.routes.auth.helpers import (
+    TrackerAccountChoice,
     TrackerAccountConflict,
     TrackerLinkCollision,
     TrackerSignInRequired,
@@ -15,6 +16,7 @@ from app.routes.auth.helpers import (
     resolve_or_create_user,
     save_tracker_connection,
     start_tracker_attempt,
+    store_signin_choice,
     store_tracker_claim,
 )
 from app.routes.utils import rate_limit
@@ -85,6 +87,9 @@ async def anilist_save():
     except TrackerLinkCollision as collision:
         store_tracker_claim(session, collision, "anilist", anilist_uid, fields)
         return {"ok": False, "claim_url": url_for("ui.configure", _anchor="accounts")}, 409
+    except TrackerAccountChoice as choice:
+        store_signin_choice(session, choice, "anilist", anilist_uid, fields)
+        return {"ok": False, "claim_url": url_for("auth.signin_account_choice")}, 409
     except TrackerAccountConflict:
         return {"ok": False, "error": TRACKER_ACCOUNT_CONFLICT}, 409
 
