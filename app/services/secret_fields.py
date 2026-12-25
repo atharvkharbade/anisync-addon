@@ -49,6 +49,10 @@ _PLACES = {
 }
 
 
+class UnreadableLoginError(ValueError):
+    """A login that can't be opened was about to be used."""
+
+
 class UnreadableSecret(str):
     """Stands in for a value that can't be opened.
 
@@ -57,6 +61,24 @@ class UnreadableSecret(str):
     """
 
     stored: Binary
+
+    def __format__(self, spec):
+        # Every tracker request puts the token in an f-string, so this stops the placeholder from being sent.
+        if self:
+            raise UnreadableLoginError("This login can't be read")
+        return super().__format__(spec)
+
+
+class _ShownExpired(int):
+    """An expired flag added while reading because the login can't be opened. Never saved."""
+
+
+def has_unreadable(value) -> bool:
+    if isinstance(value, dict):
+        return any(has_unreadable(item) for item in value.values())
+    if isinstance(value, list):
+        return any(has_unreadable(item) for item in value)
+    return isinstance(value, UnreadableSecret)
 
 
 @lru_cache(maxsize=2)
@@ -108,10 +130,10 @@ def _open_document(document, places: dict):
                 target[field] = value = open_secret(target[field], name)
                 if isinstance(value, UnreadableSecret):
                     # Shown as "Session expired" and never used or counted as a rejection.
-                    if fields is _KITSU:
-                        target["token_expired"] = True
-                    elif name in _TRACKER_TOKENS:
-                        target[f"{_TRACKER_TOKENS[name]}_token_expired"] = True
+                    provider = _TRACKER_TOKENS.get(name)
+                    flag = "token_expired" if fields is _KITSU else provider and f"{provider}_token_expired"
+                    if flag and not target.get(flag):
+                        target[flag] = _ShownExpired(1)
     return document
 
 
@@ -120,7 +142,7 @@ def _stored_values(value):
     if isinstance(value, UnreadableSecret):
         return value.stored
     if type(value) is dict:
-        return {key: _stored_values(item) for key, item in value.items()}
+        return {key: _stored_values(item) for key, item in value.items() if not isinstance(item, _ShownExpired)}
     if type(value) is list:
         return [_stored_values(item) for item in value]
     return value

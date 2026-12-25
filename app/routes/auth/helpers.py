@@ -180,11 +180,23 @@ def save_tracker_connection(provider: str, original: dict, updated: dict) -> boo
     strikes = strike_fields(provider)
     fields = {key: value for key, value in fields.items() if key not in strikes}
     removed = [*(original.keys() - updated.keys() - set(strikes)), *strikes]
+    # The same for an expiry saved meanwhile: a late rejection of the old login must not switch off the new one.
+    removed += [
+        field for field in (f"{provider}_token_expired", f"{provider}_expired_at")
+        if field not in updated and field not in removed
+    ]
     expected = observed_user_fields(original, (TRACKER_FIELDS[provider][0], *_GRANT_FIELDS[provider]))
     if "_id" in original:
         expected["_id"] = original["_id"]
     if "picture" in fields or "picture" in removed:
         expected.update(observed_user_fields(original, ("picture",)))
+    expired, enabled = f"{provider}_token_expired", f"{provider}_enabled"
+    if updated.get(TRACKER_FIELDS[provider][1]) and enabled in updated and not original.get(expired):
+        if update_user_fields(original["uid"], fields, removed, expected={**expected, expired: {"$ne": True}}):
+            return True
+        # Only if the old login just expired: that also switched the tracker off, so switch it back.
+        fields[enabled] = updated[enabled]
+        expected[expired] = True
     return update_user_fields(original["uid"], fields, removed, expected=expected)
 
 

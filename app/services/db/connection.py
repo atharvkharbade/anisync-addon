@@ -107,6 +107,7 @@ def init_indexes():
         db.get_collection("kitsu_user_grants").create_index("refresh_token_sha256")
         db.get_collection("kitsu_user_leases").create_index("expires_at", expireAfterSeconds=0)
         db.get_collection("sessions").create_index("expiry", expireAfterSeconds=0)
+        db.get_collection("sessions").create_index("sid")
         db.get_collection("fribb_mappings").create_index("kitsu_id")
         db.get_collection("fribb_mappings").create_index("mal_id")
         db.get_collection("fribb_mappings").create_index("anilist_id")

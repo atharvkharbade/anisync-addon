@@ -17,11 +17,9 @@ def _find_session(collection, sid: str) -> dict | None:
     doc = collection.find_one({"sid": sid})
     if doc:
         return doc
-    hashed = hashed_sid(sid)
-    if collection.find_one({"sid": hashed}, {"_id": 1}):
-        collection.update_one({"sid": hashed}, {"$set": {"sid": sid}})
-        return collection.find_one({"sid": sid})
-    return None
+    collection.update_one({"sid": hashed_sid(sid)}, {"$set": {"sid": sid}})
+    # Look again even if nothing changed: another request may have just converted it.
+    return collection.find_one({"sid": sid})
 
 
 class MongoSession(dict, SessionMixin):

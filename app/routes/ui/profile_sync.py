@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 
 from app.lib.log import get_logger
-from app.services.db import get_user, update_user_fields
+from app.services.db import get_user, is_anilist_in_cooldown, reset_anilist_error_counter, update_user_fields
 from app.services.db.users import observed_user_fields
 from app.services.simkl_auth import call_with_simkl_token
 
@@ -84,9 +84,11 @@ async def sync_user_profiles_task(user_id: str):
                 logger.error("Failed to sync MAL profile in background: %s", type(e).__name__)
 
     # 2. Sync AniList profile details if connected and enabled
-    if user.get("anilist_token") and user.get("anilist_enabled", True):
+    if user.get("anilist_token") and user.get("anilist_enabled", True) and not is_anilist_in_cooldown(user):
         try:
             viewer = await al_api.get_viewer(user["anilist_token"])
+            if viewer.get("id"):
+                reset_anilist_error_counter(user_id, expected_token=user["anilist_token"])
             if viewer.get("name"):
                 profile_fields["anilist_username"] = viewer["name"]
             if viewer.get("avatar", {}).get("large"):
