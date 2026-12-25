@@ -88,7 +88,10 @@ async def fetch_combined_tracker_lists(
                         anilist_entries.extend(user_list.get("entries", []))
                 anilist_ok = True
             except anilist_api.AnilistTokenInvalidError as ex:
-                # get_cached_anilist_user_anime_list already recorded this rejection.
+                # The viewer lookup doesn't count its own rejection; a list one was just counted, so this adds nothing.
+                from app.services.db import handle_invalid_anilist_token
+
+                handle_invalid_anilist_token(user_id, expected_token=user["anilist_token"])
                 logger.warning("AniList token invalid during combined list fetch: %s", type(ex).__name__)
             except Exception as ex:
                 logger.warning("Combined: Failed to fetch AniList list for %s: %s", al_status, type(ex).__name__)

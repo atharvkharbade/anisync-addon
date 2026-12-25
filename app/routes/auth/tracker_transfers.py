@@ -49,6 +49,7 @@ from app.services.db.playback_grants import (
 )
 from app.services.db.users import observed_user_fields, user_document_selector
 from app.services.db.write_leases import claim_write_lease, release_write_lease, renew_write_lease
+from app.services.secret_fields import has_unreadable
 from app.services.simkl_auth import collect_simkl_revocations, schedule_simkl_revocation
 from app.services.simkl_membership import SIMKL_LIBRARY_COLLECTION, SIMKL_MEMBERSHIP_COLLECTION
 from app.services.stremio_credentials import seal
@@ -66,7 +67,8 @@ _PROFILE_FIELDS = {
 _TRACKER_CLEAR_FIELDS = {
     "mal": (
         *TRACKER_FIELDS["mal"], *_PROFILE_FIELDS["mal"],
-        "mal_refresh_lock_until", "mal_token_expired", "mal_expired_at", "mal_enabled", "mal_sync_progress",
+        "mal_refresh_lock_until", "mal_token_expired", "mal_expired_at",
+        "mal_consecutive_auth_errors", "mal_last_auth_error_at", "mal_enabled", "mal_sync_progress",
     ),
     "anilist": (
         *TRACKER_FIELDS["anilist"], *_PROFILE_FIELDS["anilist"],
@@ -350,6 +352,9 @@ def complete_transfer(job):
     winner = users.find_one(job["winner"])
     if winner is None:
         transfers.delete_one({"_id": job["_id"]})
+        raise TrackerAccountConflict()
+    if has_unreadable([job.get("fields"), job["moves"]]):
+        # Stop before anything is removed; the job stays saved and is tried again.
         raise TrackerAccountConflict()
     if job["action"] == "move":
         _detach_source(job, users, transfers)

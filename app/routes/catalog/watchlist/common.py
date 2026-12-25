@@ -35,7 +35,7 @@ async def get_cached_mal_user_anime_list(user_id: str, token: str, status: str) 
                 break
         from app.services.db import reset_mal_error_counter
 
-        reset_mal_error_counter(user_id)
+        reset_mal_error_counter(user_id, expected_token=token)
         try:
             cache_col.update_one(
                 {"uid": user_id, "tracker": "mal", "status": status},
@@ -61,7 +61,7 @@ async def get_cached_mal_user_anime_list(user_id: str, token: str, status: str) 
             logger.warning("MAL token invalid during get_cached_mal_user_anime_list: %s", type(e).__name__)
             from app.services.db import handle_invalid_mal_token
 
-            handle_invalid_mal_token(user_id)
+            handle_invalid_mal_token(user_id, expected_token=token)
         if cached:
             logger.warning("MAL API failed, returning expired cache: %s", type(e).__name__)
             return cached["data"]
@@ -69,7 +69,7 @@ async def get_cached_mal_user_anime_list(user_id: str, token: str, status: str) 
 
 
 async def get_cached_anilist_user_anime_list(user_id: str, token: str, anilist_uid: int, status: str) -> dict:
-    from app.services.db import db
+    from app.services.db import db, reset_anilist_error_counter
 
     now = datetime.datetime.utcnow()
     cache_col = db.get_collection("user_watchlist_cache")
@@ -83,6 +83,7 @@ async def get_cached_anilist_user_anime_list(user_id: str, token: str, anilist_u
 
     try:
         collection = await anilist_api.get_user_anime_list(token, user_id=anilist_uid, status=status)
+        reset_anilist_error_counter(user_id, expected_token=token)
         try:
             cache_col.update_one(
                 {"uid": user_id, "tracker": "anilist", "status": status},
@@ -104,7 +105,7 @@ async def get_cached_anilist_user_anime_list(user_id: str, token: str, anilist_u
     except anilist_api.AnilistTokenInvalidError as e:
         from app.services.db import handle_invalid_anilist_token
 
-        handle_invalid_anilist_token(user_id)
+        handle_invalid_anilist_token(user_id, expected_token=token)
         raise e
     except Exception as e:
         if cached:
@@ -114,7 +115,7 @@ async def get_cached_anilist_user_anime_list(user_id: str, token: str, anilist_u
 
 
 async def get_cached_anilist_favourites(user_id: str, token: str, anilist_uid: int) -> list:
-    from app.services.db import db
+    from app.services.db import db, reset_anilist_error_counter
 
     now = datetime.datetime.utcnow()
     cache_col = db.get_collection("user_watchlist_cache")
@@ -129,6 +130,7 @@ async def get_cached_anilist_favourites(user_id: str, token: str, anilist_uid: i
 
     try:
         nodes = await anilist_api.get_user_favourites(token, user_id=anilist_uid, max_items=500)
+        reset_anilist_error_counter(user_id, expected_token=token)
         try:
             cache_col.update_one(
                 cache_key,
@@ -148,7 +150,7 @@ async def get_cached_anilist_favourites(user_id: str, token: str, anilist_uid: i
     except anilist_api.AnilistTokenInvalidError as e:
         from app.services.db import handle_invalid_anilist_token
 
-        handle_invalid_anilist_token(user_id)
+        handle_invalid_anilist_token(user_id, expected_token=token)
         raise e
     except Exception as e:
         if cached:
@@ -158,7 +160,7 @@ async def get_cached_anilist_favourites(user_id: str, token: str, anilist_uid: i
 
 
 async def get_cached_anilist_custom_lists(user_id: str, token: str, anilist_uid: int) -> list[dict]:
-    from app.services.db import db, users_collection
+    from app.services.db import db, reset_anilist_error_counter, users_collection
 
     now = datetime.datetime.utcnow()
     cache_col = db.get_collection("user_watchlist_cache")
@@ -173,6 +175,7 @@ async def get_cached_anilist_custom_lists(user_id: str, token: str, anilist_uid:
 
     try:
         custom_lists = await anilist_api.get_user_custom_anime_lists(token, user_id=anilist_uid)
+        reset_anilist_error_counter(user_id, expected_token=token)
         try:
             names = _anilist_custom_list_names(custom_lists)
             changed = users_collection.update_one(
@@ -207,7 +210,7 @@ async def get_cached_anilist_custom_lists(user_id: str, token: str, anilist_uid:
     except anilist_api.AnilistTokenInvalidError as e:
         from app.services.db import handle_invalid_anilist_token
 
-        handle_invalid_anilist_token(user_id)
+        handle_invalid_anilist_token(user_id, expected_token=token)
         raise e
     except Exception as e:
         if cached:

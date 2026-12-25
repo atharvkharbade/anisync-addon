@@ -24,6 +24,7 @@ from app.routes.auth.helpers import (
 )
 from app.routes.auth.playback import finish_signin, refresh_recommendations
 from app.routes.auth.tracker_transfers import (
+    _move_fields,
     account_connections,
     complete_transfer,
     ensure_movable,
@@ -48,6 +49,7 @@ from app.services.db.playback_grants import (
     identity_digest,
     remember_tracker_authority,
 )
+from app.services.secret_fields import has_unreadable
 from app.services.simkl_auth import schedule_simkl_revocation
 from app.services.stremio_catalog_push import request_push
 
@@ -225,6 +227,11 @@ async def tracker_account_choice():
                 ensure_movable(current, (claim["provider"],))
             if action == "delete-current":
                 ensure_movable(current, latest["moves"])
+            # Never replace a working login with one that can't be read, or start a move that can't finish.
+            if has_unreadable(claims.find_one(selector)) or action == "delete-current" and any(
+                has_unreadable(_move_fields(current, tracker, identity)) for tracker, identity in latest["moves"].items()
+            ):
+                raise TrackerAccountConflict()
             claim = claims.find_one_and_delete({**selector, "expires_at": {"$gt": datetime.now(UTC)}})
             if claim is None:
                 raise TrackerAccountConflict()

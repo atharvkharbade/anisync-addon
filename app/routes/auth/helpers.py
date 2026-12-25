@@ -26,6 +26,7 @@ from app.services.db.playback_grants import (
     owns_account,
     remember_tracker_authority,
 )
+from app.services.db.tokens import strike_fields
 from app.services.db.users import insert_user, observed_user_fields, update_user_fields
 from config import Config
 
@@ -117,7 +118,7 @@ def apply_verified_tracker(user, provider, fields, *, preserve_preferences=False
         user.setdefault("sync_unlisted", True)
     enabled = f"{provider}_enabled"
     user[enabled] = bool(user.get(f"{provider}_token_expired")) or user.get(enabled, True)
-    for field in (f"{provider}_token_expired", f"{provider}_expired_at"):
+    for field in (f"{provider}_token_expired", f"{provider}_expired_at", *strike_fields(provider)):
         user.pop(field, None)
 
     previous_refresh = None
@@ -125,14 +126,9 @@ def apply_verified_tracker(user, provider, fields, *, preserve_preferences=False
         picture = fields.get("mal_picture") or user.get("anilist_picture", "")
     elif provider == "anilist":
         picture = fields.get("anilist_picture") or user.get("mal_picture") or user.get("picture") or ""
-        user["anilist_consecutive_auth_errors"] = 0
-        user.pop("anilist_last_auth_error_at", None)
     else:
         picture = fields.get("simkl_avatar") or user.get("mal_picture") or user.get("anilist_picture") or user.get("picture") or ""
         previous_refresh = clear_simkl_grant(user)
-        if previous_refresh or "simkl_token_version" in fields:
-            user.pop("simkl_last_auth_error_at", None)
-            user.pop("simkl_consecutive_auth_errors", None)
     user.update(fields, picture=picture, last_profile_sync=datetime.now(UTC).replace(tzinfo=None))
     return previous_refresh
 
@@ -180,12 +176,27 @@ def save_tracker_connection(provider: str, original: dict, updated: dict) -> boo
     if not original.get("uid"):
         return insert_user(updated)
     fields = {key: value for key, value in updated.items() if key not in original or original[key] != value}
-    removed = list(original.keys() - updated.keys())
+    # A new, moved or removed login starts without rejections, even ones counted since `original` was read.
+    strikes = strike_fields(provider)
+    fields = {key: value for key, value in fields.items() if key not in strikes}
+    removed = [*(original.keys() - updated.keys() - set(strikes)), *strikes]
+    # The same for an expiry saved meanwhile: a late rejection of the old login must not switch off the new one.
+    removed += [
+        field for field in (f"{provider}_token_expired", f"{provider}_expired_at")
+        if field not in updated and field not in removed
+    ]
     expected = observed_user_fields(original, (TRACKER_FIELDS[provider][0], *_GRANT_FIELDS[provider]))
     if "_id" in original:
         expected["_id"] = original["_id"]
     if "picture" in fields or "picture" in removed:
         expected.update(observed_user_fields(original, ("picture",)))
+    expired, enabled = f"{provider}_token_expired", f"{provider}_enabled"
+    if updated.get(TRACKER_FIELDS[provider][1]) and enabled in updated and not original.get(expired):
+        if update_user_fields(original["uid"], fields, removed, expected={**expected, expired: {"$ne": True}}):
+            return True
+        # Only if the old login just expired: that also switched the tracker off, so switch it back.
+        fields[enabled] = updated[enabled]
+        expected[expired] = True
     return update_user_fields(original["uid"], fields, removed, expected=expected)
 
 

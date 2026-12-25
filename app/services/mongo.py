@@ -1,8 +1,8 @@
 """Shared Mongo connection, with no index initialization on import."""
 
 from pymongo import MongoClient
-from pymongo.synchronous.database import Database
 
+from app.services.secret_fields import SecretDatabase
 from config import Config
 
 client: MongoClient = MongoClient(
@@ -15,4 +15,4 @@ client: MongoClient = MongoClient(
     retryWrites=True,
     retryReads=True,
 )
-db: Database = client.get_database(Config.MONGO_DB)
+db = SecretDatabase(client.get_database(Config.MONGO_DB))

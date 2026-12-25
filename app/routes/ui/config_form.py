@@ -35,6 +35,7 @@ from app.services.recommendations.themes import (
     prune_theme_map,
     theme_count,
 )
+from app.services.secret_fields import UnreadableSecret
 from app.services.show_details import normalize_cast_source
 from app.services.spoiler_protection import normalize_spoiler_protection
 from app.services.tmdb import normalize_content_region
@@ -295,6 +296,8 @@ def _save_preferences(original, draft, form, edit_kitsu, migrated):
     unset_fields = {
         field: "" for field in _CLEARABLE_FIELDS
         if field in form and draft.get(field) == "" and (field in original or field in set_fields)
+        # A key that can't be read shows as an empty box: only a new key replaces it.
+        and not isinstance(original.get(field), UnreadableSecret)
     }
     if "rpdb_api_key" in form and not draft.get("rpdb_api_key"):
         set_fields.pop("rpdb_key_last_checked", None)

@@ -49,6 +49,7 @@ from app.routes.auth.tracker_transfers import transfer_in_progress
 from app.routes.utils import rate_limit
 from app.services.db import get_user as _db_get_user
 from app.services.db import get_user_by_manifest_token as _db_get_user_by_manifest_token
+from app.services.db import is_anilist_in_cooldown
 from app.services.db.account_cleanup import (
     account_cache_keys,
     clear_deleted_account,
@@ -296,6 +297,7 @@ async def configure(user_id: str = ""):
         and user.get("anilist_token")
         and user.get("anilist_enabled", True)
         and not user.get("anilist_token_expired")
+        and not is_anilist_in_cooldown(user)
     ):
         try:
             from app.api import anilist as anilist_api

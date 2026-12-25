@@ -262,59 +262,97 @@ def is_simkl_budget_low(uid: str) -> bool:
     return _budget_low_from(_read_simkl_limits(uid))
 
 
-def reset_anilist_error_counter(user_id: str):
-    """Reset the AniList consecutive auth error counter to 0 on success."""
+# Requests often fail together: rejections this close to the last counted one are the same failure.
+STRIKE_WINDOW_SECONDS = 60
+MAX_STRIKES = 3
+_STRIKE_TOKENS = {
+    "mal": ("MAL", "mal_access_token"),
+    "anilist": ("AniList", "anilist_token"),
+    "simkl": ("Simkl", "simkl_access_token"),
+}
+
+
+def strike_fields(provider: str) -> tuple[str, str]:
+    """The saved rejection count and the time of the last counted rejection."""
+    return f"{provider}_consecutive_auth_errors", f"{provider}_last_auth_error_at"
+
+
+def is_same_failure(last_error_at) -> bool:
+    return isinstance(last_error_at, (int, float)) and time.time() - last_error_at < STRIKE_WINDOW_SECONDS
+
+
+def _reset_strikes(provider: str, user_id: str, expected_token: str | None) -> None:
+    label, token_field = _STRIKE_TOKENS[provider]
+    count_field, last_field = strike_fields(provider)
     try:
         user = get_user(user_id)
-        if user and (user.get("anilist_consecutive_auth_errors", 0) > 0 or "anilist_last_auth_error_at" in user):
-            canonical_uid = str(user.get("uid") or user_id)
-            update_user_fields(
-                canonical_uid,
-                set_fields={"anilist_consecutive_auth_errors": 0},
-                unset_fields=["anilist_last_auth_error_at"],
-            )
-            logger.info("Reset AniList auth error counter")
+        if not user or not (user.get(count_field, 0) > 0 or last_field in user):
+            return
+        if expected_token is not None and user.get(token_field) != expected_token:
+            return
+        if update_user_fields(
+            str(user.get("uid") or user_id),
+            set_fields={count_field: 0},
+            unset_fields=[last_field],
+            expected=observed_user_fields(user, (token_field, count_field, last_field)),
+        ):
+            logger.info("Reset %s auth error counter", label)
     except Exception as e:
-        logger.error("Failed to reset AniList error counter: %s", type(e).__name__)
+        logger.error("Failed to reset %s error counter: %s", label, type(e).__name__)
 
 
-def handle_invalid_anilist_token(user_id: str):
-    """Handles an invalid AniList token. Instead of disconnecting immediately,
-    it tracks consecutive failures and puts the account in a temporary cooldown.
-    After 3 consecutive failures, it permanently disconnects the account.
+def _strike(provider: str, user_id: str, expected_token: str | None, rejected_fields: dict | None = None) -> None:
+    """Count one rejection of a login; the third marks it expired.
+
+    `expected_token` is the token that was rejected: a late answer about an older login is ignored.
+    The write needs the count, time and token that were read, so parallel rejections count once.
     """
+    label, token_field = _STRIKE_TOKENS[provider]
+    count_field, last_field = strike_fields(provider)
     try:
         user = get_user(user_id)
-        if not user or not user.get("anilist_token"):
+        if not user or not user.get(token_field) or user.get(f"{provider}_token_expired"):
+            return
+        if expected_token is not None and user[token_field] != expected_token:
+            return
+        if is_same_failure(user.get(last_field)):
             return
 
         canonical_uid = str(user.get("uid") or user_id)
-        consecutive_errors = user.get("anilist_consecutive_auth_errors", 0) + 1
-
-        if consecutive_errors >= 3:
-            logger.warning("AniList token failed 3 consecutive times. Automatically marking expired")
-            update_user_fields(
-                canonical_uid,
-                set_fields={
-                    "anilist_enabled": False,
-                    "anilist_consecutive_auth_errors": 0,
-                    "anilist_token_expired": True,
-                    "anilist_expired_at": time.time(),
-                },
-                unset_fields=["anilist_last_auth_error_at"],
-            )
+        strikes = (user.get(count_field) or 0) + 1
+        expected = observed_user_fields(user, (token_field, count_field, last_field))
+        now = time.time()
+        if strikes < MAX_STRIKES:
+            fields = {count_field: strikes, last_field: now, **(rejected_fields or {})}
+            if update_user_fields(canonical_uid, set_fields=fields, expected=expected):
+                logger.warning("%s token rejected (attempt %d/%d)", label, strikes, MAX_STRIKES)
+            return
+        if update_user_fields(
+            canonical_uid,
+            set_fields={
+                f"{provider}_enabled": False,
+                count_field: 0,
+                f"{provider}_token_expired": True,
+                f"{provider}_expired_at": now,
+                **(rejected_fields or {}),
+            },
+            unset_fields=[last_field],
+            expected=expected,
+        ):
+            logger.warning("%s token rejected %d times in a row. Automatically marking expired", label, MAX_STRIKES)
             invalidate_user_watchlist_cache(canonical_uid)
-        else:
-            logger.warning("AniList token invalid error (attempt %d/3). Entering 2-hour cooldown.", consecutive_errors)
-            update_user_fields(
-                canonical_uid,
-                set_fields={
-                    "anilist_consecutive_auth_errors": consecutive_errors,
-                    "anilist_last_auth_error_at": time.time(),
-                },
-            )
     except Exception as e:
-        logger.error("Failed to handle invalid AniList token: %s", type(e).__name__)
+        logger.error("Failed to handle invalid %s token: %s", label, type(e).__name__)
+
+
+def reset_anilist_error_counter(user_id: str, *, expected_token: str | None = None):
+    """Clear AniList rejections after a successful logged-in request."""
+    _reset_strikes("anilist", user_id, expected_token)
+
+
+def handle_invalid_anilist_token(user_id: str, *, expected_token: str | None = None):
+    """Count a rejected AniList token. Each one also starts the 2-hour cooldown (is_anilist_in_cooldown)."""
+    _strike("anilist", user_id, expected_token)
 
 
 _REFRESH_LEASE_SECONDS = 30
@@ -476,9 +514,9 @@ async def get_or_refresh_mal_token(user_id: str, force: bool = False) -> str | N
                         "mal_access_token": token_data["access_token"],
                         "mal_refresh_token": token_data["refresh_token"],
                         "mal_expires_at": now + timedelta(seconds=token_data["expires_in"]),
-                        "mal_consecutive_auth_errors": 0,
                     },
-                    unset_fields=["mal_token_expired", "mal_expired_at", "mal_last_auth_error_at"],
+                    # Rejections stay counted until MAL accepts the new token in a real request.
+                    unset_fields=["mal_token_expired", "mal_expired_at"],
                     expected=expected,
                 )
                 return token_data["access_token"] if saved else _usable_mal_token(get_user(canonical_uid))
@@ -513,61 +551,15 @@ async def get_or_refresh_mal_token(user_id: str, force: bool = False) -> str | N
         return None
 
 
-def reset_mal_error_counter(user_id: str):
-    """Reset the MAL consecutive auth error counter to 0 on success."""
-    try:
-        user = get_user(user_id)
-        if user and (user.get("mal_consecutive_auth_errors", 0) > 0 or "mal_last_auth_error_at" in user):
-            canonical_uid = str(user.get("uid") or user_id)
-            update_user_fields(
-                canonical_uid,
-                set_fields={"mal_consecutive_auth_errors": 0},
-                unset_fields=["mal_last_auth_error_at"],
-            )
-            logger.info("Reset MAL auth error counter")
-    except Exception as e:
-        logger.error("Failed to reset MAL error counter: %s", type(e).__name__)
+def reset_mal_error_counter(user_id: str, *, expected_token: str | None = None):
+    """Clear MAL rejections after a successful logged-in request."""
+    _reset_strikes("mal", user_id, expected_token)
 
 
-def handle_invalid_mal_token(user_id: str):
-    """Handles an invalid MAL token (401/403). Tracks consecutive errors and
-    marks expired after 3 failures.
-    """
-    try:
-        user = get_user(user_id)
-        if not user or not user.get("mal_access_token"):
-            return
-
-        canonical_uid = str(user.get("uid") or user_id)
-        consecutive_errors = user.get("mal_consecutive_auth_errors", 0) + 1
-        forced_expiry = datetime.now(UTC).replace(tzinfo=None) - timedelta(seconds=1)
-
-        if consecutive_errors >= 3:
-            logger.warning("MAL token failed 3 consecutive times. Automatically marking expired")
-            update_user_fields(
-                canonical_uid,
-                set_fields={
-                    "mal_enabled": False,
-                    "mal_consecutive_auth_errors": 0,
-                    "mal_token_expired": True,
-                    "mal_expired_at": time.time(),
-                    "mal_expires_at": forced_expiry,
-                },
-                unset_fields=["mal_last_auth_error_at"],
-            )
-            invalidate_user_watchlist_cache(canonical_uid)
-        else:
-            logger.warning("MAL token invalid error (attempt %d/3).", consecutive_errors)
-            update_user_fields(
-                canonical_uid,
-                set_fields={
-                    "mal_consecutive_auth_errors": consecutive_errors,
-                    "mal_last_auth_error_at": time.time(),
-                    "mal_expires_at": forced_expiry,
-                },
-            )
-    except Exception as e:
-        logger.error("Failed to handle invalid MAL token: %s", type(e).__name__)
+def handle_invalid_mal_token(user_id: str, *, expected_token: str | None = None):
+    """Count a rejected MAL token and have the next call refresh it."""
+    forced_expiry = datetime.now(UTC).replace(tzinfo=None) - timedelta(seconds=1)
+    _strike("mal", user_id, expected_token, {"mal_expires_at": forced_expiry})
 
 
 def _usable_simkl_token(user: dict | None) -> str | None:
@@ -666,20 +658,9 @@ async def get_or_refresh_simkl_token(
             _release_refresh_lease(uid, "simkl", owner)
 
 
-def reset_simkl_error_counter(user_id: str):
-    """Reset the Simkl consecutive auth error counter to 0 on success."""
-    try:
-        user = get_user(user_id)
-        if user and (user.get("simkl_consecutive_auth_errors", 0) > 0 or "simkl_last_auth_error_at" in user):
-            canonical_uid = str(user.get("uid") or user_id)
-            update_user_fields(
-                canonical_uid,
-                set_fields={"simkl_consecutive_auth_errors": 0},
-                unset_fields=["simkl_last_auth_error_at"],
-            )
-            logger.info("Reset Simkl auth error counter")
-    except Exception as e:
-        logger.error("Failed to reset Simkl error counter: %s", type(e).__name__)
+def reset_simkl_error_counter(user_id: str, *, expected_token: str | None = None):
+    """Clear Simkl rejections after a successful logged-in request."""
+    _reset_strikes("simkl", user_id, expected_token)
 
 
 def mark_simkl_reconnect(user_id: str, token: str, reason: str) -> None:
@@ -695,52 +676,8 @@ def mark_simkl_reconnect(user_id: str, token: str, reason: str) -> None:
 
 
 def handle_invalid_simkl_token(user_id: str, *, expected_token: str | None = None):
-    """Handles an invalid Simkl token (401/403). Tracks consecutive errors and
-    marks expired after 3 failures.
-    """
-    try:
-        user = get_user(user_id)
-        if not user or not user.get("simkl_access_token"):
-            return
-        if expected_token is not None and user["simkl_access_token"] != expected_token:
-            return
-
-        canonical_uid = str(user.get("uid") or user_id)
-        consecutive_errors = user.get("simkl_consecutive_auth_errors", 0) + 1
-
-        if consecutive_errors >= 3:
-            logger.warning("Simkl token failed 3 consecutive times. Automatically marking expired")
-            fields = {
-                "simkl_enabled": False,
-                "simkl_consecutive_auth_errors": 0,
-                "simkl_token_expired": True,
-                "simkl_expired_at": time.time(),
-            }
-            if expected_token is None:
-                update_user_fields(canonical_uid, fields, unset_fields=["simkl_last_auth_error_at"])
-            else:
-                result = users_collection.update_one(
-                    {"uid": canonical_uid, "simkl_access_token": expected_token},
-                    {"$set": fields, "$unset": {"simkl_last_auth_error_at": ""}},
-                )
-                if not result.matched_count:
-                    return
-            invalidate_user_watchlist_cache(canonical_uid)
-        else:
-            logger.warning("Simkl token invalid error (attempt %d/3).", consecutive_errors)
-            fields = {
-                "simkl_consecutive_auth_errors": consecutive_errors,
-                "simkl_last_auth_error_at": time.time(),
-            }
-            if expected_token is None:
-                update_user_fields(canonical_uid, fields)
-            else:
-                users_collection.update_one(
-                    {"uid": canonical_uid, "simkl_access_token": expected_token},
-                    {"$set": fields},
-                )
-    except Exception as e:
-        logger.error("Failed to handle invalid Simkl token: %s", type(e).__name__)
+    """Count a rejected Simkl token."""
+    _strike("simkl", user_id, expected_token)
 
 
 async def get_or_refresh_kitsu_token(

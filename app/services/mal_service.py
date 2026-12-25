@@ -94,11 +94,11 @@ async def sync_mal_result(
 
     try:
         anime = await mal_api.get_anime_details(token, mal_id)
-        reset_mal_error_counter(user_id)
+        reset_mal_error_counter(user_id, expected_token=token)
     except Exception as e:
         if isinstance(e, MalTokenInvalidError):
             logger.warning("MAL token invalid during get_anime_details: %s", type(e).__name__)
-            handle_invalid_mal_token(user_id)
+            handle_invalid_mal_token(user_id, expected_token=token)
             return TrackerResult.from_status(UpdateStatus.FAIL, reason="token rejected")
         logger.warning("MAL get_anime_details failed: %s", type(e).__name__)
         return TrackerResult.from_status(UpdateStatus.FAIL, reason=f"error {type(e).__name__}")
@@ -161,13 +161,13 @@ async def sync_mal_result(
             is_rewatching=send_is_rewatching,
             num_times_rewatched=send_num_times_rewatched,
         )
-        reset_mal_error_counter(user_id)
+        reset_mal_error_counter(user_id, expected_token=token)
         logger.debug("MAL updated: id=%s ep=%d status=%s", mal_id, episode, new_status)
         return TrackerResult.from_status(UpdateStatus.OK, title=title)
     except Exception as e:
         if isinstance(e, MalTokenInvalidError):
             logger.warning("MAL token invalid during update_watch_status: %s", type(e).__name__)
-            handle_invalid_mal_token(user_id)
+            handle_invalid_mal_token(user_id, expected_token=token)
             return TrackerResult.from_status(UpdateStatus.FAIL, reason="token rejected")
         logger.warning("MAL update_watch_status failed: %s", type(e).__name__)
         return TrackerResult.from_status(UpdateStatus.FAIL, reason=f"error {type(e).__name__}", title=title)

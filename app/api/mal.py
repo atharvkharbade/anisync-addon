@@ -18,11 +18,23 @@ class MalTokenInvalidError(Exception):
     pass
 
 
-def _raise_for_status(resp):
+def _is_client_error(resp) -> bool:
+    """MAL refused AniSync itself (a wrong client ID or secret), which says nothing about the user's login."""
+    try:
+        return resp.json().get("error") == "invalid_client"
+    except (ValueError, AttributeError):
+        return False
+
+
+def _raise_for_status(resp, *, sign_in: bool = False):
+    """Only 401 is about the login. MAL answers 400 for bad parameters and 403 when it blocks traffic;
+    on the sign-in endpoint 400 also means the code or refresh token was refused."""
     try:
         resp.raise_for_status()
     except httpx.HTTPStatusError as e:
-        if resp.status_code in [400, 401, 403]:
+        if sign_in and _is_client_error(resp):
+            raise
+        if resp.status_code == 401 or sign_in and resp.status_code == 400:
             raise MalTokenInvalidError("MAL token is invalid, expired, or revoked") from e
         raise e
 
@@ -44,7 +56,7 @@ async def _request(method: str, url: str, *, single_use: bool = False, **kwargs)
         else:
             retryable = response.status_code == 429 or not single_use and 500 <= response.status_code < 600
             if not retryable or attempt == 2:
-                _raise_for_status(response)
+                _raise_for_status(response, sign_in=single_use)
                 return response.json()
         await asyncio.sleep(0.5 * (attempt + 1))
 

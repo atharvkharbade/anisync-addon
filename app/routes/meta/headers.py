@@ -199,7 +199,7 @@ async def resolve_user_status(
             if not mal_token:
                 return None, False
             mal_details = await asyncio.wait_for(mal_api.get_anime_details(mal_token, str(mal_id)), timeout=2.5)
-            reset_mal_error_counter(canonical_uid)
+            reset_mal_error_counter(canonical_uid, expected_token=mal_token)
             my_status = mal_details.get("my_list_status")
             if my_status and my_status.get("status"):
                 return {
@@ -212,7 +212,7 @@ async def resolve_user_status(
             return None, False
         except MalTokenInvalidError as e:
             logger.warning("MAL token invalid during on-demand lookup: %s", type(e).__name__)
-            handle_invalid_mal_token(canonical_uid)
+            handle_invalid_mal_token(canonical_uid, expected_token=mal_token)
             return None, True
         except Exception as e:
             logger.debug("On-demand MAL status lookup skipped for anime %s: %s", mal_id, type(e).__name__)
@@ -250,7 +250,7 @@ async def resolve_user_status(
                 ),
                 timeout=2.5,
             )
-            reset_anilist_error_counter(canonical_uid)
+            reset_anilist_error_counter(canonical_uid, expected_token=user["anilist_token"])
             entry = (data.get("data") or {}).get("MediaList")
             if entry and entry.get("status"):
                 raw_sc = entry.get("score") or 0
@@ -265,7 +265,7 @@ async def resolve_user_status(
             return None, False
         except AnilistTokenInvalidError as e:
             logger.warning("AniList token invalid during on-demand lookup: %s", type(e).__name__)
-            handle_invalid_anilist_token(canonical_uid)
+            handle_invalid_anilist_token(canonical_uid, expected_token=user["anilist_token"])
             return None, True
         except httpx.HTTPStatusError as e:
             code = e.response.status_code

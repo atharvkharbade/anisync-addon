@@ -1,7 +1,25 @@
 import uuid
 from datetime import UTC, datetime
+from hashlib import sha256
 
 from quart.sessions import SessionInterface, SessionMixin
+
+# A later release stores session IDs as "sha256:<hash>". A cookie holding that text must never sign anyone in.
+_HASHED_PREFIX = "sha256:"
+
+
+def hashed_sid(sid: str) -> str:
+    return _HASHED_PREFIX + sha256(sid.encode()).hexdigest()
+
+
+def _find_session(collection, sid: str) -> dict | None:
+    """Find a session under either form of its ID. This release keeps plain IDs, so a hashed one is changed back."""
+    doc = collection.find_one({"sid": sid})
+    if doc:
+        return doc
+    collection.update_one({"sid": hashed_sid(sid)}, {"$set": {"sid": sid}})
+    # Look again even if nothing changed: another request may have just converted it.
+    return collection.find_one({"sid": sid})
 
 
 class MongoSession(dict, SessionMixin):
@@ -74,11 +92,11 @@ class MongoSessionInterface(SessionInterface):
 
         cookie_name = app.config.get("SESSION_COOKIE_NAME", "session")
         sid = request.cookies.get(cookie_name)
-        if not sid:
+        if not sid or sid.startswith(_HASHED_PREFIX):
             return MongoSession(sid=str(uuid.uuid4()))
 
         try:
-            doc = db.get_collection(self.collection_name).find_one({"sid": sid})
+            doc = _find_session(db.get_collection(self.collection_name), sid)
             if doc:
                 # Check expiration
                 if doc.get("expiry") and datetime.now(UTC).replace(tzinfo=None) > doc["expiry"]:
