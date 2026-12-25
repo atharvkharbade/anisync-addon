@@ -61,6 +61,9 @@ def release_kitsu_lease(key: str, owner: str) -> None:
 def get_kitsu_grant(user: dict, projection: dict | None = None) -> dict | None:
     if not user.get("uid") or not user.get("kitsu_link_id") or not user.get("kitsu_user_id"):
         return None
+    if projection and "token_expired" in projection:
+        # A login that can't be read counts as expired, and that only shows when the tokens are read too.
+        projection = {**projection, "access_token": 1, "refresh_token": 1}
     try:
         return grants().find_one({"_id": str(user["uid"]), "link_id": user["kitsu_link_id"]}, projection)
     except Exception as error:

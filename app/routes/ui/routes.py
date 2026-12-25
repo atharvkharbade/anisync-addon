@@ -280,8 +280,7 @@ async def configure(user_id: str = ""):
     from app.services.recommendations.slots import live_row_apps, normalize_slot_settings
     from app.services.recommendations.themes import normalize_theme_settings, theme_count
 
-    # The tokens are read too, so a login that can't be opened shows as expired.
-    kitsu_grant = get_kitsu_grant(user, {"token_expired": 1, "access_token": 1, "refresh_token": 1})
+    kitsu_grant = get_kitsu_grant(user, {"token_expired": 1})
     kitsu_connected = kitsu_grant is not None
     kitsu_expired = bool(kitsu_grant and kitsu_grant.get("token_expired"))
     simkl_reconnect_needed = bool(user.get("simkl_needs_reconnect") or simkl_reconnect_reason)
