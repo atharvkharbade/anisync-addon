@@ -66,7 +66,8 @@ _PROFILE_FIELDS = {
 _TRACKER_CLEAR_FIELDS = {
     "mal": (
         *TRACKER_FIELDS["mal"], *_PROFILE_FIELDS["mal"],
-        "mal_refresh_lock_until", "mal_token_expired", "mal_expired_at", "mal_enabled", "mal_sync_progress",
+        "mal_refresh_lock_until", "mal_token_expired", "mal_expired_at",
+        "mal_consecutive_auth_errors", "mal_last_auth_error_at", "mal_enabled", "mal_sync_progress",
     ),
     "anilist": (
         *TRACKER_FIELDS["anilist"], *_PROFILE_FIELDS["anilist"],

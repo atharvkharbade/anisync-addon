@@ -64,7 +64,7 @@ async def handle_anilist_catalog(user, user_id, catalog_type, catalog_id, filter
             update_user_fields(user.get("uid") or user_id, {"anilist_id": str(anilist_uid)})
         except anilist_api.AnilistTokenInvalidError as e:
             logger.warning("AniList token invalid during viewer retrieval: %s", type(e).__name__)
-            handle_invalid_anilist_token(user_id)
+            handle_invalid_anilist_token(user_id, expected_token=user["anilist_token"])
             return await respond_with({"metas": []})
         except Exception as e:
             logger.warning("Failed to retrieve AniList viewer ID: %s", type(e).__name__)

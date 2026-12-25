@@ -6,7 +6,13 @@ from app.api import anilist as anilist_api
 from app.api import kitsu as kitsu_api
 from app.api import mal as mal_api
 from app.lib.log import get_logger
-from app.services.db import db, handle_invalid_anilist_token, update_user_fields
+from app.services.db import (
+    db,
+    handle_invalid_anilist_token,
+    is_anilist_in_cooldown,
+    reset_anilist_error_counter,
+    update_user_fields,
+)
 from app.services.db.kitsu_grants import get_kitsu_grant
 from app.services.db.playback_grants import PROVIDERS
 from app.services.db.watchlist import _resolve_canonical_tracker_data
@@ -422,7 +428,9 @@ async def _fetch_tracker_rows(user: dict, user_id: str, *, for_watched: bool = F
             merged.failed = True
             logger.warning("MAL recommendation history incomplete: %s", type(error).__name__)
 
-    if user.get("anilist_token") and user.get("anilist_enabled", True):
+    if user.get("anilist_token") and user.get("anilist_enabled", True) and is_anilist_in_cooldown(user):
+        merged.complete = False
+    elif user.get("anilist_token") and user.get("anilist_enabled", True):
         try:
             token = user["anilist_token"]
             aid = user.get("anilist_id")
@@ -430,6 +438,7 @@ async def _fetch_tracker_rows(user: dict, user_id: str, *, for_watched: bool = F
                 aid = (await anilist_api.get_viewer(token))["id"]
                 update_user_fields(user_id, {"anilist_id": str(aid)})
             collection = await anilist_api.get_user_anime_list(token, user_id=int(aid))
+            reset_anilist_error_counter(user_id, expected_token=token)
             lists = collection.get("lists")
             merged.complete &= isinstance(lists, list) and not collection.get("hasNextChunk", False)
             entries = [entry for group in (lists or []) for entry in (group.get("entries") or []) if entry]
@@ -445,7 +454,7 @@ async def _fetch_tracker_rows(user: dict, user_id: str, *, for_watched: bool = F
             logger.warning("AniList recommendation history incomplete: HTTP %d", error.response.status_code)
         except anilist_api.AnilistTokenInvalidError:
             merged.complete = False
-            handle_invalid_anilist_token(user_id)
+            handle_invalid_anilist_token(user_id, expected_token=token)
         except Exception as error:
             merged.complete = False
             merged.failed = True

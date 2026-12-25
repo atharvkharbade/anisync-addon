@@ -1,11 +1,10 @@
 import time
 from collections.abc import Awaitable, Callable
 
-from pymongo import ReturnDocument
-
 from app.api.kitsu import KitsuTokenInvalidError
 from app.services.db.kitsu_grants import grant_selector, grants, invalidate_kitsu_cache
-from app.services.db.tokens import get_or_refresh_kitsu_token
+from app.services.db.tokens import MAX_STRIKES, get_or_refresh_kitsu_token, is_same_failure
+from app.services.db.users import observed_user_fields
 
 
 class KitsuTokenUnavailableError(Exception):
@@ -13,23 +12,28 @@ class KitsuTokenUnavailableError(Exception):
 
 
 def _strike(grant: dict) -> None:
+    """Count one rejection of this grant; the third marks it expired. Same rules as the other trackers."""
     collection = grants()
     condition = {**grant_selector(grant), "token_expired": {"$ne": True}}
-    counted = collection.find_one_and_update(
+    current = collection.find_one(condition, {"consecutive_auth_errors": 1, "last_auth_error_at": 1})
+    if not current or is_same_failure(current.get("last_auth_error_at")):
+        return
+    strikes = (current.get("consecutive_auth_errors") or 0) + 1
+    # Parallel rejections read the same values, so only the first one is written.
+    condition.update(observed_user_fields(current, ("consecutive_auth_errors", "last_auth_error_at")))
+    now = time.time()
+    if strikes < MAX_STRIKES:
+        collection.update_one(condition, {"$set": {"consecutive_auth_errors": strikes, "last_auth_error_at": now}})
+        return
+    result = collection.update_one(
         condition,
-        {"$inc": {"consecutive_auth_errors": 1}, "$set": {"last_auth_error_at": time.time()}},
-        return_document=ReturnDocument.AFTER,
+        {
+            "$set": {"token_expired": True, "expired_at": now, "consecutive_auth_errors": 0},
+            "$unset": {"last_auth_error_at": ""},
+        },
     )
-    if counted and counted["consecutive_auth_errors"] >= 3:
-        result = collection.update_one(
-            {**condition, "consecutive_auth_errors": {"$gte": 3}},
-            {
-                "$set": {"token_expired": True, "expired_at": time.time(), "consecutive_auth_errors": 0},
-                "$unset": {"last_auth_error_at": ""},
-            },
-        )
-        if result.matched_count:
-            invalidate_kitsu_cache(grant["_id"], grant["link_id"])
+    if result.matched_count:
+        invalidate_kitsu_cache(grant["_id"], grant["link_id"])
 
 
 async def call_with_kitsu_token[T](

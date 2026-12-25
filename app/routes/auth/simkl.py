@@ -161,9 +161,6 @@ async def disconnect_simkl():
         user.pop("simkl_username", None)
         user.pop("simkl_avatar", None)
         refresh_token = clear_simkl_grant(user)
-        if refresh_token:
-            user.pop("simkl_last_auth_error_at", None)
-            user.pop("simkl_consecutive_auth_errors", None)
         kitsu_linked = get_kitsu_grant(user, {"_id": 1}) is not None
         still_connected = user.get("mal_access_token") or user.get("anilist_token") or kitsu_linked or has_login(user["uid"])
         if still_connected:

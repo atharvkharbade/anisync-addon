@@ -38,7 +38,7 @@ async def sync_anilist_result(
     except al_api.AnilistTokenInvalidError as e:
         logger.warning("AniList token invalid during get_media_status: %s", type(e).__name__)
         from app.services.db import handle_invalid_anilist_token
-        handle_invalid_anilist_token(user.get("uid"))
+        handle_invalid_anilist_token(user.get("uid"), expected_token=token)
         return TrackerResult.from_status(UpdateStatus.FAIL, reason="token rejected")
     except Exception as e:
         logger.warning("AniList get_media_status failed: %s", type(e).__name__)
@@ -49,7 +49,7 @@ async def sync_anilist_result(
         return TrackerResult.from_status(UpdateStatus.FAIL, reason="media not found")
 
     if user.get("anilist_consecutive_auth_errors", 0) > 0:
-        reset_anilist_error_counter(user.get("uid"))
+        reset_anilist_error_counter(user.get("uid"), expected_token=token)
 
     titles = media.get("title")
     title = (titles.get("english") or titles.get("romaji")) if isinstance(titles, dict) else titles
@@ -129,12 +129,12 @@ async def sync_anilist_result(
         await al_api.save_entry(token, int(anilist_id), episode, new_status, **save_kwargs)
         logger.debug("AniList updated: id=%s ep=%d status=%s repeat=%s", anilist_id, episode, new_status, send_repeat)
         if user.get("anilist_consecutive_auth_errors", 0) > 0:
-            reset_anilist_error_counter(user.get("uid"))
+            reset_anilist_error_counter(user.get("uid"), expected_token=token)
         return TrackerResult.from_status(UpdateStatus.OK, title=title)
     except al_api.AnilistTokenInvalidError as e:
         logger.warning("AniList token invalid during save_entry: %s", type(e).__name__)
         from app.services.db import handle_invalid_anilist_token
-        handle_invalid_anilist_token(user.get("uid"))
+        handle_invalid_anilist_token(user.get("uid"), expected_token=token)
         return TrackerResult.from_status(UpdateStatus.FAIL, reason="token rejected")
     except Exception as e:
         logger.warning("AniList save_entry failed: %s", type(e).__name__)

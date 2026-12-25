@@ -24,6 +24,7 @@ async def call_with_simkl_token[T](
 ) -> T:
     from app.services.db import (
         get_or_refresh_simkl_token,
+        get_user,
         handle_invalid_simkl_token,
         record_simkl_budget,
         reset_simkl_error_counter,
@@ -53,10 +54,13 @@ async def call_with_simkl_token[T](
             except simkl_api.SimklTokenInvalidError:
                 if simkl_version_for_token(token) == "v1":
                     if count_strikes:
-                        handle_invalid_simkl_token(user_id)
+                        handle_invalid_simkl_token(user_id, expected_token=token)
                     raise
                 replacement = await get_or_refresh_simkl_token(user_id, force=True, rejected_token=token)
                 if not replacement or replacement == token:
+                    # Nothing left to refresh with, so this rejection is final. A failed refresh may be temporary.
+                    if count_strikes and not (get_user(user_id) or {}).get("simkl_refresh_token"):
+                        handle_invalid_simkl_token(user_id, expected_token=token)
                     raise
                 token = replacement
                 try:
@@ -89,7 +93,7 @@ async def call_with_simkl_token[T](
         raise
 
     if count_strikes and result is not False:
-        reset_simkl_error_counter(user_id)
+        reset_simkl_error_counter(user_id, expected_token=token)
     return result
 
 
