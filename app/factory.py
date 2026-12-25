@@ -67,6 +67,12 @@ def create_app() -> App:
         # startup for launchers which configure uvicorn after importing the app.
         setup_logging()
 
+        # First: nothing may read or save an account before SECRET_KEY is checked and saved logins are ready.
+        from app.services.db import db as _db
+        from app.services.secret_migration import migrate_secrets
+
+        await migrate_secrets(_db)
+
         # Pre-generate logo if missing
         base_dir = os.path.dirname(os.path.abspath(__file__))
         logo_path = os.path.join(base_dir, "assets", "logo.png")
@@ -102,7 +108,6 @@ def create_app() -> App:
         except Exception:
             _http_logger.exception("Failed to re-add Trending")
         try:
-            from app.services.db import db as _db
             from app.services.db.account_cleanup import resume_pending_deletions
 
             resume_pending_deletions(_db)

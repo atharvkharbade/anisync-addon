@@ -4,7 +4,7 @@ from hashlib import sha256
 
 from quart.sessions import SessionInterface, SessionMixin
 
-# A later release stores session IDs as "sha256:<hash>". A cookie holding that text must never sign anyone in.
+# Mongo stores session IDs as "sha256:<hash>". A cookie holding that text must never sign anyone in.
 _HASHED_PREFIX = "sha256:"
 
 
@@ -13,13 +13,18 @@ def hashed_sid(sid: str) -> str:
 
 
 def _find_session(collection, sid: str) -> dict | None:
-    """Find a session under either form of its ID. This release keeps plain IDs, so a hashed one is changed back."""
-    doc = collection.find_one({"sid": sid})
+    stored = hashed_sid(sid)
+    doc = collection.find_one({"sid": stored})
     if doc:
         return doc
-    collection.update_one({"sid": hashed_sid(sid)}, {"$set": {"sid": sid}})
-    # Look again even if nothing changed: another request may have just converted it.
-    return collection.find_one({"sid": sid})
+    # Match and update in one guarded write. Another worker may already have done it.
+    collection.update_one({"sid": sid}, {"$set": {"sid": stored}})
+    return collection.find_one({"sid": stored})
+
+
+def _delete_session(collection, sid):
+    if sid:
+        collection.delete_many({"sid": {"$in": [sid, hashed_sid(sid)]}})
 
 
 class MongoSession(dict, SessionMixin):
@@ -74,7 +79,7 @@ class MongoSession(dict, SessionMixin):
             try:
                 from app.services.db import db
 
-                db.get_collection("sessions").delete_one({"sid": old_sid})
+                _delete_session(db.get_collection("sessions"), old_sid)
             except Exception:
                 pass
         return self.sid
@@ -100,7 +105,7 @@ class MongoSessionInterface(SessionInterface):
             if doc:
                 # Check expiration
                 if doc.get("expiry") and datetime.now(UTC).replace(tzinfo=None) > doc["expiry"]:
-                    db.get_collection(self.collection_name).delete_one({"sid": sid})
+                    _delete_session(db.get_collection(self.collection_name), sid)
                     return MongoSession(sid=str(uuid.uuid4()))
                 return MongoSession(doc.get("data", {}), sid=sid)
         except Exception:
@@ -119,7 +124,7 @@ class MongoSessionInterface(SessionInterface):
             if session.modified:
                 response.delete_cookie(cookie_name, domain=domain, path=path)
                 try:
-                    db.get_collection(self.collection_name).delete_one({"sid": session.sid})
+                    _delete_session(db.get_collection(self.collection_name), session.sid)
                 except Exception:
                     pass
             return
@@ -132,7 +137,7 @@ class MongoSessionInterface(SessionInterface):
 
         try:
             db.get_collection(self.collection_name).update_one(
-                {"sid": session.sid}, {"$set": {"data": dict(session), "expiry": expiry}}, upsert=True
+                {"sid": hashed_sid(session.sid)}, {"$set": {"data": dict(session), "expiry": expiry}}, upsert=True
             )
         except Exception:
             pass

@@ -1,7 +1,7 @@
 """Tracker logins and API keys as they are stored in Mongo.
 
-The app always works with plain values. This release reads both forms, plain text and encrypted, but still
-writes plain text, so a later release that encrypts can be rolled back to this one.
+Saves encrypt with SECRET_KEY, in a format 2.0.7 reads too, so both releases can share a database.
+ENCRYPT_WRITES is off only while the key doesn't match the saved Stremio or Nuvio logins.
 Kept outside app.services.db: app.services.mongo imports it while that package is still loading.
 """
 from functools import lru_cache
@@ -20,6 +20,7 @@ logger = get_logger("http")
 
 # Text is a plain value; binary with this (user-defined) subtype is an encrypted one.
 SEALED_SUBTYPE = 129
+ENCRYPT_WRITES = True
 
 _TRACKER_TOKENS = {
     "anilist_token": "anilist",
@@ -98,15 +99,16 @@ def _report_unreadable(name: str, stored: bytes) -> None:
     logger.error("A stored %s can't be read; check that SECRET_KEY hasn't changed", name)
 
 
-def _is_sealed(value) -> bool:
+def is_sealed(value) -> bool:
     return isinstance(value, Binary) and value.subtype == SEALED_SUBTYPE
 
 
-def open_secret(stored: Binary, name: str) -> str:
+def open_secret(stored: Binary, name: str, *, report=True) -> str:
     try:
         return _cipher(Config.SECRET_KEY).decrypt(bytes(stored), [name.encode()]).decode()
     except (InvalidTag, ValueError):
-        _report_unreadable(name, bytes(stored))
+        if report:
+            _report_unreadable(name, bytes(stored))
         unreadable = UnreadableSecret("" if name in _API_KEYS else "unreadable")
         unreadable.stored = stored
         return unreadable
@@ -125,7 +127,7 @@ def _open_document(document, places: dict):
             ]
         for target in targets:
             for field, name in fields.items():
-                if not _is_sealed(target.get(field)):
+                if not is_sealed(target.get(field)):
                     continue
                 target[field] = value = open_secret(target[field], name)
                 if isinstance(value, UnreadableSecret):
@@ -137,15 +139,44 @@ def _open_document(document, places: dict):
     return document
 
 
-def _stored_values(value):
-    """What to write: a value that couldn't be opened goes back exactly as it was. Never changes the input."""
+def raw_secret_collections(database):
+    """Raw collections and their dotted paths for startup and offline maintenance."""
+    raw = database._raw if isinstance(database, SecretDatabase) else database
+    for collection, places in _PLACES.items():
+        paths = {}
+        for path, fields in places.items():
+            prefixes = [("moves", tracker) for tracker in ("mal", "anilist", "simkl")] if "*" in path else [path]
+            for prefix in prefixes:
+                for field, name in fields.items():
+                    paths[".".join((*prefix, field))] = name
+        yield raw.get_collection(collection), paths
+
+
+def _stored_values(value, places=None, path=(), *, dotted=False):
+    """Copy a document or assignment, sealing only exact paths."""
     if isinstance(value, UnreadableSecret):
         return value.stored
-    if type(value) is dict:
-        return {key: _stored_values(item) for key, item in value.items() if not isinstance(item, _ShownExpired)}
-    if type(value) is list:
+    if isinstance(value, dict):
+        return {
+            key: _stored_values(item, places, (*path, *key.split(".")) if dotted else (*path, key))
+            for key, item in value.items() if not isinstance(item, _ShownExpired)
+        }
+    if isinstance(value, list):
         return [_stored_values(item) for item in value]
+    if places and path and isinstance(value, str) and value:
+        parent = ("moves", "*") if len(path) == 3 and path[0] == "moves" else path[:-1]
+        name = places.get(parent, {}).get(path[-1])
+        if name:
+            return seal_secret(value, name)
     return value
+
+
+def _names_secret(value, names):
+    if isinstance(value, dict):
+        return any(_names_secret(k, names) or _names_secret(v, names) for k, v in value.items())
+    if isinstance(value, (list, tuple)):
+        return any(_names_secret(item, names) for item in value)
+    return isinstance(value, str) and not names.isdisjoint(value.lstrip("$").split("."))
 
 
 def _forms(value, name: str) -> list:
@@ -210,6 +241,23 @@ class SecretCollection:
         for method in ("create_index", "drop_index", "index_information", "list_indexes"):
             setattr(self, method, getattr(collection, method))
 
+    def _update(self, update):
+        if not ENCRYPT_WRITES:
+            return _stored_values(update)
+        if isinstance(update, list):
+            if _names_secret(update, self._names):
+                raise ValueError("A pipeline can't update a secret")
+            return _stored_values(update)
+        result = {}
+        for operator, fields in update.items():
+            if operator in ("$set", "$setOnInsert"):
+                result[operator] = _stored_values(fields, self._places, dotted=True)
+            elif operator == "$unset" or not _names_secret(fields, self._names):
+                result[operator] = _stored_values(fields)
+            else:
+                raise ValueError(f"{operator} can't update a secret")
+        return result
+
     def _filter(self, query):
         if not query:
             return query
@@ -232,23 +280,24 @@ class SecretCollection:
         return SecretCursor(self._raw.find(self._filter(filter), *args, **kwargs), self._places)
 
     def find_one_and_update(self, filter, update, *args, **kwargs):
-        found = self._raw.find_one_and_update(self._filter(filter), _stored_values(update), *args, **kwargs)
+        found = self._raw.find_one_and_update(self._filter(filter), self._update(update), *args, **kwargs)
         return _open_document(found, self._places)
 
     def find_one_and_delete(self, filter, *args, **kwargs):
         return _open_document(self._raw.find_one_and_delete(self._filter(filter), *args, **kwargs), self._places)
 
     def insert_one(self, document, *args, **kwargs):
-        stored = _stored_values(document)
+        stored = _stored_values(document, self._places if ENCRYPT_WRITES else None)
         result = self._raw.insert_one(stored, *args, **kwargs)
         document.setdefault("_id", stored["_id"])
         return result
 
     def replace_one(self, filter, replacement, *args, **kwargs):
-        return self._raw.replace_one(self._filter(filter), _stored_values(replacement), *args, **kwargs)
+        stored = _stored_values(replacement, self._places if ENCRYPT_WRITES else None)
+        return self._raw.replace_one(self._filter(filter), stored, *args, **kwargs)
 
     def update_one(self, filter, update, *args, **kwargs):
-        return self._raw.update_one(self._filter(filter), _stored_values(update), *args, **kwargs)
+        return self._raw.update_one(self._filter(filter), self._update(update), *args, **kwargs)
 
     def delete_one(self, filter, *args, **kwargs):
         return self._raw.delete_one(self._filter(filter), *args, **kwargs)
