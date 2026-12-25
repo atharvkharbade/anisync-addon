@@ -241,7 +241,7 @@ Copy `.env.example` to `.env` and fill it in. The main settings:
 
 ```env
 # ── App ───────────────────────────────────────────────────────────────────
-# Also encrypts saved Stremio and Nuvio logins. If you change it later, those users must connect again.
+# Encrypts saved logins and API keys. Keep it safe and do not change it.
 SECRET_KEY=generate_a_secure_random_string_here
 FLASK_DEBUG=0
 FLASK_RUN_HOST=yourdomain.com       # public hostname, no protocol
@@ -290,6 +290,25 @@ PROXY_URL=
 ```
 
 Kitsu, Stremio, and Nuvio sign-ins need no developer app.
+
+#### Keep SECRET_KEY safe
+
+Use a long random key and back it up separately from MongoDB. Keep the same key across upgrades.
+AniSync encrypts saved logins and API keys with it and stores a hash of each browser session ID.
+If the key changes, AniSync doesn't start. Put the old key back.
+If the log says SECRET_KEY doesn't match saved Stremio or Nuvio logins, fix the key and restart.
+Until then, new tracker logins aren't encrypted.
+
+Run these commands with the same database config and key as the app. Stop all workers before making changes.
+Both repair commands show a preview unless you add `--yes`.
+With Docker Compose: `docker compose stop app`, then `docker compose run --rm app python -m app.tools.tracker_logins check`.
+
+- `python -m app.tools.tracker_logins check` checks the key and counts readable and unreadable values.
+- `python -m app.tools.tracker_logins forget-unreadable` is for a lost key. With the new key, it removes
+  unreadable tokens and API keys, drops unfinished account moves that need them, and resets the key check.
+  Users must reconnect affected accounts and enter lost keys again.
+- `python -m app.tools.tracker_logins prepare-downgrade` is needed **before going back to 2.0.6 or older**.
+  It needs the original key, and users sign in again afterwards. For **2.0.7**, just change the image.
 
 ### 2. Docker Compose
 

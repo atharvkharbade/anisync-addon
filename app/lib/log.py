@@ -12,7 +12,7 @@ user_id_var: ContextVar[str | None] = ContextVar("user_id", default=None)
 # Match both plain text and the escaped form of quoted values in JSON logs.
 _SECRET_FIELD = (
     r"(?:\b|(?<=%22)|(?<=%27)|(?<=%3f)|(?<=%26))"
-    r"(?:(?:[a-z0-9_-]*_)?(?:access_token|refresh_token|client_secret|api[-_]?key|password|manifest_token|auth_?key|pin|code_verifier)|[a-z0-9_-]+_token)"
+    r"(?:(?:[a-z0-9_-]*_)?(?:access_token|refresh_token|client_secret|api[-_]?key|password|manifest_token|auth_?key|pin|code_verifier)|[a-z0-9_-]+_token|top_poster_key|fanart_personal_key|replaced_simkl_refresh)"
     r'(?:\\?"|\x27|%22|%27)?\s*(?:=|:|%3d|%3a)\s*'
 )
 _SECRET_VALUE = (
@@ -195,12 +195,12 @@ def setup_logging() -> None:
 
 
 _USER_DATA = (
-    "Tracker account names, identifiers and tokens",
-    "Preferences, catalog settings and an addon installation token",
+    "Tracker account names, identifiers and tokens (encrypted)",
+    "Preferences, catalog config and an addon installation token",
     "Cached watchlists, anime status and recommendations",
     "The latest sync attempt and success for each tracker",
-    "API keys you enter for RPDB, TOP Posters, Fanart, MDBList, Gemini or DeepSeek",
-    "If you connect Kitsu, AniSync stores the access and refresh tokens Kitsu returns, your Kitsu user ID and "
+    "API keys (encrypted) you enter for RPDB, TOP Posters, Fanart, MDBList, Gemini or DeepSeek",
+    "If you connect Kitsu, AniSync stores the access and refresh tokens Kitsu returns (encrypted), your Kitsu user ID and "
     "username. Your Kitsu password is sent to Kitsu to sign in and is never stored.",
     "Browser sessions and short-lived records that prevent duplicate subtitle syncs",
     "For users who opt in, per-video playback positions and durations kept for about 24 hours after the "

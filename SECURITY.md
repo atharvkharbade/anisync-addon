@@ -2,6 +2,8 @@
 
 AniSync stores sign-ins for people's anime trackers and Stremio/Nuvio accounts, so security reports are taken seriously.
 
+AniSync encrypts saved tracker tokens and API keys with `SECRET_KEY` and stores browser session IDs as hashes. See the [key and recovery guide](README.md#keep-secret_key-safe) before changing images or recovering a lost key.
+
 ## Reporting a vulnerability
 
 **Please don't open a public issue for security problems.**
