@@ -6,7 +6,19 @@ from quart import session
 
 from app.api import stremio
 from app.lib.log import get_logger
-from app.services.db.playback_grants import LinkConflict, account_lock, bind, db, exact_user, grants, identity_digest, private_hint, unlink
+from app.lib.notices import LOGIN_NOT_CONNECTED
+from app.services.db.playback_grants import (
+    LinkConflict,
+    LoginNotConnected,
+    account_lock,
+    bind,
+    db,
+    exact_user,
+    grants,
+    identity_digest,
+    private_hint,
+    unlink,
+)
 from app.services.db.install_links import mark_install_delivered
 from app.services.db.write_leases import claim_write_lease, release_write_lease
 from app.services.stremio_catalog_push import install_to_collection, request_push
@@ -115,7 +127,7 @@ async def connect_stremio():
         collection.insert_one(seal(attempt_doc))
         return response(202, ok=True, attempt=attempt, profiles=[_public_profile(p) for p in profiles])
     except Exception as error:
-        return connect_error(error)
+        return connect_error(error, "Stremio account")
 
 
 def _profile_attempt_filter(data: dict) -> dict:
@@ -189,7 +201,7 @@ async def select_stremio_profile():
             except Exception as error:
                 logger.warning("Stremio profile lease release failed: %s", type(error).__name__)
     except Exception as error:
-        return connect_error(error)
+        return connect_error(error, "Stremio profile")
 
 
 WEB_START = "stremio_web_signin"
@@ -257,6 +269,9 @@ async def stremio_callback():
         if session.get("user"):
             return redirect(f"{url_for('ui.configure')}?stremio_attempt={attempt}#accounts")
         return redirect(f"/?stremio_attempt={attempt}")
+    except LoginNotConnected:
+        await flash(LOGIN_NOT_CONNECTED.format(login="Stremio account"), "warning")
+        return redirect(url_for("ui.configure", _anchor="accounts") if session.get("user") else "/")
     except Exception as error:
         logger.warning("Stremio callback failed: %s", type(error).__name__)
         await flash("Failed to connect Stremio account.", "danger")

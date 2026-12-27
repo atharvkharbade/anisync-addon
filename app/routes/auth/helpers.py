@@ -250,6 +250,11 @@ def _identity_query(provider: str, tracker_id: str) -> dict:
     return {"is_guest": {"$ne": True}, "$or": clauses}
 
 
+def made_with(user: dict, provider: str) -> bool:
+    """An account named after a tracker can always be opened with it, so that tracker can't leave it."""
+    return provider in _PREFIXES and user["uid"].startswith(_PREFIXES[provider])
+
+
 def _available_uid(users, tracker_id: str) -> str:
     from app.routes.auth.tracker_transfers import transfer_in_progress
 
@@ -320,6 +325,19 @@ def resolve_or_create_user(session_obj, attempt: dict, provider: str, tracker_id
         # Delete only the temporary account that entered this verified sign-in.
         users.delete_one({"uid": guest_uid, "is_guest": True})
     finish_tracker_signin(session_obj, uid, provider, tracker_id, created=not original)
+
+
+def forget_deleted_account(session_obj):
+    """Start an empty session if this browser's account was just deleted, so the next message can be shown."""
+    try:
+        uid = session_uid(session_obj)
+        if not uid or exact_user(uid):
+            return
+    except Exception:
+        return
+    session_obj.clear()
+    if hasattr(session_obj, "rotate"):
+        session_obj.rotate()
 
 
 def finish_tracker_signin(session_obj, uid, provider, tracker_id, *, created=False):

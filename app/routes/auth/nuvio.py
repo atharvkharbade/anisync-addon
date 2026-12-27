@@ -134,7 +134,7 @@ async def connect_nuvio():
         refresh_recommendations(uid)
         return response(ok=True, login_enabled=enabled)
     except Exception as error:
-        return connect_error(error)
+        return connect_error(error, "Nuvio profile")
 
 
 @auth_bp.post("/disconnect-nuvio")

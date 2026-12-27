@@ -43,7 +43,7 @@ from app.routes.auth.access import (
     session_uid,
     settings_target,
 )
-from app.routes.auth.helpers import CLAIM_SESSION_KEY
+from app.routes.auth.helpers import CLAIM_SESSION_KEY, forget_deleted_account
 from app.routes.auth.tracker_claims import pending_tracker_claim
 from app.routes.auth.tracker_transfers import transfer_in_progress
 from app.routes.utils import rate_limit
@@ -535,10 +535,12 @@ async def delete_account():
             schedule_simkl_revocation(user.get("simkl_refresh_token"))
 
         session.clear()
+        session.rotate()
         session["account_deleted"] = True
         await flash("User records deleted successfully.", "success")
     except Exception:
         logger.exception("Failed to delete account")
+        forget_deleted_account(session)
         await flash("Failed to delete user records. Please try again.", "danger")
 
     return redirect(url_for("ui.index"))

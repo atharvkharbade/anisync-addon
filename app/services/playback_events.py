@@ -53,6 +53,10 @@ def accept_player(user, content_type, parsed, action, position, duration):
         uid, video, consent, action, position, duration, asdict(parsed), content_type,
         tracking_threshold(user.get("tracking_events_threshold")), now,
     )
+    if played is None:
+        # Another event for this episode replaced this one, and does the rest itself.
+        store.cancel_fallback(uid, video, consent)
+        return [], None
     job_ids = []
     if action == "stop":
         data = {field: played[field] for field in ("parsed", "content_type", "current_time", "duration", "threshold")}

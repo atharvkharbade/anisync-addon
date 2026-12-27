@@ -156,13 +156,18 @@ def ensure_movable(user, moves):
             raise LinkConflict()
 
 
+def _tracker_choices(user, provider):
+    """Whether the tracker and its progress sync are on. The account it moves to may have kept an old "off"."""
+    return {field: bool(user.get(field, True)) for field in (f"{provider}_enabled", f"{provider}_sync_progress")}
+
+
 def _move_fields(user, provider, identity):
     id_field, token_field = TRACKER_FIELDS[provider]
     fields = {id_field: identity}
     for field in (token_field, *_PROFILE_FIELDS[provider], f"{provider}_token_expired", f"{provider}_expired_at"):
         if field in user and not field.endswith("_lock_owner"):
             fields[field] = user[field]
-    return fields
+    return fields | _tracker_choices(user, provider)
 
 
 def _utc_now() -> datetime:
@@ -199,6 +204,11 @@ def prepare_transfer(claim, winner, loser, action, moves, keys, *, shared=None, 
     elif action in ("keep", "move"):
         # A claim saved before v2.0.5 can still hold a plain Stremio key.
         job["fields"] = seal(claim["fields"]) if provider == "stremio" else claim["fields"]
+        if provider in TRACKER_FIELDS and tracker_slots(winner).get(provider) != str(claim["tracker_id"]):
+            # The tracker is new to this account, so it arrives the way it was set up on the other one.
+            choices = _tracker_choices(loser, provider)
+            choices[f"{provider}_enabled"] |= bool(loser.get(f"{provider}_token_expired"))
+            job["fields"] = {**claim["fields"], **choices}
         job["replaced_simkl_refresh"] = winner.get("simkl_refresh_token") if provider == "simkl" else None
     if not step:
         db.get_collection(TRANSFERS).insert_one(job)

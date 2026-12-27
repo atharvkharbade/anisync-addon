@@ -10,13 +10,14 @@ from app.lib.notices import SIGNIN_CHOICE_EXPIRED
 from app.routes.auth.access import session_uid
 from app.routes.auth.blueprint import auth_bp
 from app.routes.auth.helpers import (
-    _PREFIXES,
     CLAIM_SESSION_KEY,
     CLAIMS,
     TRACKER_LABELS,
     TrackerAccountConflict,
     _identity_query,
     finish_tracker_signin,
+    forget_deleted_account,
+    made_with,
 )
 from app.routes.auth.tracker_transfers import (
     TRANSFERS,
@@ -124,7 +125,7 @@ def _keep_plan(claim, keep):
         shared = {
             key: identity for key, identity in own.items()
             if key != provider and identity and slots.get(key) == identity and login_works(winner, key)
-            and not _made_with(user, key)
+            and not made_with(user, key)
         }
         logins = [TRACKER_LABELS[key] for key, identity in own.items() if key != provider and key not in shared and identity]
         logins.extend(key.capitalize() for key in dict.fromkeys((*grants, "kitsu"))
@@ -134,7 +135,7 @@ def _keep_plan(claim, keep):
             "removed": [TRACKER_LABELS[key] for key in (provider, *shared)],
             "connections": [key.capitalize() for key in grants],
             # An account named after this tracker can always be opened with it, so it can only stay whole or go.
-            "blocked": bool(logins) and _made_with(user, provider),
+            "blocked": bool(logins) and made_with(user, provider),
         })
     return {
         "winner": winner, "others": others, "keys": keys, "slots": slots,
@@ -142,11 +143,6 @@ def _keep_plan(claim, keep):
             [row["number"], row["deleted"], row["blocked"], row["shared"], row["logins"]] for row in others
         ]),
     }
-
-
-def _made_with(user, provider):
-    return provider in _PREFIXES and user["uid"].startswith(_PREFIXES[provider])
-
 
 
 async def _expired():
@@ -249,11 +245,13 @@ async def keep_signin_account():
     except TrackerAccountConflict:
         db.get_collection(CLAIMS).delete_one(selector)
         session.pop(CLAIM_SESSION_KEY, None)
+        forget_deleted_account(session)
         return await _expired()
     except Exception as error:
         logger.error("Keeping the chosen account failed: %s", type(error).__name__)
         db.get_collection(CLAIMS).delete_one(selector)
         session.pop(CLAIM_SESSION_KEY, None)
+        forget_deleted_account(session)
         await flash("Could not finish. Sign in again to complete it.", "danger")
         return redirect(url_for("ui.index"), code=303)
 

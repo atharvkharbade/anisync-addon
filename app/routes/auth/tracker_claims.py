@@ -10,7 +10,6 @@ from app.lib.notices import TRACKER_ACCOUNT_CONFLICT
 from app.routes.auth.access import owning_user
 from app.routes.auth.blueprint import auth_bp
 from app.routes.auth.helpers import (
-    _PREFIXES,
     CLAIM_LABELS,
     CLAIM_SESSION_KEY,
     CLAIMS,
@@ -19,6 +18,8 @@ from app.routes.auth.helpers import (
     _identity_query,
     apply_verified_tracker,
     finish_tracker_signin,
+    forget_deleted_account,
+    made_with,
     save_tracker_connection,
     tracker_credentials_digest,
 )
@@ -120,9 +121,7 @@ def _plan(claim, other, current, browser):
         replaces_current = bool(cur_grant and cur_grant.get("identity") != claim["tracker_id"])
     else:
         replaces_current = False
-    can_move = bool(other_logins) and not (
-        provider in _PREFIXES and other["uid"] == f"{_PREFIXES[provider]}{claim['tracker_id']}"
-    )
+    can_move = bool(other_logins) and not made_with(other, provider)
     return {
         "id": claim["_id"], "label": CLAIM_LABELS[provider], "other_logins": other_logins, "can_move": can_move,
         "move_labels": [TRACKER_LABELS[key] for key in moves], "dropped": dropped,
@@ -268,8 +267,10 @@ async def tracker_account_choice():
     except TrackerAccountConflict:
         claims.find_one_and_delete(selector)
         session.pop(CLAIM_SESSION_KEY, None)
+        forget_deleted_account(session)
         await flash(TRACKER_ACCOUNT_CONFLICT, "warning")
     except Exception as error:
         logger.warning("Tracker account choice interrupted: %s", type(error).__name__)
+        forget_deleted_account(session)
         await flash("Could not finish. Sign in with your tracker to open settings again.", "warning")
     return redirect(accounts_url, code=303)

@@ -28,6 +28,10 @@ class LinkConflict(Exception):
     pass
 
 
+class LoginNotConnected(LinkConflict):
+    """The verified login isn't connected to the account whose config is being opened."""
+
+
 def grants(provider: str):
     return db.get_collection(f"{provider}_user_grants")
 
@@ -212,7 +216,7 @@ def bind(
     collection = grants(provider)
     owned = collection.find_one({"identity": identity}, {"login_enabled": 1})
     if expected_signin_uid and (not owned or owned["_id"] != expected_signin_uid or not owned.get("login_enabled")):
-        raise LinkConflict()
+        raise LoginNotConnected()
     if owned and (target and owned["_id"] != target or not target and not owned.get("login_enabled")):
         raise LinkConflict()
     uid = str(target or (owned or {}).get("_id") or f"{provider}_{identity[:40]}")

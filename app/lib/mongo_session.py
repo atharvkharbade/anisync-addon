@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 from hashlib import sha256
 
 from quart.sessions import SessionInterface, SessionMixin
+from quart.wrappers import Websocket
 
 # Mongo stores session IDs as "sha256:<hash>". A cookie holding that text must never sign anyone in.
 _HASHED_PREFIX = "sha256:"
@@ -31,6 +32,8 @@ class MongoSession(dict, SessionMixin):
     def __init__(self, initial=None, sid=None):
         super().__init__(initial or {})
         self.sid = sid
+        # The ID this session was read from the database with; None for a new one.
+        self.stored_sid = None
         self.accessed = False
         self.modified = False
 
@@ -90,6 +93,9 @@ class MongoSessionInterface(SessionInterface):
         self.collection_name = collection_name
 
     def open_session(self, app, request):
+        if isinstance(request, Websocket):
+            # AniSync has no websockets; without a session, bots that try one get a plain refusal.
+            return self.null_session_class()
         if request.path in ("/privacy", "/privacy.json"):
             return MongoSession()
 
@@ -107,7 +113,11 @@ class MongoSessionInterface(SessionInterface):
                 if doc.get("expiry") and datetime.now(UTC).replace(tzinfo=None) > doc["expiry"]:
                     _delete_session(db.get_collection(self.collection_name), sid)
                     return MongoSession(sid=str(uuid.uuid4()))
-                return MongoSession(doc.get("data", {}), sid=sid)
+                session = MongoSession(doc.get("data", {}), sid=sid)
+                session.stored_sid = sid
+                return session
+            # Never reuse the ID of a session that is gone: a slow request could still save its old sign-in there.
+            return MongoSession(sid=str(uuid.uuid4()))
         except Exception:
             pass
 
@@ -135,10 +145,15 @@ class MongoSessionInterface(SessionInterface):
 
         expiry = datetime.now(UTC).replace(tzinfo=None) + app.permanent_session_lifetime
 
+        stored = session.stored_sid == session.sid
         try:
-            db.get_collection(self.collection_name).update_one(
-                {"sid": hashed_sid(session.sid)}, {"$set": {"data": dict(session), "expiry": expiry}}, upsert=True
+            result = db.get_collection(self.collection_name).update_one(
+                {"sid": hashed_sid(session.sid)}, {"$set": {"data": dict(session), "expiry": expiry}}, upsert=not stored
             )
+            if stored and not result.matched_count:
+                # Signed out or replaced while this request was running: don't bring the old session back,
+                # and leave the browser's newer cookie alone.
+                return
         except Exception:
             pass
 

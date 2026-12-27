@@ -1,4 +1,6 @@
+import random
 import re
+import time
 from datetime import UTC, datetime, timedelta
 from secrets import token_hex
 
@@ -15,6 +17,11 @@ DAY = timedelta(days=1)
 WATCH_WINDOW = timedelta(hours=12)
 JOB_CLAIM = timedelta(seconds=90)
 RETRY_DELAYS = (2, 5, 15)
+PLAYER_TRIES = 8
+
+
+class PlayerSessionBusy(RuntimeError):
+    """Too many events for one episode arrived at once to save this one."""
 
 
 def utc_now() -> datetime:
@@ -139,12 +146,26 @@ def cancel_show_resumes(uid, show_prefix, consent) -> None:
 
 def update_player(uid, video, consent, action, position, duration, parsed, content_type, threshold, now):
     key = f"{uid}:{video}"
-    for _ in range(8):
+    for attempt in range(PLAYER_TRIES + 1):
+        if attempt:
+            # Events that arrive together would otherwise keep colliding.
+            time.sleep(random.uniform(0.001, 0.005 * 2 ** min(attempt, 4)))
         current = sessions.find_one({"_id": key})
         same_consent = current and current.get("consent") == consent
-        if same_consent and current["state"] == "stopped":
-            if action != "start":
-                return current, False
+        outdated = same_consent and current["updated_at"] > now
+        if same_consent and action != "stop" and (outdated or attempt == PLAYER_TRIES):
+            # A newer event is already saved, or this one kept losing to others. Only a stop must never be dropped.
+            if outdated and duration and not current["duration"] and current["state"] != "stopped":
+                # It still brings the duration the newer one lacked; nothing else of it is kept.
+                merged = {**current, "duration": duration, "revision": token_hex(12)}
+                if current["current_time"] * 100 >= duration * 90:
+                    merged["recoverable_at"] = now + timedelta(minutes=30)
+                if not sessions.replace_one({"_id": key, "revision": current["revision"]}, merged).matched_count \
+                        and attempt < PLAYER_TRIES:
+                    continue
+            return None, False
+        if same_consent and current["state"] == "stopped" and action != "start":
+            return (current if action == "stop" else None), False
 
         new_play = not same_consent or current["state"] == "stopped"
         old_duration = 0 if new_play else current["duration"]
@@ -154,7 +175,8 @@ def update_player(uid, video, consent, action, position, duration, parsed, conte
         updated = {
             "uid": uid, "video": video, "consent": consent, "parsed": parsed, "content_type": content_type,
             "revision": revision, "generation": revision if new_play else current["generation"],
-            "state": state, "current_time": position, "duration": duration_ms, "updated_at": now,
+            "state": state, "current_time": position, "duration": duration_ms,
+            "updated_at": max(now, current["updated_at"]) if same_consent else now,
             "threshold": threshold, "purge_at": now + DAY,
         }
         changed_state = new_play or current["state"] != state
@@ -180,7 +202,7 @@ def update_player(uid, video, consent, action, position, duration, parsed, conte
                 return updated, True
             except DuplicateKeyError:
                 pass
-    raise RuntimeError("Player session changed repeatedly")
+    raise PlayerSessionBusy(action)
 
 
 def claim_job(job_id: str | None = None) -> dict | None:
