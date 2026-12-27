@@ -17,8 +17,8 @@ Thanks for wanting to help! AniSync is a small project run in spare time, so the
 ## Test what you submit
 
 - **You must test your change yourself, in a real app.** Install your local build in Stremio and/or Nuvio and check the feature works, plus the parts around it that it could break. Say in the PR what you tested and how (app, platform, tracker, steps). Screenshots or a short recording help a lot.
-- **Run the tests** from the repo root: `pip install mongomock`, then `python -m unittest discover -s tests -t .`. They need a MongoDB running on `localhost` (or set `TEST_MONGO_URI`) and take about three minutes. They never read your `.env`: they use their own `anisync_test` database and made-up keys, and can't reach the internet. The config page's row editor has its own test: `node --test tests/test_v160_phase9_editor.cjs`.
-- **Add a test for your change** when you can. It should fail without your fix and pass with it.
+- **Run the tests** from the repo root: `pip install mongomock`, then `python -m unittest discover -s tests -t .`. They need a MongoDB running on `localhost` (or set `TEST_MONGO_URI`) and take about three minutes. They never read your `.env`: they use their own `anisync_test` database and made-up keys, and can't reach the internet. The config page's row editor has its own test: `node --test tests/config_page/row_editor.test.cjs`.
+- **Add a test for your change** when you can. It should fail without your fix and pass with it. Tests are grouped by area (`tests/sync`, `tests/catalogs` and so on): add yours to the file for that feature, and keep `import tests` as the first import.
 - **Run the linter** before opening a PR: `ruff check app`.
 - **Don't just vibe-code.** Using AI tools is fine, but you are responsible for every line you submit. Read it, understand it, and be ready to explain it. PRs that look like untested, unreviewed AI output (code that doesn't run, invented APIs, unrelated rewrites, generic descriptions) will be closed without a detailed review.
 
