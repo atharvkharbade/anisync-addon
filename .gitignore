@@ -6,8 +6,6 @@ __pycache__/
 dist/
 *.egg-info/
 .uv/
-test_*.py
 *.archive
 *.dump
 *.bak
-tests/

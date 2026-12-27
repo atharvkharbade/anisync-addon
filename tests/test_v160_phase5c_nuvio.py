@@ -1,0 +1,148 @@
+import tests  # noqa: F401  isort: skip
+
+import unittest
+from unittest.mock import AsyncMock, Mock, patch
+
+from app.api import nuvio
+from app.services import nuvio_user_auth, nuvio_watched_push
+from app.services.watched_titles import PushResult, WatchedTitle
+
+GRANT = {"account_id": "account", "profile_id": "profile", "profile_index": 2}
+PROFILE = nuvio.Profile("profile", 2, "Profile", True, False)
+TITLE = WatchedTitle("7", "series", 5, 12, "Series")
+
+
+class TestNuvioWatched(unittest.IsolatedAsyncioTestCase):
+    async def test_chunk_retries_after_access_refresh(self):
+        with (
+            patch.object(nuvio_user_auth, "access_token", AsyncMock(side_effect=["read"] * 4 + ["stale", "fresh"])) as access,
+            patch.object(nuvio, "profiles", AsyncMock(return_value=[PROFILE])),
+            patch.object(nuvio, "watched_cursor", AsyncMock(return_value=1)),
+            patch.object(nuvio, "watched_page", AsyncMock(return_value=[])),
+            patch.object(nuvio, "push_watched", AsyncMock(side_effect=[nuvio.InvalidSession(), None])) as upload,
+        ):
+            guard = Mock()
+            await nuvio_watched_push.push(
+                GRANT, [(TITLE, 4)], before_write=guard, checkpoint=Mock(), result=PushResult(),
+            )
+        self.assertEqual([call.args[0] for call in upload.await_args_list], ["stale", "fresh"])
+        self.assertEqual(guard.call_count, 2)
+        self.assertEqual(access.await_args.kwargs, {"rejected_token": "stale"})
+
+    async def test_missing_marks_only_and_chunked_under_refresh_wrapper(self):
+        uploaded = []
+
+        async def upload(token, profile, rows):
+            self.assertEqual((token, profile), ("access", 2))
+            uploaded.append([row.copy() for row in rows])
+
+        existing = {"content_id": "kitsu:7", "content_type": "series", "season": 1, "episode": 2}
+        checkpoint = Mock()
+        result = PushResult()
+        with (
+            patch.object(nuvio_user_auth, "access_token", AsyncMock(return_value="access")) as access,
+            patch.object(nuvio, "profiles", AsyncMock(return_value=[PROFILE])),
+            patch.object(nuvio, "watched_cursor", AsyncMock(return_value=1)),
+            patch.object(nuvio, "watched_page", AsyncMock(return_value=[existing])),
+            patch.object(nuvio, "push_watched", AsyncMock(side_effect=upload)),
+            patch.object(nuvio_watched_push, "CHUNK_SIZE", 2),
+        ):
+            await nuvio_watched_push.push(
+                GRANT, [(TITLE, 1)], before_write=Mock(), checkpoint=checkpoint, result=result,
+            )
+        self.assertEqual([[row["episode"] for row in batch] for batch in uploaded], [[3, 4], [5]])
+        self.assertEqual(result.written, 3)
+        self.assertEqual(checkpoint.call_count, 2)
+        self.assertEqual(access.await_count, 6)  # profiles, cursor, page, cursor, two uploads
+
+    async def test_whole_show_mark_is_not_unexpected(self):
+        # Nuvio saves a season/episode-less row when a show is marked complete; the episode rows
+        # still decide what's missing, and anything else odd keeps the safety skip.
+        rows = [
+            {"content_id": "kitsu:7", "content_type": "series", "season": None, "episode": None},
+            *({"content_id": "kitsu:7", "content_type": "series", "season": 1, "episode": n} for n in (1, 2, 3, 4)),
+            {"content_id": "kitsu:9", "content_type": "series", "season": None, "episode": 3},
+        ]
+        odd = WatchedTitle("9", "series", 2, 12, "Odd")
+        result, uploaded = PushResult(), []
+
+        async def upload(token, profile, sent):
+            uploaded.extend(row["episode"] for row in sent)
+
+        with (
+            patch.object(nuvio_user_auth, "access_token", AsyncMock(return_value="access")),
+            patch.object(nuvio, "profiles", AsyncMock(return_value=[PROFILE])),
+            patch.object(nuvio, "watched_cursor", AsyncMock(return_value=1)),
+            patch.object(nuvio, "watched_page", AsyncMock(return_value=rows)),
+            patch.object(nuvio, "push_watched", AsyncMock(side_effect=upload)),
+        ):
+            await nuvio_watched_push.push(
+                GRANT, [(TITLE, 0), (odd, 0)], before_write=Mock(), checkpoint=Mock(), result=result,
+            )
+        self.assertEqual(uploaded, [5])
+        self.assertEqual(result.written, 1)
+        self.assertEqual(len(result.skipped_items), 1)
+        self.assertIn("Odd", str(result.skipped_items))
+        self.assertNotIn("Series", str(result.skipped_items))
+
+    async def test_cursor_drift_aborts_without_writes_or_checkpoints(self):
+        with (
+            patch.object(nuvio_user_auth, "access_token", AsyncMock(return_value="access")),
+            patch.object(nuvio, "profiles", AsyncMock(return_value=[PROFILE])),
+            patch.object(nuvio, "watched_cursor", AsyncMock(side_effect=[1, 2, 2, 3])),
+            patch.object(nuvio, "watched_delta", AsyncMock(side_effect=lambda _t, _p, since: [
+                {"event_id": since + 1, "operation": "delete", "content_id": "tt1", "season": 1, "episode": 1},
+            ])),
+            patch.object(nuvio, "watched_page", AsyncMock(return_value=[])),
+            patch.object(nuvio, "push_watched", AsyncMock()) as upload,
+        ):
+            result, checkpoint = PushResult(), Mock()
+            await nuvio_watched_push.push(GRANT, [(TITLE, 0)], before_write=Mock(), checkpoint=checkpoint, result=result)
+        self.assertTrue(result.partial and result.retry)
+        upload.assert_not_awaited()
+        checkpoint.assert_not_called()
+
+    async def test_timeout_reconciles_via_next_snapshot(self):
+        movie = WatchedTitle("8", "movie", 1, 1, "Film")
+        checkpoint = Mock()
+        with (
+            patch.object(nuvio_user_auth, "access_token", AsyncMock(return_value="access")),
+            patch.object(nuvio, "profiles", AsyncMock(return_value=[PROFILE])),
+            patch.object(nuvio, "watched_cursor", AsyncMock(return_value=1)),
+            patch.object(nuvio, "watched_page", AsyncMock(side_effect=[
+                [], [{"content_id": "kitsu:8", "content_type": "movie", "season": None, "episode": None}],
+            ])),
+            patch.object(nuvio, "push_watched", AsyncMock(side_effect=nuvio.RequestTimeout)) as upload,
+        ):
+            result = PushResult()
+            await nuvio_watched_push.push(GRANT, [(movie, 0)], before_write=Mock(), checkpoint=checkpoint, result=result)
+            self.assertTrue(result.partial and result.retry)
+            checkpoint.assert_not_called()
+            await nuvio_watched_push.push(
+                GRANT, [(movie, 0)], before_write=Mock(), checkpoint=checkpoint, result=PushResult(),
+            )
+        upload.assert_awaited_once()
+        self.assertNotIn("episode", upload.await_args.args[2][0])
+        checkpoint.assert_called_once()
+        self.assertEqual(checkpoint.call_args.args[0], {"8": "movie"})
+
+
+_nuvio_snapshot_patches = []
+
+
+def setUpModule():
+    # Nuvio sync tests run without the saved watched-history copy (it lives in the database).
+    from unittest.mock import patch as _patch
+
+    for target, new in (
+        ("app.services.nuvio_watched_push._load_snapshot", lambda *_a, **_k: None),
+        ("app.services.nuvio_watched_push._save_snapshot", lambda *_a, **_k: None),
+    ):
+        patcher = _patch(target, new)
+        patcher.start()
+        _nuvio_snapshot_patches.append(patcher)
+
+
+def tearDownModule():
+    while _nuvio_snapshot_patches:
+        _nuvio_snapshot_patches.pop().stop()
