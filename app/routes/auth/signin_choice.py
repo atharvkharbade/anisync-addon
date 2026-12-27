@@ -16,6 +16,7 @@ from app.routes.auth.helpers import (
     TrackerAccountConflict,
     _identity_query,
     finish_tracker_signin,
+    forget_deleted_account,
     made_with,
 )
 from app.routes.auth.tracker_transfers import (
@@ -244,11 +245,13 @@ async def keep_signin_account():
     except TrackerAccountConflict:
         db.get_collection(CLAIMS).delete_one(selector)
         session.pop(CLAIM_SESSION_KEY, None)
+        forget_deleted_account(session)
         return await _expired()
     except Exception as error:
         logger.error("Keeping the chosen account failed: %s", type(error).__name__)
         db.get_collection(CLAIMS).delete_one(selector)
         session.pop(CLAIM_SESSION_KEY, None)
+        forget_deleted_account(session)
         await flash("Could not finish. Sign in again to complete it.", "danger")
         return redirect(url_for("ui.index"), code=303)
 

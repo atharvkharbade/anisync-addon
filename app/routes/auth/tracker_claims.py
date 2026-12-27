@@ -18,6 +18,7 @@ from app.routes.auth.helpers import (
     _identity_query,
     apply_verified_tracker,
     finish_tracker_signin,
+    forget_deleted_account,
     made_with,
     save_tracker_connection,
     tracker_credentials_digest,
@@ -266,8 +267,10 @@ async def tracker_account_choice():
     except TrackerAccountConflict:
         claims.find_one_and_delete(selector)
         session.pop(CLAIM_SESSION_KEY, None)
+        forget_deleted_account(session)
         await flash(TRACKER_ACCOUNT_CONFLICT, "warning")
     except Exception as error:
         logger.warning("Tracker account choice interrupted: %s", type(error).__name__)
+        forget_deleted_account(session)
         await flash("Could not finish. Sign in with your tracker to open settings again.", "warning")
     return redirect(accounts_url, code=303)

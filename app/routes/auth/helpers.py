@@ -327,6 +327,19 @@ def resolve_or_create_user(session_obj, attempt: dict, provider: str, tracker_id
     finish_tracker_signin(session_obj, uid, provider, tracker_id, created=not original)
 
 
+def forget_deleted_account(session_obj):
+    """Start an empty session if this browser's account was just deleted, so the next message can be shown."""
+    try:
+        uid = session_uid(session_obj)
+        if not uid or exact_user(uid):
+            return
+    except Exception:
+        return
+    session_obj.clear()
+    if hasattr(session_obj, "rotate"):
+        session_obj.rotate()
+
+
 def finish_tracker_signin(session_obj, uid, provider, tracker_id, *, created=False):
     if hasattr(session_obj, "rotate"):
         session_obj.rotate()
