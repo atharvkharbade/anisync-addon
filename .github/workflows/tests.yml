@@ -45,4 +45,4 @@ jobs:
 
       - name: Run the row editor tests
         if: ${{ !cancelled() }}
-        run: node --test tests/test_v160_phase9_editor.cjs
+        run: node --test tests/config_page/row_editor.test.cjs
