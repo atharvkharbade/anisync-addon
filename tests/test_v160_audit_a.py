@@ -533,7 +533,9 @@ class TestA7AndA8DiscoveryRefreshAndSchedule(unittest.IsolatedAsyncioTestCase):
                 await real_sleep(0.01)
             self.assertEqual(calls, 1)
             # Simulate cooldown elapsed since the initial startup run finished.
-            discovery_handler._discovery_last_finished_at = 0.0
+            discovery_handler._discovery_last_finished_at = (
+                discovery_handler._monotonic() - discovery_handler._DISCOVERY_WAKE_COOLDOWN_SECONDS
+            )
 
             async with self.app.test_request_context("/u1/catalog/anime/anisync_trending.json"):
                 await discovery_handler.handle_discovery_catalog(user, "u1", "anime", "anisync_trending", {})
