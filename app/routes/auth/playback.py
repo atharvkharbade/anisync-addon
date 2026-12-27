@@ -5,6 +5,7 @@ from hmac import new as hmac_digest
 from quart import request, session, url_for
 
 from app.lib.log import get_logger
+from app.lib.notices import LOGIN_NOT_CONNECTED
 from app.routes.auth.access import (
     CONFIGURE_STARTER,
     PROOF,
@@ -17,7 +18,17 @@ from app.routes.auth.helpers import same_origin as _same_origin
 from app.routes.auth.kitsu import _consume_attempt
 from app.routes.utils import get_remote_ip
 from app.services.db.kitsu_grants import get_kitsu_grant
-from app.services.db.playback_grants import TRACKER_FIELDS, LinkConflict, db, exact_user, grants, has_login, owns_account, transfer_in_progress
+from app.services.db.playback_grants import (
+    TRACKER_FIELDS,
+    LinkConflict,
+    LoginNotConnected,
+    db,
+    exact_user,
+    grants,
+    has_login,
+    owns_account,
+    transfer_in_progress,
+)
 from config import Config
 
 logger = get_logger("auth")
@@ -153,9 +164,12 @@ def maybe_playback_claim(provider: str, identity: str, fields: dict, target: str
     return url_for("ui.configure", _anchor="accounts")
 
 
-def connect_error(error: Exception):
+def connect_error(error: Exception, login: str = "profile"):
     if isinstance(error, PermissionError):
         return response(403)
+    if isinstance(error, LoginNotConnected):
+        message = LOGIN_NOT_CONNECTED.format(login=login)
+        return {"ok": False, "error": message}, 409, {"Cache-Control": "no-store"}
     if isinstance(error, LinkConflict):
         return response(409)
     logger.info("Playback connection failed: %s", type(error).__name__)

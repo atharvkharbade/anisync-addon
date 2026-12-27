@@ -8,6 +8,10 @@ SIGN_IN_ADDON_CONTINUES = "Your addon keeps working from this install link."
 SIGN_IN_PREVIOUS_TRACKER = "Connect the tracker you used before."
 SIGN_IN_TO_LINK = "Sign in first to connect another tracker."
 TRACKER_ACCOUNT_CONFLICT = "This tracker sign-in does not match these settings."
+LOGIN_NOT_CONNECTED = (
+    "This {login} isn't connected to this AniSync account. "
+    "Choose the {login} you connected, or sign in another way."
+)
 SIGNIN_CHOICE_EXPIRED = "That choice expired. Sign in again."
 GUEST_SETTINGS_NOTICE = "Connect a tracker to sign in to your settings."
 GUEST_SIGN_OUT_FIRST = "Sign out before opening these guest settings."
