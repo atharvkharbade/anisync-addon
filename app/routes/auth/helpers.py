@@ -250,6 +250,11 @@ def _identity_query(provider: str, tracker_id: str) -> dict:
     return {"is_guest": {"$ne": True}, "$or": clauses}
 
 
+def made_with(user: dict, provider: str) -> bool:
+    """An account named after a tracker can always be opened with it, so that tracker can't leave it."""
+    return provider in _PREFIXES and user["uid"].startswith(_PREFIXES[provider])
+
+
 def _available_uid(users, tracker_id: str) -> str:
     from app.routes.auth.tracker_transfers import transfer_in_progress
 
