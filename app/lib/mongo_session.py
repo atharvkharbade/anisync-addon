@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 from hashlib import sha256
 
 from quart.sessions import SessionInterface, SessionMixin
+from quart.wrappers import Websocket
 
 # Mongo stores session IDs as "sha256:<hash>". A cookie holding that text must never sign anyone in.
 _HASHED_PREFIX = "sha256:"
@@ -90,6 +91,9 @@ class MongoSessionInterface(SessionInterface):
         self.collection_name = collection_name
 
     def open_session(self, app, request):
+        if isinstance(request, Websocket):
+            # AniSync has no websockets; without a session, bots that try one get a plain refusal.
+            return self.null_session_class()
         if request.path in ("/privacy", "/privacy.json"):
             return MongoSession()
 
