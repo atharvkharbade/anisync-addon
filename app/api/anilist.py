@@ -382,6 +382,54 @@ async def get_user_anime_list(token: str, user_id: int, status: str = None) -> d
     return merged
 
 
+LIST_ENTRY_IDS_QUERY = """
+query ($userId: Int, $chunk: Int) {
+  MediaListCollection(userId: $userId, type: ANIME, chunk: $chunk) {
+    hasNextChunk
+    lists {
+      entries {
+        id
+        mediaId
+        status
+        updatedAt
+      }
+    }
+  }
+}
+"""
+
+
+async def get_outdated_duplicate_entries(token: str, user_id: int) -> list[dict]:
+    """List entries to ignore because AniList holds a newer entry for the same show.
+
+    An AniList bug left some lists with two entries for one show, e.g. Completed plus an old Watching one.
+    The entry updated last counts; on a tie, a completed one.
+    """
+    shows: dict[int, dict[int, dict]] = {}
+    for chunk in range(1, _MAX_LIST_CHUNKS + 1):
+        data = await _gql(token, LIST_ENTRY_IDS_QUERY, {"userId": user_id, "chunk": chunk}, retry_429=False)
+        collection = (data.get("data") or {}).get("MediaListCollection")
+        if data.get("errors") or not collection or not isinstance(collection.get("lists"), list):
+            raise AnilistAPIError("Could not load AniList entry IDs.")
+        for row in collection["lists"]:
+            for entry in row.get("entries") or []:
+                # The same entry also appears in each custom list it is on, so key by entry ID.
+                shows.setdefault(entry["mediaId"], {})[entry["id"]] = entry
+        if not collection.get("hasNextChunk"):
+            break
+    else:
+        raise AnilistAPIError("AniList list is too long to check for duplicates.")
+
+    outdated = []
+    for entries in shows.values():
+        if len(entries) > 1:
+            ranked = sorted(
+                entries.values(), key=lambda e: (e.get("updatedAt") or 0, e.get("status") == "COMPLETED", e["id"]),
+            )
+            outdated.extend({"id": e["id"], "updatedAt": e.get("updatedAt") or 0} for e in ranked[:-1])
+    return outdated
+
+
 def anilist_custom_list_key(name: str) -> str:
     """Stable 10-hex-character key derived from an AniList custom list name."""
     import hashlib

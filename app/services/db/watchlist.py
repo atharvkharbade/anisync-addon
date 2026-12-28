@@ -41,6 +41,26 @@ def invalidate_user_watchlist_cache(user_id: str):
         logger.error("Failed to invalidate watchlist cache: %s", type(e).__name__)
 
 
+def drop_outdated_duplicates(collection: dict, outdated: list[dict]) -> dict:
+    """An AniList list without the entries it holds a newer copy of; one updated since that check stays."""
+    if not outdated:
+        return collection
+    checked = {item["id"]: item["updatedAt"] for item in outdated}
+
+    def is_current(entry) -> bool:
+        if not isinstance(entry, dict) or entry.get("id") not in checked:
+            return True
+        return (entry.get("updatedAt") or 0) > checked[entry["id"]]
+
+    return {
+        **collection,
+        "lists": [
+            {**row, "entries": [entry for entry in row.get("entries") or [] if is_current(entry)]}
+            for row in collection.get("lists") or []
+        ],
+    }
+
+
 def _resolve_canonical_tracker_data(tracker_entries: list[dict]) -> dict:
     """Resolve canonical total_episodes, clamped watch progress, status, and score across multiple trackers.
 
@@ -219,6 +239,11 @@ def get_user_anime_meta_status(
         cache_col = db.get_collection("user_watchlist_cache")
         docs = list(cache_col.find({"uid": {"$in": uids}}))
 
+        outdated = [
+            item for doc in docs if doc.get("tracker") == "anilist" and doc.get("status") == "DUPLICATES"
+            for item in doc.get("data") or []
+        ]
+
         tracker_entries = []
         if kitsu_link_id:
             cached_kitsu = meta_col.find_one({
@@ -257,7 +282,7 @@ def get_user_anime_meta_status(
                 # Favourites and custom-list caches hold plain lists without the user's status or progress.
                 if not isinstance(data, dict):
                     continue
-                lists = data.get("lists") or []
+                lists = drop_outdated_duplicates(data, outdated).get("lists") or []
                 item_found = False
                 for lst in lists:
                     entries = lst.get("entries") or []

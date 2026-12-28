@@ -7,8 +7,16 @@ from app.api import mal as mal_api
 from app.api import simkl as simkl_api
 from app.lib.id_resolver import kitsu_id_from_kitsu_mappings
 from app.lib.log import get_logger
+from app.services.db.watchlist import drop_outdated_duplicates
 
 logger = get_logger("catalog")
+
+# Few accounts have duplicate entries, so a clean list is rarely checked again.
+_DUPLICATES_CLEAN_FOR = datetime.timedelta(hours=24)
+_DUPLICATES_FOUND_FOR = datetime.timedelta(minutes=15)
+_DUPLICATES_GRACE = datetime.timedelta(hours=1)
+_DUPLICATES_TIMEOUT_SECONDS = 6
+_DUPLICATES_POLL_SECONDS = 0.2
 
 
 async def get_cached_mal_user_anime_list(user_id: str, token: str, status: str) -> list:
@@ -68,7 +76,106 @@ async def get_cached_mal_user_anime_list(user_id: str, token: str, status: str) 
         raise e
 
 
+def _claim_duplicate_check(cache_col, cache_id: str, user_id: str) -> bool:
+    """Let one request check at a time. The claim also spaces out retries when AniList fails."""
+    from pymongo.errors import DuplicateKeyError
+
+    now = datetime.datetime.utcnow()
+    try:
+        cache_col.update_one(
+            {"_id": cache_id, "check_after": {"$lte": now}},
+            {
+                "$set": {
+                    "check_after": now + _DUPLICATES_FOUND_FOR,
+                    "checking_until": now + datetime.timedelta(seconds=_DUPLICATES_TIMEOUT_SECONDS + 1),
+                },
+                "$setOnInsert": {
+                    "uid": user_id,
+                    "tracker": "anilist",
+                    "status": "DUPLICATES",
+                    "data": [],
+                    "expires_at": now + _DUPLICATES_FOUND_FOR + _DUPLICATES_GRACE,
+                },
+            },
+            upsert=True,
+        )
+        return True
+    except DuplicateKeyError:
+        return False
+
+
+async def _check_duplicates(cache_col, cache_id: str, token: str, anilist_uid: int) -> list[dict]:
+    result = {}
+    try:
+        async with asyncio.timeout(_DUPLICATES_TIMEOUT_SECONDS):
+            found = await anilist_api.get_outdated_duplicate_entries(token, user_id=anilist_uid)
+        check_after = datetime.datetime.utcnow() + (_DUPLICATES_FOUND_FOR if found else _DUPLICATES_CLEAN_FOR)
+        result = {
+            "data": found,
+            "checked": True,
+            "check_after": check_after,
+            # When checks keep failing, the old answer is dropped rather than hiding a show for days.
+            "expires_at": check_after + _DUPLICATES_GRACE,
+        }
+        return found
+    except asyncio.CancelledError:
+        # AniList didn't fail, so the next row may try again at once.
+        result = {"check_after": datetime.datetime.utcnow()}
+        raise
+    except Exception as e:
+        logger.warning("Could not check AniList for duplicate entries: %s", type(e).__name__)
+        return []
+    finally:
+        try:
+            cache_col.update_one(
+                {"_id": cache_id}, {"$set": {**result, "checking_until": datetime.datetime.utcnow()}},
+            )
+        except Exception as e:
+            logger.warning("Could not save the duplicate entry check: %s", type(e).__name__)
+
+
+async def _get_outdated_duplicates(user_id: str, token: str, anilist_uid: int) -> list[dict]:
+    """Entries AniList holds a newer copy of. Never raises: the lists still load without it.
+
+    Only the first check holds the rows up; later ones run in the background while the last answer is used.
+    """
+    from app.lib.meta_providers import _schedule_bg
+    from app.services.db import db
+
+    try:
+        cache_col = db.get_collection("user_watchlist_cache")
+        cache_id = f"anilist-duplicates:{user_id}:{anilist_uid}"
+        saved = cache_col.find_one({"_id": cache_id})
+        due = not saved or saved["check_after"] <= datetime.datetime.utcnow()
+        claimed = due and _claim_duplicate_check(cache_col, cache_id, user_id)
+        if saved and saved.get("checked"):
+            if claimed:
+                _schedule_bg(lambda: _check_duplicates(cache_col, cache_id, token, anilist_uid))
+            return saved["data"]
+        if claimed:
+            return await _check_duplicates(cache_col, cache_id, token, anilist_uid)
+        # Rows load together, so another one may be running the first check right now.
+        saved = cache_col.find_one({"_id": cache_id})
+        while saved and saved["checking_until"] > datetime.datetime.utcnow():
+            await asyncio.sleep(_DUPLICATES_POLL_SECONDS)
+            saved = cache_col.find_one({"_id": cache_id})
+        return saved["data"] if saved else []
+    except Exception as e:
+        logger.warning("Could not read the duplicate entry check: %s", type(e).__name__)
+        return []
+
+
 async def get_cached_anilist_user_anime_list(user_id: str, token: str, anilist_uid: int, status: str) -> dict:
+    """One status list, without entries AniList holds a newer copy of."""
+    outdated = asyncio.create_task(_get_outdated_duplicates(user_id, token, anilist_uid))
+    try:
+        collection = await _get_cached_anilist_list(user_id, token, anilist_uid, status)
+        return drop_outdated_duplicates(collection, await outdated)
+    finally:
+        outdated.cancel()
+
+
+async def _get_cached_anilist_list(user_id: str, token: str, anilist_uid: int, status: str) -> dict:
     from app.services.db import db, reset_anilist_error_counter
 
     now = datetime.datetime.utcnow()
