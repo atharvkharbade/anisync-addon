@@ -26,6 +26,8 @@ from .remote import (
     _try_anizp,
     _try_arm,
     _try_fribb,
+    check_anizp_answer,
+    check_arm_answer,
     fetch_anime_info_by_anilist_id,
     fetch_anime_info_by_mal_id,
     normalize_canonical_format,
@@ -97,13 +99,17 @@ async def _complete_mal_anilist_pair(client, mal_id: str | None, anilist_id: str
     """Fill in whichever of MAL / AniList is missing via ARM. Returns the pair unchanged on any failure."""
     try:
         if anilist_id and not mal_id:
-            resp = await client.get(ARM_API, params={"source": "anilist", "id": anilist_id, "include": "myanimelist"}, timeout=TIMEOUT)
-            if resp.status_code == 200 and (resp.json() or {}).get("myanimelist"):
-                mal_id = str(resp.json()["myanimelist"])
+            params = {"source": "anilist", "id": anilist_id, "include": "anilist,myanimelist"}
+            resp = await client.get(ARM_API, params=params, timeout=TIMEOUT)
+            if resp.status_code == 200:
+                found = check_arm_answer(resp.json(), "anilist", anilist_id).get("myanimelist")
+                mal_id = str(found) if found else None
         elif mal_id and not anilist_id:
-            resp = await client.get(ARM_API, params={"source": "myanimelist", "id": mal_id, "include": "anilist"}, timeout=TIMEOUT)
-            if resp.status_code == 200 and (resp.json() or {}).get("anilist"):
-                anilist_id = str(resp.json()["anilist"])
+            params = {"source": "myanimelist", "id": mal_id, "include": "anilist,myanimelist"}
+            resp = await client.get(ARM_API, params=params, timeout=TIMEOUT)
+            if resp.status_code == 200:
+                found = check_arm_answer(resp.json(), "myanimelist", mal_id).get("anilist")
+                anilist_id = str(found) if found else None
     except Exception as e:
         logger.warning("Could not complete MAL/AniList pair (mal=%s anilist=%s): %s", mal_id, anilist_id, type(e).__name__)
     return mal_id, anilist_id
@@ -176,7 +182,7 @@ async def _verified_title_fallback(
                 break
         except Exception as e:
             check_failed = True
-            logger.debug("Authoritative forward check %s failed for kitsu_id=%s: %s", name, kitsu_id, type(e).__name__)
+            logger.warning("Authoritative forward check %s failed for kitsu_id=%s: %s", name, kitsu_id, type(e).__name__)
 
     # Decision 1: Candidate is authoritatively mapped to another anime in authoritative DBs
     if auth_mal or auth_al:
@@ -461,11 +467,11 @@ async def resolve_mal_to_kitsu(mal_id: str) -> str | None:
     try:
         resp = await client.get(
             ARM_API,
-            params={"source": "myanimelist", "id": mal_id, "include": "kitsu,anilist"},
+            params={"source": "myanimelist", "id": mal_id, "include": "kitsu,anilist,myanimelist"},
             timeout=TIMEOUT,
         )
         if resp.status_code == 200:
-            data = resp.json()
+            data = check_arm_answer(resp.json(), "myanimelist", mal_id)
             if data:
                 kitsu_id = str(data["kitsu"]) if data.get("kitsu") else None
                 anilist_id = str(data["anilist"]) if data.get("anilist") else None
@@ -587,11 +593,11 @@ async def resolve_anilist_to_kitsu(anilist_id: str) -> str | None:
     try:
         resp = await client.get(
             ARM_API,
-            params={"source": "anilist", "id": anilist_id, "include": "kitsu,myanimelist"},
+            params={"source": "anilist", "id": anilist_id, "include": "kitsu,anilist,myanimelist"},
             timeout=TIMEOUT,
         )
         if resp.status_code == 200:
-            data = resp.json()
+            data = check_arm_answer(resp.json(), "anilist", anilist_id)
             if data:
                 kitsu_id = str(data["kitsu"]) if data.get("kitsu") else None
                 mal_id = str(data["myanimelist"]) if data.get("myanimelist") else None
@@ -610,7 +616,7 @@ async def resolve_anilist_to_kitsu(anilist_id: str) -> str | None:
     try:
         resp = await client.get(ANIZP_API, params={"anilist_id": anilist_id}, timeout=TIMEOUT)
         if resp.status_code == 200:
-            mappings = resp.json().get("mappings", {})
+            mappings = check_anizp_answer(resp.json().get("mappings"), "anilist_id", anilist_id)
             kitsu_id = str(mappings["kitsu_id"]) if mappings.get("kitsu_id") else None
             mal_id = str(mappings["mal_id"]) if mappings.get("mal_id") else None
             imdb_id = str(mappings.get("imdb_id")) if mappings.get("imdb_id") else None

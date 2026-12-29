@@ -359,7 +359,7 @@ class TestTitleMatchEdgeCases(unittest.IsolatedAsyncioTestCase):
 
         record_fallback_miss("mal", self.test_mal, "earlier failure")
         arm_resp = MagicMock(status_code=200)
-        arm_resp.json.return_value = {"kitsu": self.test_kid, "anilist": 77710}
+        arm_resp.json.return_value = {"kitsu": self.test_kid, "myanimelist": int(self.test_mal), "anilist": 77710}
         client = AsyncMock()
         client.get.return_value = arm_resp
         mock_client_factory.return_value = client
