@@ -2,7 +2,10 @@
 
 import tests  # noqa: F401  isort: skip
 
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
+
+import httpx
 
 from app.lib.id_resolver import answers, resolvers
 from app.lib.id_resolver.fribb import correct_entry
@@ -113,6 +116,26 @@ class TestMissingIds(Base):
                 for _ in range(3):
                     self.assertEqual(await resolvers.resolve("100"), expected)
                 self.assertEqual(self.outside_requests(), asked)
+
+    async def test_gap_is_looked_up_again_an_hour_after_a_source_failed(self):
+        self.fribb(anilist_id=None)
+        self.arm = {"kitsu": 999, "myanimelist": 998, "anilist": 997}
+        self.assertEqual(await resolvers.resolve("100"), ("200", None))
+        self.arm = RIGHT
+        self.assertEqual(await resolvers.resolve("100"), ("200", None))
+        until = self.db.id_cache.find_one()["ids_checked_until"]
+        self.assertLess(until, datetime.now(UTC).replace(tzinfo=None) + timedelta(hours=2))
+        self.db.id_cache.update_one({}, {"$set": {"ids_checked_until": until - timedelta(hours=2)}})
+        self.assertEqual(await resolvers.resolve("100"), ("200", "300"))
+
+    async def test_source_not_knowing_a_show_is_not_a_failure(self):
+        self.fribb(anilist_id=None)
+        request = httpx.Request("GET", "https://example.invalid")
+        error = httpx.HTTPStatusError("", request=request, response=httpx.Response(404, request=request))
+        with patch.object(resolvers, "_try_anizp", AsyncMock(side_effect=error)):
+            self.assertEqual(await resolvers.resolve("100"), ("200", None))
+        until = self.db.id_cache.find_one()["ids_checked_until"]
+        self.assertGreater(until, datetime.now(UTC).replace(tzinfo=None) + timedelta(days=6))
 
     async def test_saved_row_with_a_gap_is_filled_from_fribb(self):
         self.fribb()

@@ -177,10 +177,11 @@ def cache_ids(
         logger.error("Cache write error: %s", type(e).__name__)
 
 
-def mark_ids_checked(kitsu_id: str):
-    """Remember that every source was asked for a show's missing ID, so it isn't asked again until the row expires."""
+def mark_ids_checked(kitsu_id: str, hours: int):
+    """Remember that the sources were asked for a show's missing ID, so they aren't asked again for some hours."""
+    until = datetime.now(UTC).replace(tzinfo=None) + timedelta(hours=hours)
     try:
-        id_cache_collection.update_one({"kitsu_id": int(kitsu_id)}, {"$set": {"ids_checked": True}})
+        id_cache_collection.update_one({"kitsu_id": int(kitsu_id)}, {"$set": {"ids_checked_until": until}})
     except Exception as e:
         logger.error("mark_ids_checked write error: %s", type(e).__name__)
 

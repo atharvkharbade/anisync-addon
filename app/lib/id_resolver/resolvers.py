@@ -1,6 +1,6 @@
 import asyncio
 from contextvars import ContextVar
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 from app.lib.log import get_logger
 from app.services.db import (
@@ -58,14 +58,18 @@ async def resolve(kitsu_id: str) -> tuple[str | None, str | None]:
 
     found = _merge_ids("Fribb", kitsu_id, found, fribb_ids(kitsu_id))
     art = {}
-    used_login = False
-    if not all(found) and not cached.get("ids_checked"):
+    used_login = source_failed = False
+    checked_until = cached.get("ids_checked_until")
+    look_outside = not all(found) and not (checked_until and checked_until > datetime.now(UTC).replace(tzinfo=None))
+    if look_outside:
         client = get_client()
         for name, fn in (("ARM", _try_arm), ("ani.zip", _try_anizp), ("Fribb", _try_fribb)):
             try:
                 mal_id, anilist_id, *extra = await fn(client, kitsu_id)
             except Exception as e:
                 logger.warning("%s failed for kitsu_id=%s: %s, trying next", name, kitsu_id, type(e).__name__)
+                # 404 only means the source doesn't know this show.
+                source_failed |= getattr(getattr(e, "response", None), "status_code", None) != 404
                 continue
             if extra and not ids_contradict(found, (mal_id, anilist_id)):
                 art = extra[0]
@@ -79,8 +83,8 @@ async def resolve(kitsu_id: str) -> tuple[str | None, str | None]:
         cache_ids(kitsu_id, *found, **art)
         if used_login and str(kitsu_id).isdigit():
             id_cache_collection.update_one({"kitsu_id": int(kitsu_id)}, {"$set": {"kitsu_nsfw": True}})
-    if not all(found) and (cached or any(found)) and not cached.get("ids_checked"):
-        mark_ids_checked(kitsu_id)
+    if look_outside and not all(found) and (cached or any(found)):
+        mark_ids_checked(kitsu_id, hours=1 if source_failed else 7 * 24)
     return found
 
 
