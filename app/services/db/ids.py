@@ -48,17 +48,22 @@ def get_authoritative_aliases_by_kitsu(kitsu_ids: set[str]) -> dict[str, dict[st
     }
 
 
-def _find_by_tracker_id(tracker: str, value: str) -> dict | None:
-    return id_cache_collection.find_one({f"{tracker}_id": str(value)}) or id_cache_collection.find_one(
-        {"other_ids": f"{tracker}:{value}"}
-    )
+def _find_by_tracker_id(field: str, value: str) -> dict | None:
+    row = id_cache_collection.find_one({field: str(value)})
+    if row:
+        return row
+    row = id_cache_collection.find_one({f"other_parts.{field}": str(value)})
+    if not row:
+        return None
+    part = next(part for part in row["other_parts"] if part.get(field) == str(value))
+    return {**row, "mal_id": part.get("mal_id"), "anilist_id": part.get("anilist_id"), "is_other_part": True}
 
 
 def get_cached_ids_by_mal(mal_id: str) -> dict | None:
     try:
         if not mal_id or len(str(mal_id)) > 12:
             return None
-        return _find_by_tracker_id("mal", mal_id)
+        return _find_by_tracker_id("mal_id", mal_id)
     except (ValueError, TypeError, OverflowError):
         return None
 
@@ -86,7 +91,7 @@ def get_cached_ids_by_anilist(anilist_id: str) -> dict | None:
     try:
         if not anilist_id or len(str(anilist_id)) > 12:
             return None
-        return _find_by_tracker_id("anilist", anilist_id)
+        return _find_by_tracker_id("anilist_id", anilist_id)
     except (ValueError, TypeError, OverflowError):
         return None
 
@@ -109,21 +114,16 @@ def fribb_row(field: str, value) -> dict | None:
     return db.fribb_mappings.find_one({field: value}, sort=[("kitsu_id", 1)])
 
 
-def _known_ids(kitsu_id: int) -> dict:
-    """MAL and AniList IDs already known for a show: saved ones first (guesses don't count), then Fribb's."""
-    saved = id_cache_collection.find_one({"kitsu_id": kitsu_id}) or {}
-    if saved.get("is_fallback"):
-        saved = {}
-    fribb = fribb_row("kitsu_id", kitsu_id) or {}
-    known = {field: saved.get(field) or fribb.get(field) for field in ("mal_id", "anilist_id")}
-    if ids_contradict((saved.get("mal_id"), saved.get("anilist_id")), (fribb.get("mal_id"), fribb.get("anilist_id"))):
-        known = {field: saved.get(field) for field in known}
-    return known
-
-
 def ids_contradict(first: tuple, second: tuple) -> bool:
     """Whether two (mal_id, anilist_id) pairs name different shows on a tracker both of them know."""
     return any(a and b and str(a) != str(b) for a, b in zip(first, second, strict=True))
+
+
+def _known_pair(saved: dict, kitsu_id: int) -> tuple[str | None, str | None]:
+    """(mal_id, anilist_id) already known for a show: the saved ones, with gaps filled from Fribb if they agree."""
+    fribb = fribb_row("kitsu_id", kitsu_id) or {}
+    pair, listed = ((row.get("mal_id"), row.get("anilist_id")) for row in (saved, fribb))
+    return pair if ids_contradict(pair, listed) else (pair[0] or listed[0], pair[1] or listed[1])
 
 
 def cache_ids(
@@ -134,47 +134,66 @@ def cache_ids(
     imdb_id: str | None = None,
     tmdb_id: str | None = None,
     tvdb_id: str | None = None,
-):
+) -> tuple[str | None, str | None]:
+    """
+    Saves an answer about a show and returns its (mal_id, anilist_id).
+    Known IDs are never replaced; only a title guess is. An answer that contradicts them fills no gaps either:
+    trackers can split what Kitsu has as one show, so its IDs are kept together as another part of the show.
+    That part still finds the show, and progress for it goes to its own IDs.
+    """
+    answer = (str(mal_id) if mal_id else None, str(anilist_id) if anilist_id else None)
     try:
-        if kitsu_id and len(str(kitsu_id)) > 12:
-            return
+        if not kitsu_id or len(str(kitsu_id)) > 12:
+            return answer
+        kitsu_id = int(kitsu_id)
         now = datetime.now(UTC).replace(tzinfo=None)
-        doc = {
-            "kitsu_id": int(kitsu_id) if kitsu_id else None,
-            "mal_id": str(mal_id) if mal_id else None,
-            "anilist_id": str(anilist_id) if anilist_id else None,
-            "simkl_id": str(simkl_id) if simkl_id else None,
-            "imdb_id": str(imdb_id) if imdb_id else None,
-            "tmdb_id": str(tmdb_id) if tmdb_id else None,
-            "tvdb_id": str(tvdb_id) if tvdb_id else None,
-            "updated_at": now,
-        }
-        # Filter out None kitsu_id
-        if doc["kitsu_id"] is None:
-            return
-        # A known ID is never replaced. Trackers can split what Kitsu has as one show, so the other part's ID
-        # is kept next to it: it still finds this show, without taking over its tracker updates.
-        other_ids = []
-        for field, known in _known_ids(doc["kitsu_id"]).items():
-            if known and doc[field] and doc[field] != str(known):
-                other_ids.append(f"{field.removesuffix('_id')}:{doc[field]}")
-                doc[field] = str(known)
-        update_fields = {k: v for k, v in doc.items() if v is not None}
+        saved = id_cache_collection.find_one({"kitsu_id": kitsu_id}) or {}
+        was_guess = bool(saved.get("is_fallback"))
+        if was_guess:
+            saved = {}
+        known = _known_pair(saved, kitsu_id)
+        update = {"$setOnInsert": {"expires_at": now + timedelta(days=7), "created_at": now}}
+        if ids_contradict(known, answer):
+            pair, fields = known, {}
+            part = {
+                field: value
+                for field, value in zip(("mal_id", "anilist_id"), answer, strict=True)
+                if value and (fribb_row(field, value) or {}).get("kitsu_id") in (None, kitsu_id)
+            }
+            if part and ids_contradict(known, (part.get("mal_id"), part.get("anilist_id"))):
+                update["$addToSet"] = {"other_parts": part}
+        else:
+            pair = (known[0] or answer[0], known[1] or answer[1])
+            fields = {
+                "simkl_id": saved.get("simkl_id") or simkl_id, "imdb_id": imdb_id, "tmdb_id": tmdb_id, "tvdb_id": tvdb_id
+            }
+        fields = {**fields, "mal_id": pair[0], "anilist_id": pair[1]}
+        fields = {field: str(value) for field, value in fields.items() if value}
+        update["$set"] = {"kitsu_id": kitsu_id, "updated_at": now, **fields}
+        # Nothing of a guess may survive next to a real match.
+        guessed = ("mal_id", "anilist_id", "simkl_id") if was_guess else ()
+        update["$unset"] = {field: "" for field in ("is_fallback", *guessed) if field not in fields}
+        id_cache_collection.update_one({"kitsu_id": kitsu_id}, update, upsert=True)
+        return pair
+    except Exception as e:
+        logger.error("Cache write error: %s", type(e).__name__)
+    return answer
+
+
+def cache_art_ids(kitsu_id: str, **art_ids):
+    """Saves a show's artwork IDs (imdb_id, tmdb_id, tvdb_id) without vouching for its tracker IDs."""
+    try:
+        now = datetime.now(UTC).replace(tzinfo=None)
         id_cache_collection.update_one(
-            {"kitsu_id": doc["kitsu_id"]},
+            {"kitsu_id": int(kitsu_id)},
             {
-                "$set": update_fields,
-                "$setOnInsert": {
-                    "expires_at": now + timedelta(days=7),
-                    "created_at": now,
-                },
-                "$unset": {"is_fallback": ""},
-                **({"$addToSet": {"other_ids": {"$each": other_ids}}} if other_ids else {}),
+                "$set": {"updated_at": now, **{field: str(value) for field, value in art_ids.items() if value}},
+                "$setOnInsert": {"expires_at": now + timedelta(days=7), "created_at": now},
             },
             upsert=True,
         )
     except Exception as e:
-        logger.error("Cache write error: %s", type(e).__name__)
+        logger.error("cache_art_ids write error: %s", type(e).__name__)
 
 
 def mark_ids_checked(kitsu_id: str, hours: int):

@@ -49,6 +49,13 @@ def correct_entry(doc: dict) -> dict:
     return doc
 
 
+def _forget_wrong_matches() -> None:
+    """Drop matches saved from an entry before it was corrected."""
+    for kitsu_id, (field, wrong, _right) in _CORRECTIONS.items():
+        if wrong:
+            db.id_cache.delete_many({"kitsu_id": kitsu_id, field: wrong})
+
+
 def _fribb_is_current() -> bool:
     meta = db.fribb_meta.find_one({"key": "last_updated"})
     return bool(
@@ -189,6 +196,7 @@ async def ensure_fribb_mappings(client: httpx.AsyncClient):
 
                     # Swap collections atomically
                     temp_coll.rename("fribb_mappings", dropTarget=True)
+                    _forget_wrong_matches()
 
                     db.fribb_meta.update_one(
                         {"key": "last_updated"},

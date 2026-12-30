@@ -149,9 +149,9 @@ def resolve_external_ids(
                         try:
                             cache_ids(
                                 clean_kitsu,
-                                mal_id,
-                                anilist_id,
-                                simkl_id=resolved_simkl,
+                                fribb_doc.get("mal_id"),
+                                fribb_doc.get("anilist_id"),
+                                simkl_id=fribb_doc.get("simkl_id"),
                                 imdb_id=imdb_id,
                                 tvdb_id=tvdb_id,
                             )

@@ -10,17 +10,18 @@ from .connection import (
 )
 from .ids import (
     attach_simkl_id,
+    cache_art_ids,
     cache_fallback_ids,
     cache_ids,
     fribb_row,
-    ids_contradict,
-    mark_ids_checked,
     get_cached_ids,
     get_cached_ids_by_anilist,
     get_cached_ids_by_mal,
     get_cached_ids_by_mal_bulk,
     get_cached_ids_by_simkl,
+    ids_contradict,
     is_fallback_miss,
+    mark_ids_checked,
     record_fallback_miss,
 )
 from .media import (
@@ -111,6 +112,7 @@ __all__ = [
     "get_cached_ids_by_mal_bulk",
     "get_cached_ids_by_anilist",
     "get_cached_ids_by_simkl",
+    "cache_art_ids",
     "cache_ids",
     "fribb_row",
     "ids_contradict",

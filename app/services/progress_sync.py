@@ -120,6 +120,14 @@ async def resolve_ids(parsed: ParsedId) -> ResolvedIds:
 
             kitsu_id = await resolve_simkl_to_kitsu(simkl_id)
 
+    if kitsu_id and parsed.source in ("mal", "anilist"):
+        from app.services.db import get_cached_ids_by_anilist, get_cached_ids_by_mal
+
+        row = (get_cached_ids_by_mal if parsed.source == "mal" else get_cached_ids_by_anilist)(parsed.id)
+        if isinstance(row, dict) and row.get("is_other_part"):
+            # The trackers split this show: its main IDs belong to another part.
+            return ResolvedIds(kitsu_id, row.get("mal_id"), row.get("anilist_id"), None)
+
     if kitsu_id:
         resolved_mal, resolved_al = await resolve(kitsu_id)
         mal_id = mal_id or resolved_mal
@@ -138,7 +146,7 @@ async def resolve_ids(parsed: ParsedId) -> ResolvedIds:
             if fribb_doc and fribb_doc.get("simkl_id"):
                 simkl_id = str(fribb_doc["simkl_id"])
                 try:
-                    cache_ids(kitsu_id, mal_id, anilist_id, simkl_id=simkl_id)
+                    cache_ids(kitsu_id, fribb_doc.get("mal_id"), fribb_doc.get("anilist_id"), simkl_id=simkl_id)
                 except Exception:
                     pass
         except Exception:

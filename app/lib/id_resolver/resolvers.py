@@ -52,18 +52,23 @@ async def resolve(kitsu_id: str) -> tuple[str | None, str | None]:
         kitsu_id = kitsu_id.replace("kitsu:", "").strip()
 
     cached = get_cached_ids(kitsu_id) or {}
-    saved = found = (cached.get("mal_id"), cached.get("anilist_id"))
+    saved = (cached.get("mal_id"), cached.get("anilist_id"))
+    listed = fribb_ids(kitsu_id) if cached.get("is_fallback") or not all(saved) else (None, None)
     if all(saved) or cached.get("is_fallback"):
-        return saved
+        if not (cached.get("is_fallback") and any(listed)):
+            return saved
+        cached, saved = {}, (None, None)  # Fribb knows the show now, so the title guess is no longer needed
 
-    found = _merge_ids("Fribb", kitsu_id, found, fribb_ids(kitsu_id))
+    found = _merge_ids("Fribb", kitsu_id, saved, listed)
     art = {}
     used_login = source_failed = False
     checked_until = cached.get("ids_checked_until")
     look_outside = not all(found) and not (checked_until and checked_until > datetime.now(UTC).replace(tzinfo=None))
     if look_outside:
         client = get_client()
-        for name, fn in (("ARM", _try_arm), ("ani.zip", _try_anizp), ("Fribb", _try_fribb)):
+        for name, fn in (
+            ("ARM", _try_arm), ("ani.zip", _try_anizp), ("Fribb", _try_fribb), ("Kitsu", _try_kitsu_own_mappings)
+        ):
             try:
                 mal_id, anilist_id, *extra = await fn(client, kitsu_id)
             except Exception as e:
@@ -71,16 +76,19 @@ async def resolve(kitsu_id: str) -> tuple[str | None, str | None]:
                 # 404 only means the source doesn't know this show.
                 source_failed |= getattr(getattr(e, "response", None), "status_code", None) != 404
                 continue
-            if extra and not ids_contradict(found, (mal_id, anilist_id)):
+            if name == "Kitsu":
+                used_login = extra[0]
+            elif extra and not ids_contradict(found, (mal_id, anilist_id)):
                 art = extra[0]
             found = _merge_ids(name, kitsu_id, found, (mal_id, anilist_id))
             if all(found):
                 break
-        if not any(found):
-            found, used_login = await _resolve_from_kitsu(client, kitsu_id)
+        if any(found) and not all(found):
+            # ARM can know the pair (KAMUI has AniList but no MAL on Kitsu) without knowing the Kitsu ID.
+            found = await _complete_mal_anilist_pair(client, *found)
 
     if found != saved or art:
-        cache_ids(kitsu_id, *found, **art)
+        found = cache_ids(kitsu_id, *found, **art)
         if used_login and str(kitsu_id).isdigit():
             id_cache_collection.update_one({"kitsu_id": int(kitsu_id)}, {"$set": {"kitsu_nsfw": True}})
     if look_outside and not all(found) and (cached or any(found)):
@@ -95,21 +103,6 @@ def _merge_ids(source: str, kitsu_id: str, found: tuple, answer: tuple) -> tuple
                        source, kitsu_id, *answer, *found)
         return found
     return found[0] or answer[0], found[1] or answer[1]
-
-
-async def _resolve_from_kitsu(client, kitsu_id: str) -> tuple[tuple[str | None, str | None], bool]:
-    """((mal_id, anilist_id), used_login) from Kitsu's own mapping table, the last resort. Age-restricted entries
-    are hidden from anonymous requests, so it retries with the AniSync Kitsu login when it's configured."""
-    try:
-        mal_id, anilist_id, used_login = await _try_kitsu_own_mappings(client, kitsu_id)
-        if bool(mal_id) != bool(anilist_id):
-            # Kitsu often lists only one side (KAMUI has AniList but no MAL). Every tracker needs its own ID,
-            # so complete the pair from ARM.
-            mal_id, anilist_id = await _complete_mal_anilist_pair(client, mal_id, anilist_id)
-        return (mal_id, anilist_id), used_login
-    except Exception as e:
-        logger.warning("Kitsu mappings failed for kitsu_id=%s: %s", kitsu_id, type(e).__name__)
-    return (None, None), False
 
 
 async def _complete_mal_anilist_pair(client, mal_id: str | None, anilist_id: str | None) -> tuple[str | None, str | None]:
@@ -149,6 +142,8 @@ async def _try_kitsu_own_mappings(client, kitsu_id: str) -> tuple[str | None, st
             if authed is not None and authed.status_code == 200:
                 data = authed.json().get("data")
                 used_login = bool(data)
+    if not data and (resp.status_code == 429 or resp.status_code >= 500):
+        resp.raise_for_status()
     mal_id = anilist_id = None
     for m in data or []:
         attrs = (m or {}).get("attributes") or {}
@@ -195,8 +190,8 @@ async def _verified_title_fallback(
         try:
             m, a, *_ = await fn(client, kitsu_id)
             auth_mal, auth_al = _merge_ids(name, kitsu_id, (auth_mal, auth_al), (m, a))
-            # Stop once there is something to compare; a one-sided answer may lack the ID we know.
-            if (mal_id and auth_mal) or (anilist_id and auth_al) or (auth_mal and auth_al):
+            # Stop once every ID we know can be compared.
+            if (auth_mal or not mal_id) and (auth_al or not anilist_id) and (auth_mal or auth_al):
                 break
         except Exception as e:
             check_failed = True
@@ -478,15 +473,28 @@ def _kitsu_id_from_fribb(field: str, value: str) -> str | None:
     return None
 
 
+def _local_kitsu_id(field: str, value: str, cached: dict | None) -> str | None:
+    """Kitsu ID without asking outside sources: a saved match, then Fribb, then a saved title guess."""
+    if not (cached and cached.get("kitsu_id")):
+        return _kitsu_id_from_fribb(field, value)
+    kitsu_id = str(cached["kitsu_id"])
+    if not cached.get("is_fallback"):
+        return kitsu_id
+    listed = fribb_ids(kitsu_id)
+    if any(listed):
+        cache_ids(kitsu_id, *listed)
+        if ids_contradict(listed, (cached.get("mal_id"), cached.get("anilist_id"))):
+            kitsu_id = None
+    return _kitsu_id_from_fribb(field, value) or kitsu_id
+
+
 async def resolve_mal_to_kitsu(mal_id: str) -> str | None:
     if not mal_id:
         return None
     if isinstance(mal_id, str):
         mal_id = mal_id.replace("mal:", "").strip()
     cached = get_cached_ids_by_mal(mal_id)
-    if cached and cached.get("kitsu_id"):
-        return str(cached["kitsu_id"])
-    kitsu_id = _kitsu_id_from_fribb("mal_id", mal_id)
+    kitsu_id = _local_kitsu_id("mal_id", mal_id, cached)
     if kitsu_id:
         return kitsu_id
     if is_fallback_miss("mal_chain", mal_id):
@@ -614,9 +622,7 @@ async def resolve_anilist_to_kitsu(anilist_id: str) -> str | None:
     if isinstance(anilist_id, str):
         anilist_id = anilist_id.replace("anilist:", "").strip()
     cached = get_cached_ids_by_anilist(anilist_id)
-    if cached and cached.get("kitsu_id"):
-        return str(cached["kitsu_id"])
-    kitsu_id = _kitsu_id_from_fribb("anilist_id", anilist_id)
+    kitsu_id = _local_kitsu_id("anilist_id", anilist_id, cached)
     if kitsu_id:
         return kitsu_id
     if is_fallback_miss("anilist_chain", anilist_id):
@@ -890,11 +896,10 @@ def bulk_resolve_to_kitsu_local(
     query_or = []
     if mal_ids:
         query_or.append({"mal_id": {"$in": [str(x) for x in mal_ids]}})
+        query_or.append({"other_parts.mal_id": {"$in": [str(x) for x in mal_ids]}})
     if anilist_ids:
         query_or.append({"anilist_id": {"$in": [str(x) for x in anilist_ids]}})
-    other_ids = [f"mal:{x}" for x in mal_ids or []] + [f"anilist:{x}" for x in anilist_ids or []]
-    if other_ids:
-        query_or.append({"other_ids": {"$in": other_ids}})
+        query_or.append({"other_parts.anilist_id": {"$in": [str(x) for x in anilist_ids]}})
     if simkl_ids:
         query_or.append({"simkl_id": {"$in": [str(x) for x in simkl_ids]}})
         simkl_ints = [int(x) for x in simkl_ids if str(x).isdigit()]
@@ -911,8 +916,9 @@ def bulk_resolve_to_kitsu_local(
             k_id = str(doc.get("kitsu_id") or "")
             if not k_id:
                 continue
-            for other in doc.get("other_ids") or []:
-                resolved.setdefault(other, k_id)
+            for part in doc.get("other_parts") or []:
+                for field, value in part.items():
+                    resolved.setdefault(f"{field.removesuffix('_id')}:{value}", k_id)
             if doc.get("mal_id"):
                 resolved[f"mal:{doc['mal_id']}"] = k_id
             if doc.get("anilist_id"):

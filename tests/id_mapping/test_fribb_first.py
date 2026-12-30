@@ -8,8 +8,11 @@ from unittest.mock import AsyncMock, patch
 import httpx
 
 from app.lib.id_resolver import answers, resolvers
+from app.lib.id_resolver import fribb as fribb_module
 from app.lib.id_resolver.fribb import correct_entry
+from app.services import progress_sync
 from app.services.db import ids as db_ids
+from app.services.poster import id_resolver as poster_ids
 from tests.id_mapping.fake_services import RIGHT, Base
 
 LOOKUPS = (
@@ -77,6 +80,14 @@ class TestOrder(Base):
         self.assertEqual(mal_id(50104, "62312"), "65066")
         self.assertEqual(mal_id(50104, "70000"), "70000")
         self.assertEqual(mal_id(100, "62312"), "62312")
+
+    async def test_match_saved_from_a_wrong_entry_is_forgotten(self):
+        self.db.id_cache.insert_many([
+            {"kitsu_id": 50104, "mal_id": "62312"}, {"kitsu_id": 8303, "anilist_id": "20831"}, {"kitsu_id": 50803},
+        ])
+        with patch.object(fribb_module, "db", self.db):
+            fribb_module._forget_wrong_matches()
+        self.assertEqual(sorted(row["kitsu_id"] for row in self.db.id_cache.find()), [8303, 50803])
 
 
 class TestMissingIds(Base):
@@ -156,46 +167,112 @@ class TestMissingIds(Base):
                 self.assertEqual(await resolvers.resolve("100"), (mal_id, anilist_id))
                 self.assertEqual(self.saved(), [(100, mal_id, anilist_id)])
 
-    async def test_guess_stays_a_guess(self):
-        self.fribb(mal_id="201", anilist_id="301")
-        db_ids.cache_fallback_ids("100", "200", None)
-        self.assertEqual(await resolvers.resolve("100"), ("200", None))
+    async def test_kitsu_can_fill_the_missing_id(self):
+        self.fribb(anilist_id=None)
+        with patch.object(resolvers, "_try_kitsu_own_mappings", AsyncMock(return_value=("200", "300", False))):
+            self.assertEqual(await resolvers.resolve("100"), ("200", "300"))
+
+    async def test_list_loading_while_arm_answers_wins_for_the_caller_too(self):
+        async def arm(_client, _kitsu_id):
+            self.fribb()
+            return "201", "301"
+
+        with patch.object(resolvers, "_try_arm", arm):
+            self.assertEqual(await resolvers.resolve("100"), ("200", "300"))
+        self.assertEqual(self.saved(), [(100, "200", "300")])
+
+
+class TestGuesses(Base):
+    async def test_guess_is_kept_while_fribb_does_not_know_the_show(self):
+        db_ids.cache_fallback_ids("100", "209", None)
+        self.assertEqual(await resolvers.resolve("100"), ("209", None))
+        self.assertEqual(await resolvers.resolve_mal_to_kitsu("209"), "100")
         self.assertTrue(self.db.id_cache.find_one()["is_fallback"])
+        self.assertEqual(self.outside_requests(), 0)
+
+    async def test_fribb_replaces_a_wrong_guess(self):
+        for lookup, asked, expected in (
+            (resolvers.resolve, "100", ("200", "300")),
+            (resolvers.resolve_mal_to_kitsu, "209", "999"),
+        ):
+            with self.subTest(lookup.__name__):
+                self.db.id_cache.delete_many({})
+                self.db.fribb_mappings.delete_many({})
+                db_ids.cache_fallback_ids("100", "209", None)
+                self.fribb()
+                self.fribb(kitsu_id="999", mal_id="209", anilist_id="309")
+                self.assertEqual(await lookup(asked), expected)
+                self.assertIn((100, "200", "300"), self.saved())
+
+    async def test_nothing_of_a_guess_survives_a_real_match(self):
+        db_ids.cache_fallback_ids("100", "209", "309", "409")
+        db_ids.cache_ids("100", "200", None)
+        row = self.db.id_cache.find_one()
+        self.assertEqual(row["mal_id"], "200")
+        for field in ("anilist_id", "simkl_id", "is_fallback"):
+            self.assertNotIn(field, row)
+
+    async def test_saving_artwork_does_not_confirm_a_guess(self):
+        db_ids.cache_fallback_ids("100", "209", "309")
+        db_ids.cache_art_ids("100", imdb_id="tt0000001", tmdb_id=None)
+        row = self.db.id_cache.find_one()
+        self.assertTrue(row["is_fallback"])
+        self.assertEqual((row["mal_id"], row["imdb_id"]), ("209", "tt0000001"))
 
 
 class TestSplitShows(Base):
-    """Kitsu has one entry where a tracker has two: the second part must not take over the first part's ID."""
+    """Kitsu has one entry where a tracker has two: the parts must not take over each other's IDs."""
 
-    def setUp(self):
-        super().setUp()
+    async def test_second_part_finds_the_show_and_keeps_its_own_ids(self):
         self.fribb()
-        self.arm = {"kitsu": 100, "myanimelist": 200, "anilist": 310}
-
-    async def test_second_part_finds_the_show_without_replacing_the_first(self):
-        self.assertEqual(await resolvers.resolve_anilist_to_kitsu("310"), "100")
+        self.arm = {"kitsu": 100, "myanimelist": 201, "anilist": 301}
+        self.assertEqual(await resolvers.resolve_mal_to_kitsu("201"), "100")
         self.assertEqual(self.saved(), [(100, "200", "300")])
-        self.assertEqual(await resolvers.resolve("100"), ("200", "300"))
         asked = self.outside_requests()
-        self.assertEqual(await resolvers.resolve_anilist_to_kitsu("310"), "100")
+        for video, expected in (
+            ("mal:201:1", ("100", "201", "301")),
+            ("anilist:301:1", ("100", "201", "301")),
+            ("mal:200:1", ("100", "200", "300")),
+            ("anilist:300:1", ("100", "200", "300")),
+            ("kitsu:100:1", ("100", "200", "300")),
+        ):
+            with self.subTest(video):
+                ids = await progress_sync.resolve_ids(progress_sync.parse_stremio_id(video))
+                self.assertEqual((ids.kitsu_id, ids.mal_id, ids.anilist_id), expected)
         self.assertEqual(self.outside_requests(), asked)
         self.assertEqual(
-            resolvers.bulk_resolve_to_kitsu_local(["200"], ["310", "300"], []),
-            {"mal:200": "100", "anilist:310": "100", "anilist:300": "100"},
+            resolvers.bulk_resolve_to_kitsu_local(["200", "201"], ["301"], []),
+            {"mal:200": "100", "mal:201": "100", "anilist:300": "100", "anilist:301": "100"},
         )
 
-    async def test_no_writer_can_replace_a_saved_id(self):
-        db_ids.cache_ids("100", "200", "300")
-        db_ids.cache_ids("100", "210", "310", simkl_id="400")
-        self.assertEqual(self.saved(), [(100, "200", "300")])
+    async def test_contradicting_answer_fills_no_gap(self):
+        self.fribb(anilist_id=None)
+        self.assertEqual(db_ids.cache_ids("100", "201", "301", simkl_id="401", imdb_id="tt0000001"), ("200", None))
         row = self.db.id_cache.find_one()
-        self.assertEqual((row["simkl_id"], row["other_ids"]), ("400", ["mal:210", "anilist:310"]))
-        self.assertEqual(db_ids.get_cached_ids_by_mal("210")["kitsu_id"], 100)
+        self.assertEqual(self.saved(), [(100, "200", None)])
+        self.assertNotIn("simkl_id", row)
+        self.assertNotIn("imdb_id", row)
 
-    async def test_guess_is_replaced_by_a_real_match(self):
-        self.db.fribb_mappings.delete_many({})
-        db_ids.cache_fallback_ids("100", "209", "309")
-        db_ids.cache_ids("100", "200", "300")
+    async def test_contradicting_answer_cannot_take_another_shows_id(self):
+        self.fribb()
+        self.fribb(kitsu_id="500", mal_id="600", anilist_id=None)
+        db_ids.cache_ids("100", "600", "700")
+        self.assertEqual(await resolvers.resolve_mal_to_kitsu("600"), "500")
+        self.assertEqual(await resolvers.resolve_anilist_to_kitsu("700"), "100")
+
+    async def test_saved_ids_are_never_replaced(self):
+        db_ids.cache_ids("100", "200", "300", simkl_id="400")
+        db_ids.cache_ids("100", "200", "300", simkl_id="401")
+        db_ids.cache_ids("100", "210", "310", simkl_id="410")
         self.assertEqual(self.saved(), [(100, "200", "300")])
+        self.assertEqual(self.db.id_cache.find_one()["simkl_id"], "400")
+
+    async def test_artwork_lookup_ignores_an_answer_about_another_show(self):
+        db_ids.cache_ids("100", "200", "300")
+        self.anizp = {"kitsu_id": 999, "mal_id": 998, "anilist_id": 300, "imdb_id": "tt9999999"}
+        await poster_ids.background_resolve_external_ids("100", "200", "300")
+        self.assertEqual(self.saved(), [(100, "200", "300")])
+        self.assertNotIn("imdb_id", self.db.id_cache.find_one())
 
 
 class TestTitleMatch(Base):
@@ -215,6 +292,8 @@ class TestTitleMatch(Base):
         self.fribb(anilist_id=None)
         self.arm = RIGHT
         self.assertEqual(await self.check(anilist_id="300"), "100")
+        self.db.id_cache.delete_many({})
+        self.assertIsNone(await self.check(mal_id="200", anilist_id="301"))
 
 
 class TestBrokenSourceWarning(Base):
