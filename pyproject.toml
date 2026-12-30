@@ -1,6 +1,6 @@
 [project]
 name = "anisync-addon"
-version = "2.0.10"
+version = "2.0.11"
 requires-python = ">=3.12"
 dependencies = [
     "python-dotenv",

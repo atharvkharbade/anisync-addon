@@ -341,7 +341,7 @@ class TestKitsuSingleIDResolvers(unittest.IsolatedAsyncioTestCase):
         # ARM discovers anilist_id="67890" but no kitsu
         mock_client = MagicMock()
         mock_resp_arm = MagicMock(status_code=200)
-        mock_resp_arm.json.return_value = {"anilist": "67890"}
+        mock_resp_arm.json.return_value = {"myanimelist": 54321, "anilist": "67890"}
         mock_resp_malsync = MagicMock(status_code=404)
         mock_client.get = AsyncMock(side_effect=[mock_resp_arm, mock_resp_malsync])
         mock_get_client.return_value = mock_client

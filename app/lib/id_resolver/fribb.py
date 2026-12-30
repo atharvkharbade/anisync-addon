@@ -9,7 +9,19 @@ from app.services.db import db
 from .constants import FRIBB_API
 
 logger = get_logger("idmap")
-_SCHEMA_VERSION = 3
+_SCHEMA_VERSION = 4
+
+# Entries Fribb links to the wrong show or part, checked against MAL, AniList and Kitsu (2026-12-30):
+# Kitsu ID -> (field, Fribb's wrong ID, right ID). One only applies while Fribb still has the wrong ID.
+_CORRECTIONS = {
+    50104: ("mal_id", "62312", "65066"),  # Sekiro: No Defeat (TV), not the movie
+    50429: ("mal_id", "64378", "62987"),  # Hokuto no Ken: Ken'ougun Zako-tachi no Banka, not part 2
+    50803: ("mal_id", None, "64378"),  # Hokuto no Ken: Ken'ougun Zako-tachi no Banka part 2
+    41746: ("anilist_id", "199801", "139266"),  # Hana (2008), not the 2025 song
+    8303: ("anilist_id", "209018", "20831"),  # Cross Road (2014 film), not a music video
+    8488: ("anilist_id", "20900", "20837"),  # Ao Haru Ride OVA, episode 1 (AniList has one entry per episode)
+    49847: ("anilist_id", "190327", "210482"),  # Steel Ball Run, episodes 2-12 (AniList has episode 1 apart)
+}
 
 
 def clean_id(val) -> str | None:
@@ -30,6 +42,33 @@ def clean_id(val) -> str | None:
         except Exception:
             val = val.strip("[]'\" ")
     return val.strip("'\" ")
+
+
+def correct_entry(doc: dict) -> dict:
+    field, wrong, right = _CORRECTIONS.get(doc["kitsu_id"], (None, None, None))
+    if field and doc.get(field) == wrong:
+        doc[field] = right
+    return doc
+
+
+def _forget_wrong_matches(docs: list[dict]) -> None:
+    """Drop saved matches that contradict the list, so they are matched again."""
+    fields = ("mal_id", "anilist_id")
+    listed = {doc["kitsu_id"]: doc for doc in docs}
+    # As in fribb_row, the lowest Kitsu ID wins if an ID is listed twice.
+    newest_first = sorted(docs, key=lambda doc: doc["kitsu_id"], reverse=True)
+    owner = {(field, doc[field]): doc["kitsu_id"] for doc in newest_first for field in fields if doc.get(field)}
+    wrong = []
+    for row in db.id_cache.find({}, {"kitsu_id": 1, "mal_id": 1, "anilist_id": 1}):
+        kitsu_id, entry = row.get("kitsu_id"), listed.get(row.get("kitsu_id"), {})
+        for field in fields:
+            saved = str(row.get(field) or "")
+            if (saved and (entry.get(field) or saved) != saved) or owner.get((field, saved), kitsu_id) != kitsu_id:
+                wrong.append(row["_id"])
+                break
+    if wrong:
+        db.id_cache.delete_many({"_id": {"$in": wrong}})
+        logger.info("Dropped %d saved matches that contradict Fribb", len(wrong))
 
 
 def _fribb_is_current() -> bool:
@@ -155,7 +194,7 @@ async def ensure_fribb_mappings(client: httpx.AsyncClient):
                         tvdb_season = season.get("tvdb") if isinstance(season, dict) else None
                         if type(tvdb_season) is int and tvdb_season > 0:
                             doc["tvdb_season"] = tvdb_season
-                        docs.append(doc)
+                        docs.append(correct_entry(doc))
 
                 if docs:
                     temp_coll = db.get_collection("fribb_mappings_temp")
@@ -172,6 +211,7 @@ async def ensure_fribb_mappings(client: httpx.AsyncClient):
 
                     # Swap collections atomically
                     temp_coll.rename("fribb_mappings", dropTarget=True)
+                    _forget_wrong_matches(docs)
 
                     db.fribb_meta.update_one(
                         {"key": "last_updated"},

@@ -2,7 +2,7 @@ import asyncio
 from datetime import datetime, timedelta
 
 from app.lib.log import get_logger
-from app.services.db import cache_ids, db, id_cache_collection
+from app.services.db import cache_art_ids, cache_ids, db, id_cache_collection
 from app.services.http import get_client
 from config import Config
 
@@ -102,10 +102,10 @@ def resolve_media_ids(
 
                     if imdb_id or tmdb_id or tvdb_id:
                         cache_ids(
-                            kitsu_id=kitsu_id or doc.get("kitsu_id"),
-                            mal_id=mal_id or doc.get("mal_id"),
-                            anilist_id=anilist_id or doc.get("anilist_id"),
-                            simkl_id=simkl_id or doc.get("simkl_id"),
+                            kitsu_id=doc.get("kitsu_id"),
+                            mal_id=doc.get("mal_id"),
+                            anilist_id=doc.get("anilist_id"),
+                            simkl_id=doc.get("simkl_id"),
                             imdb_id=imdb_id,
                             tmdb_id=tmdb_id,
                             tvdb_id=tvdb_id,
@@ -208,15 +208,21 @@ async def background_resolve_external_ids(
         params["mal_id"] = m_id
 
     if params:
+        from app.lib.id_resolver.answers import check_answered_id
+
         try:
             client = get_client()
             resp = await client.get(url, params=params, timeout=8)
             if resp.status_code == 200:
                 data = resp.json()
-                mappings = data.get("mappings", {})
-                k_id = str(mappings.get("kitsu_id") or k_id or "")
-                m_id = str(mappings.get("mal_id") or m_id or "")
-                a_id = str(mappings.get("anilist_id") or a_id or "")
+                mappings = data.get("mappings") or {}
+                for field, requested in params.items():
+                    check_answered_id("ani.zip", mappings.get(field), requested)
+                if k_id:
+                    check_answered_id("ani.zip", mappings.get("kitsu_id"), k_id)
+                if mappings.get("kitsu_id"):
+                    k_id = str(mappings["kitsu_id"])
+                    cache_ids(k_id, mappings.get("mal_id"), mappings.get("anilist_id"))
                 imdb_id = str(mappings.get("imdb_id") or "")
                 tmdb_id = str(mappings.get("themoviedb_id") or "")
                 tvdb_id = str(mappings.get("thetvdb_id") or "")
@@ -269,14 +275,7 @@ async def background_resolve_external_ids(
 
     # 5. Cache the resolved/mapped IDs
     if k_id:
-        cache_ids(
-            kitsu_id=k_id,
-            mal_id=m_id or None,
-            anilist_id=a_id or None,
-            imdb_id=imdb_id or None,
-            tmdb_id=tmdb_id or None,
-            tvdb_id=tvdb_id or None,
-        )
+        cache_art_ids(k_id, imdb_id=imdb_id, tmdb_id=tmdb_id, tvdb_id=tvdb_id)
         try:
             id_cache_collection.update_one({"kitsu_id": int(k_id)}, {"$set": {"last_attempt": datetime.utcnow()}})
         except Exception:

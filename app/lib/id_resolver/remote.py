@@ -4,10 +4,11 @@ import re
 import httpx
 
 from app.lib.log import get_logger
-from app.services.db import cache_ids, db
+from app.services.db import fribb_row
 from app.services.http import get_client
 from config import Config
 
+from .answers import check_answered_id, check_arm_answer
 from .constants import ANIZP_API, ARM_API, TIMEOUT
 from .fribb import ensure_fribb_mappings
 
@@ -17,13 +18,11 @@ logger = get_logger("idmap")
 async def _try_arm(client: httpx.AsyncClient, kitsu_id: str) -> tuple[str | None, str | None]:
     resp = await client.get(
         ARM_API,
-        params={"source": "kitsu", "id": kitsu_id, "include": "anilist,myanimelist"},
+        params={"source": "kitsu", "id": kitsu_id, "include": "kitsu,anilist,myanimelist"},
         timeout=TIMEOUT,
     )
     resp.raise_for_status()
-    data = resp.json()
-    if not data:
-        return None, None
+    data = check_arm_answer(resp.json(), "kitsu", kitsu_id)
     mal_id = str(data["myanimelist"]) if data.get("myanimelist") else None
     anilist_id = str(data["anilist"]) if data.get("anilist") else None
     if mal_id or anilist_id:
@@ -31,32 +30,28 @@ async def _try_arm(client: httpx.AsyncClient, kitsu_id: str) -> tuple[str | None
     return None, None
 
 
-async def _try_anizp(client: httpx.AsyncClient, kitsu_id: str) -> tuple[str | None, str | None]:
+async def _try_anizp(client: httpx.AsyncClient, kitsu_id: str) -> tuple[str | None, str | None, dict]:
+    """(mal_id, anilist_id, artwork IDs)"""
     resp = await client.get(ANIZP_API, params={"kitsu_id": kitsu_id}, timeout=TIMEOUT)
     resp.raise_for_status()
-    mappings = resp.json().get("mappings", {})
+    mappings = resp.json().get("mappings") or {}
+    check_answered_id("ani.zip", mappings.get("kitsu_id"), kitsu_id)
     mal_id = str(mappings["mal_id"]) if mappings.get("mal_id") else None
     anilist_id = str(mappings["anilist_id"]) if mappings.get("anilist_id") else None
-    imdb_id = str(mappings.get("imdb_id")) if mappings.get("imdb_id") else None
-    tmdb_id = str(mappings.get("themoviedb_id")) if mappings.get("themoviedb_id") else None
-    tvdb_id = str(mappings.get("thetvdb_id")) if mappings.get("thetvdb_id") else None
-    if mal_id or anilist_id or imdb_id or tmdb_id or tvdb_id:
-        cache_ids(
-            kitsu_id=kitsu_id, mal_id=mal_id, anilist_id=anilist_id, imdb_id=imdb_id, tmdb_id=tmdb_id, tvdb_id=tvdb_id
-        )
-        return mal_id, anilist_id
-    return None, None
+    art = {"imdb_id": "imdb_id", "tmdb_id": "themoviedb_id", "tvdb_id": "thetvdb_id"}
+    return mal_id, anilist_id, {name: str(mappings[key]) for name, key in art.items() if mappings.get(key)}
 
 
 async def _try_fribb(client: httpx.AsyncClient, kitsu_id: str) -> tuple[str | None, str | None]:
     await ensure_fribb_mappings(client)
+    return fribb_ids(kitsu_id)
+
+
+def fribb_ids(kitsu_id: str) -> tuple[str | None, str | None]:
+    """(mal_id, anilist_id) from the local Fribb list, without refreshing it first."""
     try:
-        kid = int(kitsu_id)
-        doc = db.fribb_mappings.find_one({"kitsu_id": kid})
-        if doc:
-            mal_id = doc.get("mal_id")
-            anilist_id = doc.get("anilist_id")
-            return mal_id, anilist_id
+        doc = fribb_row("kitsu_id", int(kitsu_id)) or {}
+        return doc.get("mal_id"), doc.get("anilist_id")
     except Exception as e:
         logger.error("Error looking up kitsu_id in Fribb mappings: %s", type(e).__name__)
     return None, None
@@ -360,6 +355,7 @@ async def fetch_anime_info_by_mal_id(mal_id: str) -> dict | None:
     query ($idMal: Int) {
       Media(idMal: $idMal, type: ANIME) {
         id
+        idMal
         format
         seasonYear
         startDate {
@@ -382,6 +378,7 @@ async def fetch_anime_info_by_mal_id(mal_id: str) -> dict | None:
         data = await _gql(None, query, {"idMal": int(mal_id)})
         media = data.get("data", {}).get("Media", {})
         if media:
+            check_answered_id("AniList", media.get("idMal"), mal_id)
             anilist_id = str(media["id"])
             titles_dict = media.get("title", {}) or {}
             raw_titles = [
@@ -425,6 +422,7 @@ async def fetch_anime_info_by_mal_id(mal_id: str) -> dict | None:
             )
             if resp.status_code == 200:
                 data = resp.json()
+                check_answered_id("MyAnimeList", data.get("id"), mal_id)
                 raw_titles = [data.get("title")]
                 alt = data.get("alternative_titles") or {}
                 if alt.get("en"):
@@ -469,6 +467,7 @@ async def fetch_anime_info_by_anilist_id(anilist_id: str) -> dict | None:
     query = """
     query ($id: Int) {
       Media(id: $id, type: ANIME) {
+        id
         idMal
         format
         seasonYear
@@ -492,6 +491,7 @@ async def fetch_anime_info_by_anilist_id(anilist_id: str) -> dict | None:
         data = await _gql(None, query, {"id": int(anilist_id)})
         media = data.get("data", {}).get("Media", {})
         if media:
+            check_answered_id("AniList", media.get("id"), anilist_id)
             mal_id = str(media["idMal"]) if media.get("idMal") else None
             titles_dict = media.get("title", {}) or {}
             raw_titles = [

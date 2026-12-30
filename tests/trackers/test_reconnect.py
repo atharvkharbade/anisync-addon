@@ -211,7 +211,11 @@ class TestCallers(Base):
             ("get_user_custom_anime_lists", [], lambda: common.get_cached_anilist_custom_lists("u1", "t", 5)),
         )
         for name, answer, call in calls:
-            with self.subTest(name), patch.object(anilist_api, name, AsyncMock(return_value=answer)) as api:
+            with (
+                self.subTest(name),
+                patch.object(anilist_api, "get_outdated_duplicate_entries", AsyncMock(return_value=[])),
+                patch.object(anilist_api, name, AsyncMock(return_value=answer)) as api,
+            ):
                 self.users.update_one({"uid": "u1"}, {"$set": {"anilist_consecutive_auth_errors": 2}})
                 await call()
                 self.assertEqual(self.user()["anilist_consecutive_auth_errors"], 0)
