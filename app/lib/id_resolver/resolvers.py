@@ -20,14 +20,13 @@ from app.services.db import (
 from app.services.http import get_client
 from config import Config, kitsu_login_enabled
 
+from .answers import check_answered_id, check_arm_answer
 from .constants import ANIZP_API, ARM_API, KITSU_MAPPINGS_API, MALSYNC_API, TIMEOUT
 from .fribb import ensure_fribb_mappings
 from .remote import (
     _try_anizp,
     _try_arm,
     _try_fribb,
-    check_anizp_answer,
-    check_arm_answer,
     fetch_anime_info_by_anilist_id,
     fetch_anime_info_by_mal_id,
     normalize_canonical_format,
@@ -507,6 +506,7 @@ async def resolve_mal_to_kitsu(mal_id: str) -> str | None:
         resp = await client.get(f"{MALSYNC_API}/{mal_id}", timeout=TIMEOUT)
         if resp.status_code == 200:
             data = resp.json()
+            check_answered_id(data.get("id"), mal_id)
             sites = data.get("Sites", {})
             kitsu_sites = sites.get("Kitsu", {})
             kitsu_id = None
@@ -616,7 +616,8 @@ async def resolve_anilist_to_kitsu(anilist_id: str) -> str | None:
     try:
         resp = await client.get(ANIZP_API, params={"anilist_id": anilist_id}, timeout=TIMEOUT)
         if resp.status_code == 200:
-            mappings = check_anizp_answer(resp.json().get("mappings"), "anilist_id", anilist_id)
+            mappings = resp.json().get("mappings") or {}
+            check_answered_id(mappings.get("anilist_id"), anilist_id)
             kitsu_id = str(mappings["kitsu_id"]) if mappings.get("kitsu_id") else None
             mal_id = str(mappings["mal_id"]) if mappings.get("mal_id") else None
             imdb_id = str(mappings.get("imdb_id")) if mappings.get("imdb_id") else None
@@ -775,6 +776,7 @@ async def resolve_simkl_to_kitsu(simkl_id: str) -> str | None:
         data = await get_anime(simkl_id)
         if data is not None:
             ids = data.get("ids") or {}
+            check_answered_id(ids.get("simkl"), simkl_id)
 
             simkl_id_val = str(ids.get("simkl") or simkl_id)
             kitsu_id = str(ids.get("kitsu") or "") or None

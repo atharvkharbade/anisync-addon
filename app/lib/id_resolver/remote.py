@@ -8,31 +8,11 @@ from app.services.db import cache_ids, db
 from app.services.http import get_client
 from config import Config
 
+from .answers import check_answered_id, check_arm_answer
 from .constants import ANIZP_API, ARM_API, TIMEOUT
 from .fribb import ensure_fribb_mappings
 
 logger = get_logger("idmap")
-
-
-class WrongIdError(Exception):
-    """A lookup answered about another show than the one asked for."""
-
-
-def check_arm_answer(data: dict | None, source: str, requested_id: str) -> dict:
-    """ARM's reply, only if it is about the ID we asked for. An empty reply means ARM doesn't know the ID."""
-    if not data:
-        return {}
-    if str(data.get(source)) != str(requested_id):
-        raise WrongIdError
-    return data
-
-
-def check_anizp_answer(mappings: dict | None, field: str, requested_id: str) -> dict:
-    """ani.zip's mappings, unless they name another ID than the one we asked for."""
-    mappings = mappings or {}
-    if mappings.get(field) and str(mappings[field]) != str(requested_id):
-        raise WrongIdError
-    return mappings
 
 
 async def _try_arm(client: httpx.AsyncClient, kitsu_id: str) -> tuple[str | None, str | None]:
@@ -53,7 +33,8 @@ async def _try_arm(client: httpx.AsyncClient, kitsu_id: str) -> tuple[str | None
 async def _try_anizp(client: httpx.AsyncClient, kitsu_id: str) -> tuple[str | None, str | None]:
     resp = await client.get(ANIZP_API, params={"kitsu_id": kitsu_id}, timeout=TIMEOUT)
     resp.raise_for_status()
-    mappings = check_anizp_answer(resp.json().get("mappings"), "kitsu_id", kitsu_id)
+    mappings = resp.json().get("mappings") or {}
+    check_answered_id(mappings.get("kitsu_id"), kitsu_id)
     mal_id = str(mappings["mal_id"]) if mappings.get("mal_id") else None
     anilist_id = str(mappings["anilist_id"]) if mappings.get("anilist_id") else None
     imdb_id = str(mappings.get("imdb_id")) if mappings.get("imdb_id") else None

@@ -3,14 +3,17 @@
 import tests  # noqa: F401  isort: skip
 
 import unittest
-from datetime import timedelta
+from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import mongomock
 
 from app.lib.id_resolver import remote, resolvers
-from app.lib.id_resolver.constants import ANIZP_API, ARM_API
+from app.lib.id_resolver.constants import ANIZP_API, ARM_API, MALSYNC_API
+from app.routes.meta import fetchers
+from app.services import db as db_package
 from app.services.db import ids as db_ids
+from app.services.poster import id_resolver as poster_ids
 
 RIGHT = {"kitsu": 100, "myanimelist": 200, "anilist": 300}
 WRONG = {"kitsu": 999, "myanimelist": 998, "anilist": 997}
@@ -20,7 +23,7 @@ WRONG_ANIZP = {"kitsu_id": 999, "mal_id": 998, "anilist_id": 997, "imdb_id": "tt
 class Base(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.db = mongomock.MongoClient()["anisync_test"]
-        self.arm = self.anizp = None
+        self.arm = self.anizp = self.malsync = None
         self.kitsu_mappings = []
         self.requests = []
         self.client = MagicMock(get=AsyncMock(side_effect=self.answer))
@@ -32,6 +35,11 @@ class Base(unittest.IsolatedAsyncioTestCase):
             (resolvers, "db", self.db),
             (remote, "db", self.db),
             (resolvers, "get_client", lambda: self.client),
+            (fetchers, "get_client", lambda: self.client),
+            (poster_ids, "get_client", lambda: self.client),
+            (poster_ids, "id_cache_collection", self.db.id_cache),
+            (poster_ids, "db", self.db),
+            (db_package, "db", self.db),
             (resolvers, "ensure_fribb_mappings", AsyncMock()),
             (remote, "ensure_fribb_mappings", AsyncMock()),
             (resolvers, "kitsu_login_enabled", lambda: False),
@@ -48,6 +56,8 @@ class Base(unittest.IsolatedAsyncioTestCase):
             return self.reply(self.arm)
         if url == ANIZP_API:
             return self.reply({"mappings": self.anizp or {}})
+        if url.startswith(MALSYNC_API) and self.malsync:
+            return self.reply(self.malsync)
         if "/mappings" in url:
             return self.reply({"data": self.kitsu_mappings})
         return MagicMock(status_code=404)
@@ -176,9 +186,103 @@ class TestAnizpAnswers(Base):
         self.assertEqual(await resolvers.resolve_anilist_to_kitsu("300"), "100")
         self.assertEqual(self.saved(), [(100, "200", "300")])
 
+    async def test_wrong_answer_leaves_a_title_match_unproven(self):
+        self.anizp = WRONG_ANIZP
+        with patch.object(resolvers, "search_kitsu_by_title", AsyncMock(return_value="100")):
+            found = await resolvers._verified_title_fallback(
+                {"titles": ["Some Show"]}, anilist_id="300", source="anilist", source_id="300"
+            )
+        self.assertIsNone(found)
+        self.assertEqual(self.saved(), [])
+        self.assertEqual(self.miss_length("anilist"), timedelta(hours=1))
+
     async def test_answer_without_the_asked_id_is_still_used(self):
         self.anizp = {"mal_id": 200, "anilist_id": 300}
         self.assertEqual(await resolvers.resolve("100"), ("200", "300"))
         self.db.id_cache.delete_many({})
         self.anizp = {"kitsu_id": 100, "mal_id": 200}
         self.assertEqual(await resolvers.resolve_anilist_to_kitsu("300"), "100")
+
+
+class TestShowPageAnizp(Base):
+    async def test_wrong_answer_is_not_used_or_saved(self):
+        self.anizp = WRONG_ANIZP
+        for asked in ({"anilist_id": "300"}, {"mal_id": "200"}):
+            with self.subTest(asked), self.assertLogs("anisync.meta", "WARNING") as logs:
+                self.assertEqual(await fetchers.fetch_anizp_metadata(**asked), {})
+                self.assertIn("WrongIdError", logs.output[0])
+        self.assertEqual(self.db.anizp_meta_cache.count_documents({}), 0)
+
+    async def test_wrong_answer_keeps_the_saved_one(self):
+        saved = {"mappings": {"anilist_id": 300}, "episodes": {"1": {"airdate": "2020-01-01"}}}
+        self.db.anizp_meta_cache.insert_one({"key": "al_300", "data": saved, "expires_at": datetime(2020, 1, 1)})
+        self.anizp = WRONG_ANIZP
+        self.assertEqual(await fetchers.fetch_anizp_metadata(anilist_id="300"), saved)
+        self.assertEqual([d["data"] for d in self.db.anizp_meta_cache.find()], [saved])
+
+    async def test_right_or_missing_id_is_used_and_saved(self):
+        for answer in ({"mal_id": 200, "anilist_id": 300}, {"mal_id": 200}):
+            with self.subTest(answer=answer):
+                self.db.anizp_meta_cache.delete_many({})
+                self.anizp = answer
+                self.assertEqual(await fetchers.fetch_anizp_metadata(anilist_id="300"), {"mappings": answer})
+                self.assertEqual({d["key"] for d in self.db.anizp_meta_cache.find()}, {"al_300", "mal_200"})
+
+
+class TestPosterAnizp(Base):
+    async def test_wrong_answer_changes_no_ids(self):
+        db_ids.cache_ids("100", "200", "300")
+        db_ids.cache_ids("999", "998", "997", imdb_id="tt9999999")
+        self.anizp = {**WRONG_ANIZP, "themoviedb_id": 5, "thetvdb_id": 6}
+        await poster_ids.background_resolve_external_ids(kitsu_id="100", mal_id="200", anilist_id="300")
+        self.assertEqual(self.saved(), [(100, "200", "300"), (999, "998", "997")])
+        row, other = self.db.id_cache.find()
+        self.assertFalse({"imdb_id", "tmdb_id", "tvdb_id"} & row.keys())
+        self.assertEqual(other["imdb_id"], "tt9999999")
+
+    async def test_right_or_missing_id_is_used(self):
+        for asked, answer in (
+            ({"anilist_id": "300"}, {"kitsu_id": 100, "anilist_id": 300, "imdb_id": "tt0000100"}),
+            ({"mal_id": "200"}, {"kitsu_id": 100, "mal_id": 200, "imdb_id": "tt0000100"}),
+            ({"anilist_id": "300"}, {"kitsu_id": 100, "imdb_id": "tt0000100"}),
+        ):
+            with self.subTest(answer=answer):
+                self.db.id_cache.delete_many({})
+                self.anizp = answer
+                await poster_ids.background_resolve_external_ids(kitsu_id="100", **asked)
+                self.assertEqual(self.db.id_cache.find_one({"kitsu_id": 100})["imdb_id"], "tt0000100")
+
+
+class TestMalSync(Base):
+    async def test_wrong_answer_is_skipped(self):
+        self.malsync = {"id": 998, "anilistId": 997, "Sites": {"Kitsu": {"a": {"id": 999}}}}
+        self.assertIsNone(await resolvers.resolve_mal_to_kitsu("200"))
+        self.assertEqual(self.saved(), [])
+        self.assertEqual(self.miss_length("mal_chain"), timedelta(hours=1))
+        asked_kitsu = [p["filter[externalId]"] for _, p in self.requests if p and "filter[externalId]" in p]
+        self.assertEqual(asked_kitsu, ["200"])
+
+    async def test_right_or_missing_id_is_used(self):
+        for answered in ({"id": 200}, {}):
+            with self.subTest(answered):
+                self.db.id_cache.delete_many({})
+                self.malsync = {**answered, "anilistId": 300, "Sites": {"Kitsu": {"a": {"id": 100}}}}
+                self.assertEqual(await resolvers.resolve_mal_to_kitsu("200"), "100")
+                self.assertEqual(self.saved(), [(100, "200", "300")])
+
+
+class TestSimkl(Base):
+    async def lookup(self, ids):
+        with patch("app.api.simkl.get_anime", AsyncMock(return_value={"ids": ids})):
+            return await resolvers.resolve_simkl_to_kitsu("400")
+
+    async def test_wrong_answer_is_skipped(self):
+        self.assertIsNone(await self.lookup({"simkl": 996, "kitsu": "999", "mal": "998", "anilist": "997"}))
+        self.assertEqual(self.saved(), [])
+
+    async def test_right_or_missing_id_is_used(self):
+        for answered in ({"simkl": 400}, {}):
+            with self.subTest(answered):
+                self.db.id_cache.delete_many({})
+                self.assertEqual(await self.lookup({**answered, "kitsu": "100", "mal": "200"}), "100")
+                self.assertEqual(self.db.id_cache.find_one()["simkl_id"], "400")

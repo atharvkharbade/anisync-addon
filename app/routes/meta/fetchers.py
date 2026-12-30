@@ -6,6 +6,7 @@ import re
 from pymongo.errors import DuplicateKeyError
 
 from app.lib.art_patterns import tmdb_from_mapping
+from app.lib.id_resolver.answers import check_answered_id
 from app.lib.log import get_logger
 from app.services.http import get_client
 from config import Config, kitsu_login_enabled
@@ -252,6 +253,9 @@ async def fetch_anizp_metadata(anilist_id: str = None, mal_id: str = None) -> di
             resp = await client.get(url, params=params, timeout=8)
             if resp.status_code == 200:
                 data = resp.json()
+                mappings = data.get("mappings") or {}
+                for field, requested in params.items():
+                    check_answered_id(mappings.get(field), requested)
                 ttl = datetime.timedelta(days=30)
                 write_now = _now_naive_utc()
                 try:
@@ -268,7 +272,6 @@ async def fetch_anizp_metadata(anilist_id: str = None, mal_id: str = None) -> di
                         },
                         upsert=True,
                     )
-                    mappings = data.get("mappings", {}) or {}
                     other_al = str(mappings.get("anilist_id") or "")
                     other_mal = str(mappings.get("mal_id") or "")
                     if other_al and f"al_{other_al}" != cache_key:
