@@ -100,6 +100,25 @@ def progress_sync_enabled(user: dict, tracker: str) -> bool:
     )
 
 
+async def _simkl_id_by_kitsu(kitsu_id: str) -> str | None:
+    """Simkl's match for a show only Kitsu's ID is known for. Its list can name another show, so Fribb has the last word."""
+    from app.api.simkl import find_id_by_kitsu
+    from app.services.db.ids import attach_simkl_id, is_fallback_miss, is_listed_elsewhere, record_fallback_miss
+
+    if is_fallback_miss("kitsu_simkl", kitsu_id):
+        return None
+    try:
+        simkl_id = await find_id_by_kitsu(kitsu_id)
+        if not simkl_id or is_listed_elsewhere("simkl_id", simkl_id, kitsu_id):
+            record_fallback_miss("kitsu_simkl", kitsu_id, "no match of its own")
+            return None
+    except Exception as error:
+        _logger.warning("Simkl lookup failed for kitsu_id=%s: %s", kitsu_id, type(error).__name__)
+        return None
+    attach_simkl_id(kitsu_id, simkl_id)
+    return simkl_id
+
+
 async def resolve_ids(parsed: ParsedId) -> ResolvedIds:
     kitsu_id = parsed.id if parsed.source == "kitsu" else None
     mal_id = parsed.id if parsed.source == "mal" else None
@@ -155,6 +174,9 @@ async def resolve_ids(parsed: ParsedId) -> ResolvedIds:
         except Exception:
             pass
 
+    if kitsu_id and not (mal_id or anilist_id or simkl_id):
+        simkl_id = await _simkl_id_by_kitsu(kitsu_id)
+
     return ResolvedIds(kitsu_id, mal_id, anilist_id, simkl_id)
 
 
@@ -200,7 +222,8 @@ async def sync_episode(
             if before_write:
                 options["before_write"] = partial(before_write, tracker)
             tasks[tracker] = partial(sync, user, media_id, episode, sync_unlisted, **options)
-    if "simkl" in selected and simkl_result is None and simkl_sync and any((kitsu_id, mal_id, anilist_id, simkl_id)):
+    if "simkl" in selected and simkl_result is None and simkl_sync and any((mal_id, anilist_id, simkl_id)):
+        # Never by Kitsu ID alone: Simkl would match it by its own list, which can name another show.
         simkl_season = season if season is not None else 1
         simkl_episode = episode
         anizp_total_episodes = None

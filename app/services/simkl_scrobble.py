@@ -35,7 +35,7 @@ async def sync_scrobble(user, ids, played, action, before_write) -> TrackerResul
         for key, value in {"simkl": ids.simkl_id, "mal": ids.mal_id, "anilist": ids.anilist_id, "kitsu": ids.kitsu_id}.items()
         if value
     }
-    if not media_ids:
+    if not media_ids.keys() - {"kitsu"}:  # Simkl's own match for a Kitsu ID can be another show.
         return TrackerResult("skipped", "no ID mapping")
     if "simkl" in media_ids:
         media_ids["simkl"] = int(media_ids["simkl"])

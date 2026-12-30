@@ -13,6 +13,7 @@ from app.lib.id_resolver.fribb import correct_entry
 from app.services import progress_sync
 from app.services.db import ids as db_ids
 from app.services.poster import id_resolver as poster_ids
+from app.services.simkl_scrobble import sync_scrobble
 from tests.id_mapping.fake_services import RIGHT, Base
 
 LOOKUPS = (
@@ -312,6 +313,43 @@ class TestSplitShows(Base):
         self.assertEqual((ids.kitsu_id, ids.mal_id, ids.anilist_id, ids.simkl_id), ("100", "201", "301", "401"))
         self.assertIsNone(self.db.id_cache.find_one().get("simkl_id"))
         self.assertEqual(resolvers.bulk_resolve_to_kitsu_local([], [], ["401"])["simkl:401"], "100")
+
+    async def test_simkls_own_match_for_a_kitsu_only_show_is_checked(self):
+        self.fribb(kitsu_id="101", mal_id="201", anilist_id="301", simkl_id="401")
+        failed = RuntimeError("offline")
+        for answer, expected, lookups in (
+            ("400", "400", 1),
+            ("401", None, 1),  # Fribb lists it under another show.
+            (None, None, 1),
+            (failed, None, 2),  # Asked again, as nothing was learned.
+        ):
+            with self.subTest(answer=answer):
+                self.db.id_fallback_misses.delete_many({})
+                self.db.id_cache.delete_many({})
+                lookup = AsyncMock(side_effect=[answer, answer])
+                with patch("app.api.simkl.find_id_by_kitsu", lookup):
+                    for _ in range(1 if expected else 2):
+                        ids = await progress_sync.resolve_ids(progress_sync.parse_stremio_id("kitsu:100:1"))
+                        self.assertEqual((ids.kitsu_id, ids.mal_id, ids.anilist_id, ids.simkl_id), ("100", None, None, expected))
+                self.assertEqual(lookup.await_count, lookups)
+
+    async def test_simkl_is_never_updated_by_kitsu_id_alone(self):
+        user = {"uid": "1", "simkl_access_token": "token", "simkl_enabled": True, "simkl_sync_progress": True}
+        ids = progress_sync.ResolvedIds("100", None, None, None)
+        with patch.object(progress_sync, "sync_simkl", AsyncMock()) as write:
+            results = await progress_sync.sync_episode(
+                user, ids, 1, content_type="series", trackers={"simkl"}, bookkeep=False,
+            )
+        write.assert_not_awaited()
+        self.assertEqual((results["simkl"].status, results["simkl"].reason), ("skipped", "no ID mapping"))
+        played = {"content_type": "series", "duration": 100, "current_time": 90, "threshold": 75, "parsed": {"episode": 1}}
+        with (
+            patch("app.services.db.tokens.simkl_pause_until", return_value=None),
+            patch("app.api.simkl.scrobble", AsyncMock()) as write,
+        ):
+            result = await sync_scrobble(user, ids, played, "stop", lambda _token: None)
+        write.assert_not_awaited()
+        self.assertEqual((result.status, result.reason), ("skipped", "no ID mapping"))
 
     async def test_two_workers_saving_at_once_do_not_mix_their_answers(self):
         for first in (None, ("200", None)):

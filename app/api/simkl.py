@@ -154,6 +154,14 @@ async def get_anime(simkl_id: str) -> dict | None:
     return response.json() if response.status_code == 200 else None
 
 
+async def find_id_by_kitsu(kitsu_id: str) -> str | None:
+    """The Simkl ID that Simkl itself matches to a Kitsu ID, if it knows exactly one."""
+    response = await _request("GET", "/search/id", params={"kitsu": str(kitsu_id)}, timeout=8)
+    response.raise_for_status()
+    found = {str(item["ids"]["simkl"]) for item in response.json() or [] if (item.get("ids") or {}).get("simkl")}
+    return found.pop() if len(found) == 1 else None
+
+
 class SimklScopeError(Exception):
     def __init__(self, reason: str):
         self.reason = reason

@@ -130,7 +130,7 @@ def ids_contradict(first: tuple, second: tuple) -> bool:
 
 
 def is_listed_elsewhere(field: str, value: str | None, kitsu_id) -> bool:
-    """Whether Fribb lists this MAL or AniList ID under another show."""
+    """Whether Fribb lists this tracker ID under another show."""
     row = fribb_row(field, str(value)) if value else None
     return bool(row) and row["kitsu_id"] != int(kitsu_id)
 
