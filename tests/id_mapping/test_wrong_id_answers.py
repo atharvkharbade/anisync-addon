@@ -306,6 +306,13 @@ class TestTitleLookups(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(await self.look_up(fetch, asked, wrong))
                 self.assertIn("WrongIdError", logs.output[0])
 
+    async def test_mal_is_asked_after_a_wrong_anilist_answer(self):
+        wrong = {"id": 997, "idMal": 998, "title": {"english": "Other Show"}}
+        info = await self.look_up(
+            remote.fetch_anime_info_by_mal_id, "200", wrong, {"id": 200, "title": "Some Show"}
+        )
+        self.assertEqual((info["mal_id"], info["anilist_id"], info["titles"]), ("200", None, ["Some Show"]))
+
     async def test_mal_answer_is_checked_too(self):
         for answered, titles in ((998, None), (200, ["Some Show"]), (None, ["Some Show"])):
             with self.subTest(answered=answered):
