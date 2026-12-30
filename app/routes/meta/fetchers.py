@@ -255,7 +255,7 @@ async def fetch_anizp_metadata(anilist_id: str = None, mal_id: str = None) -> di
                 data = resp.json()
                 mappings = data.get("mappings") or {}
                 for field, requested in params.items():
-                    check_answered_id(mappings.get(field), requested)
+                    check_answered_id("ani.zip", mappings.get(field), requested)
                 ttl = datetime.timedelta(days=30)
                 write_now = _now_naive_utc()
                 try:

@@ -124,6 +124,7 @@ def init_indexes():
         db.get_collection("id_cache").create_index("mal_id")
         db.get_collection("id_cache").create_index("anilist_id")
         db.get_collection("id_cache").create_index("simkl_id")
+        db.get_collection("id_cache").create_index("other_ids", sparse=True)
         db.get_collection("id_cache").create_index("imdb_id")
         db.get_collection("id_cache").create_index("tmdb_id")
         db.get_collection("id_cache").create_index("expires_at", expireAfterSeconds=0)

@@ -217,7 +217,7 @@ async def background_resolve_external_ids(
                 data = resp.json()
                 mappings = data.get("mappings") or {}
                 for field, requested in params.items():
-                    check_answered_id(mappings.get(field), requested)
+                    check_answered_id("ani.zip", mappings.get(field), requested)
                 k_id = str(mappings.get("kitsu_id") or k_id or "")
                 m_id = str(mappings.get("mal_id") or m_id or "")
                 a_id = str(mappings.get("anilist_id") or a_id or "")

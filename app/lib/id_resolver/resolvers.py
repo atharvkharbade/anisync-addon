@@ -8,13 +8,16 @@ from app.services.db import (
     cache_fallback_ids,
     cache_ids,
     db,
+    fribb_row,
     get_cached_ids,
     get_cached_ids_by_anilist,
     get_cached_ids_by_mal,
     get_cached_ids_by_simkl,
     id_cache_collection,
     id_fallback_misses_collection,
+    ids_contradict,
     is_fallback_miss,
+    mark_ids_checked,
     record_fallback_miss,
 )
 from app.services.http import get_client
@@ -29,6 +32,7 @@ from .remote import (
     _try_fribb,
     fetch_anime_info_by_anilist_id,
     fetch_anime_info_by_mal_id,
+    fribb_ids,
     normalize_canonical_format,
     search_kitsu_by_title,
 )
@@ -39,59 +43,69 @@ logger = get_logger("idmap")
 async def resolve(kitsu_id: str) -> tuple[str | None, str | None]:
     """
     Returns (mal_id, anilist_id) for a given kitsu_id.
-    Checks MongoDB cache first, then tries APIs in order:
-      1. ARM (arm.haglund.dev)   — primary
-      2. ani.zip (api.ani.zip)   — fallback 1
-      3. Fribb  (GitHub raw)     — fallback 2
+    Checks the saved matches, then the local Fribb list. ARM, ani.zip and Kitsu are only asked for what is
+    still missing, and an answer that contradicts an ID already found is not used.
     """
     if not kitsu_id:
         return None, None
     if isinstance(kitsu_id, str):
         kitsu_id = kitsu_id.replace("kitsu:", "").strip()
 
-    cached = get_cached_ids(kitsu_id)
-    if cached:
-        return cached.get("mal_id"), cached.get("anilist_id")
+    cached = get_cached_ids(kitsu_id) or {}
+    saved = found = (cached.get("mal_id"), cached.get("anilist_id"))
+    if all(saved) or cached.get("is_fallback"):
+        return saved
 
-    resolvers = [
-        ("ARM", _try_arm),
-        ("ani.zip", _try_anizp),
-        ("Fribb", _try_fribb),
-    ]
+    found = _merge_ids("Fribb", kitsu_id, found, fribb_ids(kitsu_id))
+    art = {}
+    used_login = False
+    if not all(found) and not cached.get("ids_checked"):
+        client = get_client()
+        for name, fn in (("ARM", _try_arm), ("ani.zip", _try_anizp), ("Fribb", _try_fribb)):
+            try:
+                mal_id, anilist_id, *extra = await fn(client, kitsu_id)
+            except Exception as e:
+                logger.warning("%s failed for kitsu_id=%s: %s, trying next", name, kitsu_id, type(e).__name__)
+                continue
+            if extra and not ids_contradict(found, (mal_id, anilist_id)):
+                art = extra[0]
+            found = _merge_ids(name, kitsu_id, found, (mal_id, anilist_id))
+            if all(found):
+                break
+        if not any(found):
+            found, used_login = await _resolve_from_kitsu(client, kitsu_id)
 
-    client = get_client()
-    for name, fn in resolvers:
-        try:
-            mal_id, anilist_id = await fn(client, kitsu_id)
-            if mal_id or anilist_id:
-                logger.debug("Resolved via %s: kitsu=%s → mal=%s anilist=%s", name, kitsu_id, mal_id, anilist_id)
-                cache_ids(kitsu_id, mal_id, anilist_id)
-                return mal_id, anilist_id
-            else:
-                logger.debug("%s: no data for kitsu_id=%s, trying next", name, kitsu_id)
-        except Exception as e:
-            logger.warning("%s failed for kitsu_id=%s: %s, trying next", name, kitsu_id, type(e).__name__)
+    if found != saved or art:
+        cache_ids(kitsu_id, *found, **art)
+        if used_login and str(kitsu_id).isdigit():
+            id_cache_collection.update_one({"kitsu_id": int(kitsu_id)}, {"$set": {"kitsu_nsfw": True}})
+    if not all(found) and (cached or any(found)) and not cached.get("ids_checked"):
+        mark_ids_checked(kitsu_id)
+    return found
 
-    # Last resort: Kitsu's own mapping table. Age-restricted entries are hidden from anonymous requests,
-    # so retry with the AniSync Kitsu login when it's configured.
+
+def _merge_ids(source: str, kitsu_id: str, found: tuple, answer: tuple) -> tuple[str | None, str | None]:
+    """Fill the gaps in (mal_id, anilist_id) from an answer, unless it contradicts what was found before."""
+    if ids_contradict(found, answer):
+        logger.warning("Ignoring %s for kitsu_id=%s: mal=%s anilist=%s contradicts mal=%s anilist=%s",
+                       source, kitsu_id, *answer, *found)
+        return found
+    return found[0] or answer[0], found[1] or answer[1]
+
+
+async def _resolve_from_kitsu(client, kitsu_id: str) -> tuple[tuple[str | None, str | None], bool]:
+    """((mal_id, anilist_id), used_login) from Kitsu's own mapping table, the last resort. Age-restricted entries
+    are hidden from anonymous requests, so it retries with the AniSync Kitsu login when it's configured."""
     try:
         mal_id, anilist_id, used_login = await _try_kitsu_own_mappings(client, kitsu_id)
         if bool(mal_id) != bool(anilist_id):
             # Kitsu often lists only one side (KAMUI has AniList but no MAL). Every tracker needs its own ID,
             # so complete the pair from ARM.
             mal_id, anilist_id = await _complete_mal_anilist_pair(client, mal_id, anilist_id)
-        if mal_id or anilist_id:
-            logger.debug("Resolved via Kitsu mappings%s: kitsu=%s → mal=%s anilist=%s",
-                         " (login)" if used_login else "", kitsu_id, mal_id, anilist_id)
-            cache_ids(kitsu_id, mal_id, anilist_id)
-            if used_login and str(kitsu_id).isdigit():
-                id_cache_collection.update_one({"kitsu_id": int(kitsu_id)}, {"$set": {"kitsu_nsfw": True}})
-            return mal_id, anilist_id
+        return (mal_id, anilist_id), used_login
     except Exception as e:
         logger.warning("Kitsu mappings failed for kitsu_id=%s: %s", kitsu_id, type(e).__name__)
-
-    logger.debug("All resolvers failed for kitsu_id=%s", kitsu_id)
-    return None, None
+    return (None, None), False
 
 
 async def _complete_mal_anilist_pair(client, mal_id: str | None, anilist_id: str | None) -> tuple[str | None, str | None]:
@@ -168,16 +182,17 @@ async def _verified_title_fallback(
     client = get_client()
 
     # Step 2: Authoritative forward validation:
-    # Query ARM -> ani.zip -> Fribb DIRECTLY, bypassing local id_cache!
+    # Query Fribb -> ARM -> ani.zip DIRECTLY, bypassing local id_cache!
     # This prevents confirming or sealing a pre-poisoned local cache document.
     auth_mal = None
     auth_al = None
     check_failed = False
-    for name, fn in [("ARM", _try_arm), ("ani.zip", _try_anizp), ("Fribb", _try_fribb)]:
+    for name, fn in [("Fribb", _try_fribb), ("ARM", _try_arm), ("ani.zip", _try_anizp)]:
         try:
-            m, a = await fn(client, kitsu_id)
-            if m or a:
-                auth_mal, auth_al = m, a
+            m, a, *_ = await fn(client, kitsu_id)
+            auth_mal, auth_al = _merge_ids(name, kitsu_id, (auth_mal, auth_al), (m, a))
+            # Stop once there is something to compare; a one-sided answer may lack the ID we know.
+            if (mal_id and auth_mal) or (anilist_id and auth_al) or (auth_mal and auth_al):
                 break
         except Exception as e:
             check_failed = True
@@ -447,6 +462,18 @@ async def kitsu_id_from_kitsu_mappings(
 
 
 
+def _kitsu_id_from_fribb(field: str, value: str) -> str | None:
+    """Kitsu ID from the local Fribb list, saved like any other match."""
+    try:
+        doc = fribb_row(field, str(value))
+        if doc:
+            cache_ids(doc["kitsu_id"], doc.get("mal_id"), doc.get("anilist_id"))
+            return str(doc["kitsu_id"])
+    except Exception as e:
+        logger.warning("Could not read Fribb for %s=%s: %s", field, value, type(e).__name__)
+    return None
+
+
 async def resolve_mal_to_kitsu(mal_id: str) -> str | None:
     if not mal_id:
         return None
@@ -455,6 +482,9 @@ async def resolve_mal_to_kitsu(mal_id: str) -> str | None:
     cached = get_cached_ids_by_mal(mal_id)
     if cached and cached.get("kitsu_id"):
         return str(cached["kitsu_id"])
+    kitsu_id = _kitsu_id_from_fribb("mal_id", mal_id)
+    if kitsu_id:
+        return kitsu_id
     if is_fallback_miss("mal_chain", mal_id):
         return None
 
@@ -485,10 +515,10 @@ async def resolve_mal_to_kitsu(mal_id: str) -> str | None:
         uncertain = True
         logger.warning("ARM mal->kitsu failed for mal_id=%s: %s", mal_id, type(e).__name__)
 
-    # Try Fribb mappings collection
+    # Fribb again, now making sure the list is loaded and up to date (it's empty on a new install)
     try:
         await ensure_fribb_mappings(client)
-        doc = db.fribb_mappings.find_one({"mal_id": str(mal_id)})
+        doc = fribb_row("mal_id", str(mal_id))
         if doc:
             kitsu_id = str(doc["kitsu_id"]) if doc.get("kitsu_id") else None
             anilist_id = str(doc["anilist_id"]) if doc.get("anilist_id") else None
@@ -506,7 +536,7 @@ async def resolve_mal_to_kitsu(mal_id: str) -> str | None:
         resp = await client.get(f"{MALSYNC_API}/{mal_id}", timeout=TIMEOUT)
         if resp.status_code == 200:
             data = resp.json()
-            check_answered_id(data.get("id"), mal_id)
+            check_answered_id("MAL-Sync", data.get("id"), mal_id)
             sites = data.get("Sites", {})
             kitsu_sites = sites.get("Kitsu", {})
             kitsu_id = None
@@ -582,6 +612,9 @@ async def resolve_anilist_to_kitsu(anilist_id: str) -> str | None:
     cached = get_cached_ids_by_anilist(anilist_id)
     if cached and cached.get("kitsu_id"):
         return str(cached["kitsu_id"])
+    kitsu_id = _kitsu_id_from_fribb("anilist_id", anilist_id)
+    if kitsu_id:
+        return kitsu_id
     if is_fallback_miss("anilist_chain", anilist_id):
         return None
 
@@ -617,7 +650,7 @@ async def resolve_anilist_to_kitsu(anilist_id: str) -> str | None:
         resp = await client.get(ANIZP_API, params={"anilist_id": anilist_id}, timeout=TIMEOUT)
         if resp.status_code == 200:
             mappings = resp.json().get("mappings") or {}
-            check_answered_id(mappings.get("anilist_id"), anilist_id)
+            check_answered_id("ani.zip", mappings.get("anilist_id"), anilist_id)
             kitsu_id = str(mappings["kitsu_id"]) if mappings.get("kitsu_id") else None
             mal_id = str(mappings["mal_id"]) if mappings.get("mal_id") else None
             imdb_id = str(mappings.get("imdb_id")) if mappings.get("imdb_id") else None
@@ -641,10 +674,10 @@ async def resolve_anilist_to_kitsu(anilist_id: str) -> str | None:
         uncertain = True
         logger.warning("ani.zip anilist->kitsu failed for anilist_id=%s: %s", anilist_id, type(e).__name__)
 
-    # Try Fribb mappings collection
+    # Fribb again, now making sure the list is loaded and up to date (it's empty on a new install)
     try:
         await ensure_fribb_mappings(client)
-        doc = db.fribb_mappings.find_one({"anilist_id": str(anilist_id)})
+        doc = fribb_row("anilist_id", str(anilist_id))
         if doc:
             kitsu_id = str(doc["kitsu_id"]) if doc.get("kitsu_id") else None
             mal_id = str(doc["mal_id"]) if doc.get("mal_id") else None
@@ -776,7 +809,7 @@ async def resolve_simkl_to_kitsu(simkl_id: str) -> str | None:
         data = await get_anime(simkl_id)
         if data is not None:
             ids = data.get("ids") or {}
-            check_answered_id(ids.get("simkl"), simkl_id)
+            check_answered_id("Simkl", ids.get("simkl"), simkl_id)
 
             simkl_id_val = str(ids.get("simkl") or simkl_id)
             kitsu_id = str(ids.get("kitsu") or "") or None
@@ -855,6 +888,9 @@ def bulk_resolve_to_kitsu_local(
         query_or.append({"mal_id": {"$in": [str(x) for x in mal_ids]}})
     if anilist_ids:
         query_or.append({"anilist_id": {"$in": [str(x) for x in anilist_ids]}})
+    other_ids = [f"mal:{x}" for x in mal_ids or []] + [f"anilist:{x}" for x in anilist_ids or []]
+    if other_ids:
+        query_or.append({"other_ids": {"$in": other_ids}})
     if simkl_ids:
         query_or.append({"simkl_id": {"$in": [str(x) for x in simkl_ids]}})
         simkl_ints = [int(x) for x in simkl_ids if str(x).isdigit()]
@@ -871,6 +907,8 @@ def bulk_resolve_to_kitsu_local(
             k_id = str(doc.get("kitsu_id") or "")
             if not k_id:
                 continue
+            for other in doc.get("other_ids") or []:
+                resolved.setdefault(other, k_id)
             if doc.get("mal_id"):
                 resolved[f"mal:{doc['mal_id']}"] = k_id
             if doc.get("anilist_id"):
@@ -899,7 +937,7 @@ def bulk_resolve_to_kitsu_local(
                 simkl_ints = [int(x) for x in unresolved_simkl if str(x).isdigit()]
                 fribb_query.append({"simkl_id": {"$in": simkl_strs + simkl_ints}})
             if fribb_query:
-                fribb_docs = list(db.fribb_mappings.find({"$or": fribb_query}))
+                fribb_docs = list(db.fribb_mappings.find({"$or": fribb_query}).sort("kitsu_id", 1))
                 for doc in fribb_docs:
                     k_id = str(doc.get("kitsu_id") or "")
                     if not k_id:

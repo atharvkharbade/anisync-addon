@@ -48,11 +48,17 @@ def get_authoritative_aliases_by_kitsu(kitsu_ids: set[str]) -> dict[str, dict[st
     }
 
 
+def _find_by_tracker_id(tracker: str, value: str) -> dict | None:
+    return id_cache_collection.find_one({f"{tracker}_id": str(value)}) or id_cache_collection.find_one(
+        {"other_ids": f"{tracker}:{value}"}
+    )
+
+
 def get_cached_ids_by_mal(mal_id: str) -> dict | None:
     try:
         if not mal_id or len(str(mal_id)) > 12:
             return None
-        return id_cache_collection.find_one({"mal_id": str(mal_id)})
+        return _find_by_tracker_id("mal", mal_id)
     except (ValueError, TypeError, OverflowError):
         return None
 
@@ -80,7 +86,7 @@ def get_cached_ids_by_anilist(anilist_id: str) -> dict | None:
     try:
         if not anilist_id or len(str(anilist_id)) > 12:
             return None
-        return id_cache_collection.find_one({"anilist_id": str(anilist_id)})
+        return _find_by_tracker_id("anilist", anilist_id)
     except (ValueError, TypeError, OverflowError):
         return None
 
@@ -96,6 +102,28 @@ def get_cached_ids_by_simkl(simkl_id: str) -> dict | None:
         return id_cache_collection.find_one(query)
     except Exception:
         return None
+
+
+def fribb_row(field: str, value) -> dict | None:
+    """Fribb's entry for an ID. If an ID is ever listed twice, the lowest Kitsu ID (the original entry) wins."""
+    return db.fribb_mappings.find_one({field: value}, sort=[("kitsu_id", 1)])
+
+
+def _known_ids(kitsu_id: int) -> dict:
+    """MAL and AniList IDs already known for a show: saved ones first (guesses don't count), then Fribb's."""
+    saved = id_cache_collection.find_one({"kitsu_id": kitsu_id}) or {}
+    if saved.get("is_fallback"):
+        saved = {}
+    fribb = fribb_row("kitsu_id", kitsu_id) or {}
+    known = {field: saved.get(field) or fribb.get(field) for field in ("mal_id", "anilist_id")}
+    if ids_contradict((saved.get("mal_id"), saved.get("anilist_id")), (fribb.get("mal_id"), fribb.get("anilist_id"))):
+        known = {field: saved.get(field) for field in known}
+    return known
+
+
+def ids_contradict(first: tuple, second: tuple) -> bool:
+    """Whether two (mal_id, anilist_id) pairs name different shows on a tracker both of them know."""
+    return any(a and b and str(a) != str(b) for a, b in zip(first, second, strict=True))
 
 
 def cache_ids(
@@ -124,6 +152,13 @@ def cache_ids(
         # Filter out None kitsu_id
         if doc["kitsu_id"] is None:
             return
+        # A known ID is never replaced. Trackers can split what Kitsu has as one show, so the other part's ID
+        # is kept next to it: it still finds this show, without taking over its tracker updates.
+        other_ids = []
+        for field, known in _known_ids(doc["kitsu_id"]).items():
+            if known and doc[field] and doc[field] != str(known):
+                other_ids.append(f"{field.removesuffix('_id')}:{doc[field]}")
+                doc[field] = str(known)
         update_fields = {k: v for k, v in doc.items() if v is not None}
         id_cache_collection.update_one(
             {"kitsu_id": doc["kitsu_id"]},
@@ -134,11 +169,20 @@ def cache_ids(
                     "created_at": now,
                 },
                 "$unset": {"is_fallback": ""},
+                **({"$addToSet": {"other_ids": {"$each": other_ids}}} if other_ids else {}),
             },
             upsert=True,
         )
     except Exception as e:
         logger.error("Cache write error: %s", type(e).__name__)
+
+
+def mark_ids_checked(kitsu_id: str):
+    """Remember that every source was asked for a show's missing ID, so it isn't asked again until the row expires."""
+    try:
+        id_cache_collection.update_one({"kitsu_id": int(kitsu_id)}, {"$set": {"ids_checked": True}})
+    except Exception as e:
+        logger.error("mark_ids_checked write error: %s", type(e).__name__)
 
 
 def attach_simkl_id(kitsu_id: str, simkl_id: str):
