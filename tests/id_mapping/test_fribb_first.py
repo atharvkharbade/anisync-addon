@@ -84,6 +84,7 @@ class TestOrder(Base):
     async def test_saved_matches_that_contradict_the_list_are_forgotten(self):
         self.fribb()
         self.fribb(kitsu_id="101", mal_id="210", anilist_id=None)
+        self.fribb(kitsu_id="150", mal_id="200", anilist_id="350")
         self.db.id_cache.insert_many([
             {"kitsu_id": 100, "mal_id": "200", "anilist_id": "300", "simkl_id": "400"},
             {"kitsu_id": 101, "mal_id": "210", "anilist_id": "310"},
@@ -363,7 +364,11 @@ class TestSplitShows(Base):
         with patch.object(resolvers, "_try_kitsu_own_mappings", AsyncMock(return_value=("200", "300", False))):
             self.assertEqual(await resolvers.resolve("101"), (None, None))
         self.assertEqual(self.saved(), [])
-        self.assertEqual(db_ids.cache_ids("101", "200", "300"), (None, None))
+        self.assertEqual(db_ids.cache_ids("101", "200", "300", simkl_id="400"), (None, None))
+        self.assertEqual(self.saved(), [])
+        db_ids.cache_fallback_ids("101", "209", None)
+        db_ids.cache_ids("101", "200", "300", simkl_id="400")
+        self.assertEqual(self.saved(), [(101, "209", None)])
 
     async def test_more_complete_answer_about_a_part_is_used(self):
         db_ids.cache_ids("100", "200", "300")
@@ -415,6 +420,12 @@ class TestTitleMatch(Base):
         ):
             self.assertIsNone(await self.check(mal_id="209"))
             self.assertEqual(self.saved(), [(100, "200", "300")])
+
+    async def test_disagreeing_sources_are_not_joined(self):
+        self.fribb(mal_id=None)
+        self.arm = {"kitsu": 100, "myanimelist": 201, "anilist": 301}
+        self.assertIsNone(await self.check(mal_id="201"))
+        self.assertEqual(self.saved(), [])
 
     async def test_one_sided_fribb_entry_is_completed_before_comparing(self):
         self.fribb(anilist_id=None)

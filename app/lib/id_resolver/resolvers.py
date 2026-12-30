@@ -210,7 +210,8 @@ async def _verified_title_fallback(
         try:
             m, a, *_ = await fn(client, kitsu_id)
             # Unfiltered: an ID that belongs to another show is a reason to reject the candidate.
-            auth_mal, auth_al = auth_mal or m, auth_al or a
+            if not ids_contradict((auth_mal, auth_al), (m, a)):
+                auth_mal, auth_al = auth_mal or m, auth_al or a
             # Stop once every ID we know can be compared.
             if (auth_mal or not mal_id) and (auth_al or not anilist_id) and (auth_mal or auth_al):
                 break

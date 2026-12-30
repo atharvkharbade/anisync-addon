@@ -207,11 +207,12 @@ def cache_ids(
         now = datetime.now(UTC).replace(tzinfo=None)
         ids = {"simkl_id": simkl_id, "imdb_id": imdb_id, "tmdb_id": tmdb_id, "tvdb_id": tvdb_id}
         for _ in range(5):
-            saved = id_cache_collection.find_one({"kitsu_id": kitsu_id})
+            saved = id_cache_collection.find_one({"kitsu_id": kitsu_id}) or {}
+            pair, update = _merge_answer(kitsu_id, saved, answer, ids)
+            if any(answer) and not any(pair):
+                return pair  # Every ID belongs to another show, so nothing in this answer is about this one.
             if not saved:
                 _upsert_row(kitsu_id, {"$setOnInsert": {"expires_at": now + timedelta(days=7), "created_at": now}})
-                saved = {}
-            pair, update = _merge_answer(kitsu_id, saved, answer, ids)
             update["$set"] = {"updated_at": now, **update["$set"]}
             # Only applies while the row is as it was read: another worker may have saved an answer meanwhile.
             unchanged = {field: saved.get(field) for field in ("mal_id", "anilist_id", "simkl_id", "is_fallback")}

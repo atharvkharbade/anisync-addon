@@ -55,13 +55,15 @@ def _forget_wrong_matches(docs: list[dict]) -> None:
     """Drop saved matches that contradict the list, so they are matched again."""
     fields = ("mal_id", "anilist_id")
     listed = {doc["kitsu_id"]: doc for doc in docs}
-    owner = {(field, doc[field]): doc["kitsu_id"] for doc in docs for field in fields if doc.get(field)}
+    # As in fribb_row, the lowest Kitsu ID wins if an ID is listed twice.
+    newest_first = sorted(docs, key=lambda doc: doc["kitsu_id"], reverse=True)
+    owner = {(field, doc[field]): doc["kitsu_id"] for doc in newest_first for field in fields if doc.get(field)}
     wrong = []
     for row in db.id_cache.find({}, {"kitsu_id": 1, "mal_id": 1, "anilist_id": 1}):
         kitsu_id, entry = row.get("kitsu_id"), listed.get(row.get("kitsu_id"), {})
         for field in fields:
             saved = str(row.get(field) or "")
-            if saved and (entry.get(field) or saved) != saved or owner.get((field, saved), kitsu_id) != kitsu_id:
+            if (saved and (entry.get(field) or saved) != saved) or owner.get((field, saved), kitsu_id) != kitsu_id:
                 wrong.append(row["_id"])
                 break
     if wrong:
