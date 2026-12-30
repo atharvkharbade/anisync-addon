@@ -102,6 +102,11 @@ def _merge_ids(source: str, kitsu_id: str, found: tuple, answer: tuple) -> tuple
         logger.warning("Ignoring %s for kitsu_id=%s: mal=%s anilist=%s contradicts mal=%s anilist=%s",
                        source, kitsu_id, *answer, *found)
         return found
+    # An ID Fribb lists under another show is that show's.
+    answer = tuple(
+        None if is_listed_elsewhere(field, value, kitsu_id) else value
+        for field, value in zip(("mal_id", "anilist_id"), answer, strict=True)
+    )
     return found[0] or answer[0], found[1] or answer[1]
 
 
@@ -204,7 +209,8 @@ async def _verified_title_fallback(
     for name, fn in [("Fribb", _try_fribb), ("ARM", _try_arm), ("ani.zip", _try_anizp)]:
         try:
             m, a, *_ = await fn(client, kitsu_id)
-            auth_mal, auth_al = _merge_ids(name, kitsu_id, (auth_mal, auth_al), (m, a))
+            # Unfiltered: an ID that belongs to another show is a reason to reject the candidate.
+            auth_mal, auth_al = auth_mal or m, auth_al or a
             # Stop once every ID we know can be compared.
             if (auth_mal or not mal_id) and (auth_al or not anilist_id) and (auth_mal or auth_al):
                 break
@@ -825,9 +831,8 @@ async def resolve_simkl_to_kitsu(simkl_id: str) -> str | None:
         logger.warning("Failed to resolve simkl_id=%s via fribb_mappings: %s", simkl_id, type(e).__name__)
 
     if cached and cached.get("kitsu_id"):
-        # A title guess: usable unless Fribb knows the guessed show by now, and it's another one.
-        guess = (cached.get("mal_id"), cached.get("anilist_id"))
-        if not ids_contradict(fribb_ids(str(cached["kitsu_id"])), guess):
+        # A title guess: usable until Fribb knows the guessed show, as the Simkl ID isn't on it.
+        if not any(fribb_ids(str(cached["kitsu_id"]))):
             return str(cached["kitsu_id"])
 
     # Fallback 2: Simkl API lookup. A negative-cache entry is only ever recorded by the title-only
@@ -936,7 +941,7 @@ def bulk_resolve_to_kitsu_local(
         logger.error("bulk_resolve_to_kitsu: id_cache query failed: %s", type(e).__name__)
 
     # The first match for an ID wins: Fribb, saved matches, other parts of a show, title guesses.
-    guesses = [doc for doc in docs if doc.get("is_fallback")]
+    guesses = {doc["kitsu_id"]: doc for doc in docs if doc.get("is_fallback")}
     docs = [doc for doc in docs if not doc.get("is_fallback")]
     for doc in docs:
         add(doc, ("simkl_id", "simkl"), str(doc["kitsu_id"]))
@@ -951,7 +956,15 @@ def bulk_resolve_to_kitsu_local(
     for doc in docs:
         for part in doc.get("other_parts") or []:
             add(part, ("mal_id", "anilist_id", "simkl_id"), str(doc["kitsu_id"]))
-    for doc in guesses:
+    if guesses:
+        try:
+            for row in db.fribb_mappings.find({"kitsu_id": {"$in": list(guesses)}}):
+                if row.get("mal_id") or row.get("anilist_id"):
+                    # Fribb knows the guessed show now, and the ID isn't on it.
+                    guesses.pop(row["kitsu_id"], None)
+        except Exception as e:
+            logger.error("bulk_resolve_to_kitsu: fribb guess check failed: %s", type(e).__name__)
+    for doc in guesses.values():
         add(doc, ("mal_id", "anilist_id", "simkl_id"), str(doc["kitsu_id"]))
     return resolved
 

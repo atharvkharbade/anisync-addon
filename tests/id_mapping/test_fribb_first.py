@@ -81,13 +81,22 @@ class TestOrder(Base):
         self.assertEqual(mal_id(50104, "70000"), "70000")
         self.assertEqual(mal_id(100, "62312"), "62312")
 
-    async def test_match_saved_from_a_wrong_entry_is_forgotten(self):
+    async def test_saved_matches_that_contradict_the_list_are_forgotten(self):
+        self.fribb()
+        self.fribb(kitsu_id="101", mal_id="210", anilist_id=None)
         self.db.id_cache.insert_many([
-            {"kitsu_id": 50104, "mal_id": "62312"}, {"kitsu_id": 8303, "anilist_id": "20831"}, {"kitsu_id": 50803},
+            {"kitsu_id": 100, "mal_id": "200", "anilist_id": "300", "simkl_id": "400"},
+            {"kitsu_id": 101, "mal_id": "210", "anilist_id": "310"},
+            {"kitsu_id": 102, "mal_id": "220", "anilist_id": "320"},
+            {"kitsu_id": 103, "imdb_id": "tt0000001"},
+            {"kitsu_id": 100, "mal_id": "200", "anilist_id": "301"},
+            {"kitsu_id": 104, "mal_id": "210", "anilist_id": None},
         ])
         with patch.object(fribb_module, "db", self.db):
-            fribb_module._forget_wrong_matches()
-        self.assertEqual(sorted(row["kitsu_id"] for row in self.db.id_cache.find()), [8303, 50803])
+            fribb_module._forget_wrong_matches(list(self.db.fribb_mappings.find()))
+        self.assertEqual(
+            self.saved(), [(100, "200", "300"), (101, "210", "310"), (102, "220", "320"), (103, None, None)]
+        )
 
 
 class TestMissingIds(Base):
@@ -233,6 +242,13 @@ class TestGuesses(Base):
         self.assertEqual(await resolvers.resolve_simkl_to_kitsu("409"), "999")
         self.assertEqual(await resolvers.kitsu_id_from_kitsu_mappings("mal", "209"), "999")
 
+    async def test_bulk_lookup_drops_a_guess_once_fribb_knows_the_show(self):
+        db_ids.cache_fallback_ids("100", "209", "309", "409")
+        find = resolvers.bulk_resolve_to_kitsu_local
+        self.assertEqual(find(["209"], [], []).get("mal:209"), "100")
+        self.fribb()
+        self.assertEqual(find(["209"], ["309"], ["409"]), {})
+
     async def test_simkl_guess_is_dropped_once_fribb_knows_another_show(self):
         db_ids.cache_fallback_ids("100", "209", None, "409")
         self.fribb()
@@ -329,27 +345,39 @@ class TestSplitShows(Base):
         self.assertEqual(await resolvers.resolve_mal_to_kitsu("600"), "500")
         self.assertEqual(await resolvers.resolve_anilist_to_kitsu("700"), "100")
 
+    async def test_half_answers_about_different_shows_are_not_joined(self):
+        self.fribb(kitsu_id="500", mal_id="600", anilist_id="700")
+        self.arm = {"kitsu": 100, "myanimelist": 200, "anilist": None}
+        self.anizp = {"kitsu_id": 100, "anilist_id": 700}
+        self.assertEqual(await resolvers.resolve("100"), ("200", None))
+
     async def test_gap_is_not_filled_with_another_shows_id(self):
         self.fribb(anilist_id=None)
         self.fribb(kitsu_id="500", mal_id="600", anilist_id="700")
         self.assertEqual(db_ids.cache_ids("100", "200", "700"), ("200", None))
         self.assertEqual(await resolvers.resolve_anilist_to_kitsu("700"), "500")
 
-    async def test_show_kitsu_lists_twice_keeps_both_directions(self):
-        # Fribb knows only one of the two Kitsu entries. Both can sync, and the listed one is found by ID.
+    async def test_unknown_show_does_not_get_another_shows_ids(self):
         self.fribb()
+        self.arm = {"kitsu": 101, "myanimelist": 200, "anilist": 300}
         with patch.object(resolvers, "_try_kitsu_own_mappings", AsyncMock(return_value=("200", "300", False))):
-            self.assertEqual(await resolvers.resolve("101"), ("200", "300"))
-        self.assertEqual(await resolvers.resolve_mal_to_kitsu("200"), "100")
-        self.assertEqual(resolvers.bulk_resolve_to_kitsu_local(["200"], [], []), {
-            "mal:200": "100", "anilist:300": "100",
-        })
+            self.assertEqual(await resolvers.resolve("101"), (None, None))
+        self.assertEqual(self.saved(), [])
+        self.assertEqual(db_ids.cache_ids("101", "200", "300"), (None, None))
 
     async def test_more_complete_answer_about_a_part_is_used(self):
         db_ids.cache_ids("100", "200", "300")
         db_ids.cache_ids("100", "201", None)
         db_ids.cache_ids("100", "201", "301")
         self.assertEqual(db_ids.get_cached_ids_by_mal("201")["anilist_id"], "301")
+
+    async def test_entries_about_the_same_part_are_joined(self):
+        db_ids.cache_ids("100", "200", "300")
+        db_ids.cache_ids("100", "201", "301")
+        db_ids.cache_ids("100", "202", "302")
+        db_ids.cache_ids("100", "201", None, simkl_id="401")
+        row = db_ids.get_cached_ids_by_simkl("401")
+        self.assertEqual((row["mal_id"], row["anilist_id"], row["simkl_id"]), ("201", "301", "401"))
 
     async def test_saved_ids_are_never_replaced(self):
         db_ids.cache_ids("100", "200", "300", simkl_id="400")

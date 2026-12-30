@@ -59,8 +59,13 @@ def _find_other_part(field: str, value: str) -> dict | None:
     row = id_cache_collection.find_one({f"other_parts.{field}": value})
     if not row:
         return None
-    # The most complete entry: one source may have known only one of the part's IDs.
-    part = max((part for part in row["other_parts"] if part.get(field) == value), key=len)
+    # Sources can each know only some of the part's IDs, so join the entries that share one and don't disagree.
+    part = {field: value}
+    for _ in row["other_parts"]:
+        for entry in row["other_parts"]:
+            shared = part.keys() & entry.keys()
+            if shared and all(part[name] == entry[name] for name in shared):
+                part.update(entry)
     return {**row, **{name: part.get(name) for name in ("mal_id", "anilist_id", "simkl_id")}, "is_other_part": True}
 
 
@@ -167,7 +172,7 @@ def _merge_answer(kitsu_id: int, saved: dict, answer: tuple, ids: dict) -> tuple
             update["$addToSet"] = {"other_parts": part}
     else:
         pair = tuple(
-            have or (None if any(known) and is_listed_elsewhere(field, new, kitsu_id) else new)
+            have or (None if is_listed_elsewhere(field, new, kitsu_id) else new)
             for field, have, new in zip(names, known, answer, strict=True)
         )
         fields = {**ids, "simkl_id": saved.get("simkl_id") or ids["simkl_id"]}
