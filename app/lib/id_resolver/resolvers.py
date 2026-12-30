@@ -84,15 +84,14 @@ async def resolve(kitsu_id: str) -> tuple[str | None, str | None]:
             if all(found):
                 break
         if any(found) and not all(found):
-            # ARM can know the pair (KAMUI has AniList but no MAL on Kitsu) without knowing the Kitsu ID.
-            found = await _complete_mal_anilist_pair(client, *found)
+            found = await _complete_from_trackers(client, kitsu_id, *found)
 
     if found != saved or art:
         found = cache_ids(kitsu_id, *found, **art)
         if used_login and str(kitsu_id).isdigit():
             id_cache_collection.update_one({"kitsu_id": int(kitsu_id)}, {"$set": {"kitsu_nsfw": True}})
     if look_outside and not all(found) and (cached or any(found)):
-        mark_ids_checked(kitsu_id, hours=1 if source_failed else 7 * 24)
+        mark_ids_checked(kitsu_id, hours=1 if source_failed else 24)
     return found
 
 
@@ -103,6 +102,21 @@ def _merge_ids(source: str, kitsu_id: str, found: tuple, answer: tuple) -> tuple
                        source, kitsu_id, *answer, *found)
         return found
     return found[0] or answer[0], found[1] or answer[1]
+
+
+async def _complete_from_trackers(client, kitsu_id: str, mal_id: str | None, anilist_id: str | None) -> tuple:
+    """Look for the missing MAL or AniList ID by the one we have: ARM, then the MAL link on AniList itself."""
+    mal_known, anilist_known = mal_id, anilist_id
+    mal_id, anilist_id = await _complete_mal_anilist_pair(client, mal_id, anilist_id)
+    if not mal_id:
+        mal_id = (await fetch_anime_info_by_anilist_id(anilist_id) or {}).get("mal_id")
+    elif not anilist_id:
+        anilist_id = (await fetch_anime_info_by_mal_id(mal_id) or {}).get("anilist_id")
+    # The other tracker can count this show as part of one that has its own Kitsu entry.
+    field, value = ("anilist_id", anilist_id) if mal_known else ("mal_id", mal_id)
+    if value and (fribb_row(field, str(value)) or {}).get("kitsu_id", int(kitsu_id)) != int(kitsu_id):
+        return mal_known, anilist_known
+    return mal_id, anilist_id
 
 
 async def _complete_mal_anilist_pair(client, mal_id: str | None, anilist_id: str | None) -> tuple[str | None, str | None]:

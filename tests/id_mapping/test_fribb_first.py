@@ -146,7 +146,7 @@ class TestMissingIds(Base):
         with patch.object(resolvers, "_try_anizp", AsyncMock(side_effect=error)):
             self.assertEqual(await resolvers.resolve("100"), ("200", None))
         until = self.db.id_cache.find_one()["ids_checked_until"]
-        self.assertGreater(until, datetime.now(UTC).replace(tzinfo=None) + timedelta(days=6))
+        self.assertGreater(until, datetime.now(UTC).replace(tzinfo=None) + timedelta(hours=23))
 
     async def test_saved_row_with_a_gap_is_filled_from_fribb(self):
         self.fribb()
@@ -171,6 +171,24 @@ class TestMissingIds(Base):
         self.fribb(anilist_id=None)
         with patch.object(resolvers, "_try_kitsu_own_mappings", AsyncMock(return_value=("200", "300", False))):
             self.assertEqual(await resolvers.resolve("100"), ("200", "300"))
+
+    async def test_anilists_own_mal_link_can_fill_the_missing_id(self):
+        by_mal = patch.object(resolvers, "fetch_anime_info_by_mal_id", AsyncMock(return_value={"anilist_id": "300"}))
+        by_anilist = patch.object(
+            resolvers, "fetch_anime_info_by_anilist_id", AsyncMock(return_value={"mal_id": "200"})
+        )
+        for missing in ("anilist_id", "mal_id"):
+            for listed_elsewhere in (False, True):
+                with self.subTest(missing=missing, listed_elsewhere=listed_elsewhere), by_mal, by_anilist:
+                    self.db.id_cache.delete_many({})
+                    self.db.fribb_mappings.delete_many({})
+                    self.fribb(**{missing: None})
+                    expected = ("200", "300")
+                    if listed_elsewhere:
+                        self.fribb(**{"kitsu_id": "500", "mal_id": "600", "anilist_id": "700",
+                                      missing: "300" if missing == "anilist_id" else "200"})
+                        expected = ("200", None) if missing == "anilist_id" else (None, "300")
+                    self.assertEqual(await resolvers.resolve("100"), expected)
 
     async def test_list_loading_while_arm_answers_wins_for_the_caller_too(self):
         async def arm(_client, _kitsu_id):
