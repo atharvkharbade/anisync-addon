@@ -21,6 +21,7 @@ from .ids import (
     get_cached_ids_by_simkl,
     ids_contradict,
     is_fallback_miss,
+    is_listed_elsewhere,
     mark_ids_checked,
     record_fallback_miss,
 )
@@ -121,6 +122,7 @@ __all__ = [
     "attach_simkl_id",
     "record_fallback_miss",
     "is_fallback_miss",
+    "is_listed_elsewhere",
     "id_fallback_misses_collection",
     "JIKAN_CACHE_TTL_HOURS",
     "get_jikan_episode_flags",

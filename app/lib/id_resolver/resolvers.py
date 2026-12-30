@@ -17,6 +17,7 @@ from app.services.db import (
     id_fallback_misses_collection,
     ids_contradict,
     is_fallback_miss,
+    is_listed_elsewhere,
     mark_ids_checked,
     record_fallback_miss,
 )
@@ -114,7 +115,7 @@ async def _complete_from_trackers(client, kitsu_id: str, mal_id: str | None, ani
         anilist_id = (await fetch_anime_info_by_mal_id(mal_id) or {}).get("anilist_id")
     # The other tracker can count this show as part of one that has its own Kitsu entry.
     field, value = ("anilist_id", anilist_id) if mal_known else ("mal_id", mal_id)
-    if value and (fribb_row(field, str(value)) or {}).get("kitsu_id", int(kitsu_id)) != int(kitsu_id):
+    if is_listed_elsewhere(field, value, kitsu_id):
         return mal_known, anilist_known
     return mal_id, anilist_id
 
@@ -274,6 +275,13 @@ async def _verified_title_fallback(
             record_fallback_miss(source, source_id, f"Forward check for {kitsu_id} incomplete", ttl_hours=1)
         return None
 
+    saved = get_cached_ids(kitsu_id) or {}
+    if ids_contradict((saved.get("mal_id"), saved.get("anilist_id")), (mal_id, anilist_id)):
+        logger.warning("Rejecting title fallback kitsu_id=%s: it is already saved as another anime", kitsu_id)
+        if source and source_id:
+            record_fallback_miss(source, source_id, f"Candidate {kitsu_id} belongs to different anime")
+        return None
+
     # Decision 2: Candidate is unmapped everywhere in authoritative DBs.
     # Safe to cache as speculative fallback using insert-only protection (never overwrites existing).
     cache_fallback_ids(kitsu_id, mal_id, anilist_id, simkl_id=simkl_id)
@@ -342,8 +350,9 @@ async def _kitsu_mappings_lookup(
 
     try:
         cached = get_cached_ids_by_anilist(external_id) if site == "anilist" else get_cached_ids_by_mal(external_id)
-        if cached and cached.get("kitsu_id"):
-            return str(cached["kitsu_id"]), True
+        kitsu_id = _local_kitsu_id(f"{site}_id", external_id, cached)
+        if kitsu_id:
+            return kitsu_id, True
     except Exception as e:
         logger.debug("id_cache lookup failed in kitsu_id_from_kitsu_mappings: %s", type(e).__name__)
 
@@ -475,31 +484,23 @@ async def kitsu_id_from_kitsu_mappings(
 
 
 
-def _kitsu_id_from_fribb(field: str, value: str) -> str | None:
-    """Kitsu ID from the local Fribb list, saved like any other match."""
+def _local_kitsu_id(field: str, value: str, cached: dict | None) -> str | None:
+    """Kitsu ID without asking outside sources: from Fribb, then a saved match, then a saved title guess."""
+    cached = cached if cached and cached.get("kitsu_id") else {}
+    kitsu_id = str(cached["kitsu_id"]) if cached else None
     try:
         doc = fribb_row(field, str(value))
         if doc:
-            cache_ids(doc["kitsu_id"], doc.get("mal_id"), doc.get("anilist_id"))
+            if str(doc["kitsu_id"]) != kitsu_id or cached.get("is_fallback"):
+                cache_ids(doc["kitsu_id"], doc.get("mal_id"), doc.get("anilist_id"))
             return str(doc["kitsu_id"])
+        if cached.get("is_fallback") and any(listed := fribb_ids(kitsu_id)):
+            # Fribb knows the guessed show now, and it isn't this one.
+            cache_ids(kitsu_id, *listed)
+            return None
     except Exception as e:
         logger.warning("Could not read Fribb for %s=%s: %s", field, value, type(e).__name__)
-    return None
-
-
-def _local_kitsu_id(field: str, value: str, cached: dict | None) -> str | None:
-    """Kitsu ID without asking outside sources: a saved match, then Fribb, then a saved title guess."""
-    if not (cached and cached.get("kitsu_id")):
-        return _kitsu_id_from_fribb(field, value)
-    kitsu_id = str(cached["kitsu_id"])
-    if not cached.get("is_fallback"):
-        return kitsu_id
-    listed = fribb_ids(kitsu_id)
-    if any(listed):
-        cache_ids(kitsu_id, *listed)
-        if ids_contradict(listed, (cached.get("mal_id"), cached.get("anilist_id"))):
-            kitsu_id = None
-    return _kitsu_id_from_fribb(field, value) or kitsu_id
+    return kitsu_id
 
 
 async def resolve_mal_to_kitsu(mal_id: str) -> str | None:
@@ -768,7 +769,7 @@ async def resolve_simkl_to_kitsu(simkl_id: str) -> str | None:
     if isinstance(simkl_id, str):
         simkl_id = simkl_id.replace("simkl:", "").strip()
     cached = get_cached_ids_by_simkl(simkl_id)
-    if cached and cached.get("kitsu_id"):
+    if cached and cached.get("kitsu_id") and not cached.get("is_fallback"):
         return str(cached["kitsu_id"])
 
     # Fallback 1: Local User Watchlist Cache
@@ -802,7 +803,7 @@ async def resolve_simkl_to_kitsu(simkl_id: str) -> str | None:
                             cache_ids(kitsu_id, mal_id, anilist_id, simkl_id)
                         else:
                             # Derived via resolver (possibly a title fallback): never re-assert it as authoritative
-                            attach_simkl_id(kitsu_id, simkl_id)
+                            attach_simkl_id(kitsu_id, simkl_id, mal_id, anilist_id)
                         return kitsu_id
     except Exception as e:
         logger.warning("Failed to resolve simkl_id=%s via user watchlist cache: %s", simkl_id, type(e).__name__)
@@ -822,6 +823,12 @@ async def resolve_simkl_to_kitsu(simkl_id: str) -> str | None:
             return kid
     except Exception as e:
         logger.warning("Failed to resolve simkl_id=%s via fribb_mappings: %s", simkl_id, type(e).__name__)
+
+    if cached and cached.get("kitsu_id"):
+        # A title guess: usable unless Fribb knows the guessed show by now, and it's another one.
+        guess = (cached.get("mal_id"), cached.get("anilist_id"))
+        if not ids_contradict(fribb_ids(str(cached["kitsu_id"])), guess):
+            return str(cached["kitsu_id"])
 
     # Fallback 2: Simkl API lookup. A negative-cache entry is only ever recorded by the title-only
     # branch below, i.e. after Simkl returned no usable IDs, so it is safe to skip the API call here.
@@ -875,7 +882,7 @@ async def resolve_simkl_to_kitsu(simkl_id: str) -> str | None:
                     cache_ids(kitsu_id, mal_id, anilist_id, simkl_id_val)
                 else:
                     # Derived via resolver or title fallback: never re-assert it as authoritative
-                    attach_simkl_id(kitsu_id, simkl_id_val)
+                    attach_simkl_id(kitsu_id, simkl_id_val, mal_id, anilist_id)
                 return kitsu_id
     except Exception as e:
         logger.warning("Simkl to kitsu resolution failed for simkl_id=%s: %s", simkl_id, type(e).__name__)
@@ -901,81 +908,51 @@ def bulk_resolve_to_kitsu_local(
     mal_ids: list[str] = None, anilist_ids: list[str] = None, simkl_ids: list[str] = None
 ) -> dict | None:
     """
-    The local part of bulk_resolve_to_kitsu (id_cache, then fribb_mappings). Synchronous
+    The local part of bulk_resolve_to_kitsu (fribb_mappings, then id_cache). Synchronous
     PyMongo; call it through asyncio.to_thread from request code. None means no ids.
+    For Simkl IDs a saved match comes first: those are from Simkl itself.
     """
-    resolved = {}
-
-    # 1. Query id_cache
-    query_or = []
-    if mal_ids:
-        query_or.append({"mal_id": {"$in": [str(x) for x in mal_ids]}})
-        query_or.append({"other_parts.mal_id": {"$in": [str(x) for x in mal_ids]}})
-    if anilist_ids:
-        query_or.append({"anilist_id": {"$in": [str(x) for x in anilist_ids]}})
-        query_or.append({"other_parts.anilist_id": {"$in": [str(x) for x in anilist_ids]}})
-    if simkl_ids:
-        query_or.append({"simkl_id": {"$in": [str(x) for x in simkl_ids]}})
-        simkl_ints = [int(x) for x in simkl_ids if str(x).isdigit()]
-        if simkl_ints:
-            query_or.append({"simkl_id": {"$in": simkl_ints}})
-            query_or.append({"simkl": {"$in": simkl_ints}})
-
-    if not query_or:
+    mal_ids, anilist_ids, simkl_ids = ([str(x) for x in ids or []] for ids in (mal_ids, anilist_ids, simkl_ids))
+    simkl_values = simkl_ids + [int(x) for x in simkl_ids if x.isdigit()]
+    wanted = {"mal_id": mal_ids, "anilist_id": anilist_ids, "simkl_id": simkl_values}
+    query = [{field: {"$in": values}} for field, values in wanted.items() if values]
+    if not query:
         return None
 
+    resolved = {}
+
+    def add(row: dict, fields: tuple, k_id: str) -> None:
+        for field in fields:
+            if row.get(field):
+                resolved.setdefault(f"{field.removesuffix('_id')}:{row[field]}", k_id)
+
+    saved_query = query + [{f"other_parts.{field}": {"$in": values}} for field, values in wanted.items() if values]
+    if simkl_values:
+        saved_query.append({"simkl": {"$in": simkl_values}})
+    docs = []
     try:
-        docs = list(id_cache_collection.find({"$or": query_or}))
-        for doc in docs:
-            k_id = str(doc.get("kitsu_id") or "")
-            if not k_id:
-                continue
-            for part in doc.get("other_parts") or []:
-                for field, value in part.items():
-                    resolved.setdefault(f"{field.removesuffix('_id')}:{value}", k_id)
-            if doc.get("mal_id"):
-                resolved[f"mal:{doc['mal_id']}"] = k_id
-            if doc.get("anilist_id"):
-                resolved[f"anilist:{doc['anilist_id']}"] = k_id
-            if doc.get("simkl_id"):
-                resolved[f"simkl:{doc['simkl_id']}"] = k_id
-            if doc.get("simkl"):
-                resolved[f"simkl:{doc['simkl']}"] = k_id
+        docs = [doc for doc in id_cache_collection.find({"$or": saved_query}) if doc.get("kitsu_id")]
     except Exception as e:
         logger.error("bulk_resolve_to_kitsu: id_cache query failed: %s", type(e).__name__)
 
-    # 2. Check fribb_mappings
-    unresolved_mal = [x for x in (mal_ids or []) if f"mal:{x}" not in resolved]
-    unresolved_al = [x for x in (anilist_ids or []) if f"anilist:{x}" not in resolved]
-    unresolved_simkl = [x for x in (simkl_ids or []) if f"simkl:{x}" not in resolved]
+    # The first match for an ID wins: Fribb, saved matches, other parts of a show, title guesses.
+    guesses = [doc for doc in docs if doc.get("is_fallback")]
+    docs = [doc for doc in docs if not doc.get("is_fallback")]
+    for doc in docs:
+        add(doc, ("simkl_id", "simkl"), str(doc["kitsu_id"]))
+    try:
+        for doc in db.fribb_mappings.find({"$or": query}).sort("kitsu_id", 1):
+            add(doc, ("mal_id", "anilist_id", "simkl_id"), str(doc["kitsu_id"]))
+    except Exception as e:
+        logger.error("bulk_resolve_to_kitsu: fribb query failed: %s", type(e).__name__)
 
-    if unresolved_mal or unresolved_al or unresolved_simkl:
-        try:
-            fribb_query = []
-            if unresolved_mal:
-                fribb_query.append({"mal_id": {"$in": [str(x) for x in unresolved_mal]}})
-            if unresolved_al:
-                fribb_query.append({"anilist_id": {"$in": [str(x) for x in unresolved_al]}})
-            if unresolved_simkl:
-                simkl_strs = [str(x) for x in unresolved_simkl]
-                simkl_ints = [int(x) for x in unresolved_simkl if str(x).isdigit()]
-                fribb_query.append({"simkl_id": {"$in": simkl_strs + simkl_ints}})
-            if fribb_query:
-                fribb_docs = list(db.fribb_mappings.find({"$or": fribb_query}).sort("kitsu_id", 1))
-                for doc in fribb_docs:
-                    k_id = str(doc.get("kitsu_id") or "")
-                    if not k_id:
-                        continue
-                    # id_cache hits win: a Fribb row matched through another id must not replace them.
-                    if doc.get("mal_id"):
-                        resolved.setdefault(f"mal:{doc['mal_id']}", k_id)
-                    if doc.get("anilist_id"):
-                        resolved.setdefault(f"anilist:{doc['anilist_id']}", k_id)
-                    if doc.get("simkl_id"):
-                        resolved.setdefault(f"simkl:{doc['simkl_id']}", k_id)
-        except Exception as e:
-            logger.error("bulk_resolve_to_kitsu: fribb query failed: %s", type(e).__name__)
-
+    for doc in docs:
+        add(doc, ("mal_id", "anilist_id"), str(doc["kitsu_id"]))
+    for doc in docs:
+        for part in doc.get("other_parts") or []:
+            add(part, ("mal_id", "anilist_id", "simkl_id"), str(doc["kitsu_id"]))
+    for doc in guesses:
+        add(doc, ("mal_id", "anilist_id", "simkl_id"), str(doc["kitsu_id"]))
     return resolved
 
 

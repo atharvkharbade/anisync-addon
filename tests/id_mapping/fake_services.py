@@ -67,9 +67,9 @@ class Base(unittest.IsolatedAsyncioTestCase):
     def reply(data):
         return MagicMock(status_code=200, json=MagicMock(return_value=data))
 
-    def fribb(self, kitsu_id="100", mal_id="200", anilist_id="300"):
+    def fribb(self, kitsu_id="100", mal_id="200", anilist_id="300", **ids):
         kitsu_id = int(kitsu_id) if kitsu_id else None
-        self.db.fribb_mappings.insert_one({"kitsu_id": kitsu_id, "mal_id": mal_id, "anilist_id": anilist_id})
+        self.db.fribb_mappings.insert_one({"kitsu_id": kitsu_id, "mal_id": mal_id, "anilist_id": anilist_id, **ids})
 
     def outside_requests(self):
         return len(self.requests)

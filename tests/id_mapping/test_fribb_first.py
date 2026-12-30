@@ -220,7 +220,30 @@ class TestGuesses(Base):
                 self.fribb()
                 self.fribb(kitsu_id="999", mal_id="209", anilist_id="309")
                 self.assertEqual(await lookup(asked), expected)
+                self.assertEqual(await resolvers.resolve("100"), ("200", "300"))
                 self.assertIn((100, "200", "300"), self.saved())
+
+    async def test_fribb_wins_over_a_guess_in_every_lookup(self):
+        db_ids.cache_fallback_ids("100", "209", "309", "409")
+        self.fribb(kitsu_id="999", mal_id="209", anilist_id="309", simkl_id="409")
+        self.assertEqual(
+            resolvers.bulk_resolve_to_kitsu_local(["209"], ["309"], ["409"]),
+            {"mal:209": "999", "anilist:309": "999", "simkl:409": "999"},
+        )
+        self.assertEqual(await resolvers.resolve_simkl_to_kitsu("409"), "999")
+        self.assertEqual(await resolvers.kitsu_id_from_kitsu_mappings("mal", "209"), "999")
+
+    async def test_simkl_guess_is_dropped_once_fribb_knows_another_show(self):
+        db_ids.cache_fallback_ids("100", "209", None, "409")
+        self.fribb()
+        with patch("app.api.simkl.get_anime", AsyncMock(return_value=None)):
+            self.assertIsNone(await resolvers.resolve_simkl_to_kitsu("409"))
+
+    async def test_one_sided_fribb_entry_replaces_a_guess(self):
+        db_ids.cache_fallback_ids("100", "209", None)
+        self.fribb(mal_id=None)
+        self.assertIsNone(await resolvers.resolve_mal_to_kitsu("209"))
+        self.assertEqual(self.saved(), [(100, None, "300")])
 
     async def test_nothing_of_a_guess_survives_a_real_match(self):
         db_ids.cache_fallback_ids("100", "209", "309", "409")
@@ -263,6 +286,34 @@ class TestSplitShows(Base):
             {"mal:200": "100", "mal:201": "100", "anilist:300": "100", "anilist:301": "100"},
         )
 
+    async def test_simkl_entry_of_the_second_part_keeps_its_own_ids(self):
+        db_ids.cache_ids("100", "200", "300")
+        db_ids.cache_ids("100", "201", "301")
+        show = {"ids": {"simkl": 401, "mal": "201", "anilist": "301"}}
+        with patch("app.api.simkl.get_anime", AsyncMock(return_value=show)):
+            ids = await progress_sync.resolve_ids(progress_sync.parse_stremio_id("simkl:401:1"))
+        self.assertEqual((ids.kitsu_id, ids.mal_id, ids.anilist_id, ids.simkl_id), ("100", "201", "301", "401"))
+        self.assertIsNone(self.db.id_cache.find_one().get("simkl_id"))
+        self.assertEqual(resolvers.bulk_resolve_to_kitsu_local([], [], ["401"])["simkl:401"], "100")
+
+    async def test_two_workers_saving_at_once_do_not_mix_their_answers(self):
+        for first in (None, ("200", None)):
+            with self.subTest(first=first):
+                self.db.id_cache.delete_many({})
+                if first:
+                    db_ids.cache_ids("100", *first)
+                merge, other_worker = db_ids._merge_answer, [("200", "300")]
+
+                def slow_merge(*args, merge=merge, other_worker=other_worker):
+                    result = merge(*args)
+                    if other_worker:
+                        db_ids.cache_ids("100", *other_worker.pop())
+                    return result
+
+                with patch.object(db_ids, "_merge_answer", slow_merge):
+                    self.assertEqual(db_ids.cache_ids("100", "201", None), ("200", "300"))
+                self.assertEqual(self.saved(), [(100, "200", "300")])
+
     async def test_contradicting_answer_fills_no_gap(self):
         self.fribb(anilist_id=None)
         self.assertEqual(db_ids.cache_ids("100", "201", "301", simkl_id="401", imdb_id="tt0000001"), ("200", None))
@@ -277,6 +328,28 @@ class TestSplitShows(Base):
         db_ids.cache_ids("100", "600", "700")
         self.assertEqual(await resolvers.resolve_mal_to_kitsu("600"), "500")
         self.assertEqual(await resolvers.resolve_anilist_to_kitsu("700"), "100")
+
+    async def test_gap_is_not_filled_with_another_shows_id(self):
+        self.fribb(anilist_id=None)
+        self.fribb(kitsu_id="500", mal_id="600", anilist_id="700")
+        self.assertEqual(db_ids.cache_ids("100", "200", "700"), ("200", None))
+        self.assertEqual(await resolvers.resolve_anilist_to_kitsu("700"), "500")
+
+    async def test_show_kitsu_lists_twice_keeps_both_directions(self):
+        # Fribb knows only one of the two Kitsu entries. Both can sync, and the listed one is found by ID.
+        self.fribb()
+        with patch.object(resolvers, "_try_kitsu_own_mappings", AsyncMock(return_value=("200", "300", False))):
+            self.assertEqual(await resolvers.resolve("101"), ("200", "300"))
+        self.assertEqual(await resolvers.resolve_mal_to_kitsu("200"), "100")
+        self.assertEqual(resolvers.bulk_resolve_to_kitsu_local(["200"], [], []), {
+            "mal:200": "100", "anilist:300": "100",
+        })
+
+    async def test_more_complete_answer_about_a_part_is_used(self):
+        db_ids.cache_ids("100", "200", "300")
+        db_ids.cache_ids("100", "201", None)
+        db_ids.cache_ids("100", "201", "301")
+        self.assertEqual(db_ids.get_cached_ids_by_mal("201")["anilist_id"], "301")
 
     async def test_saved_ids_are_never_replaced(self):
         db_ids.cache_ids("100", "200", "300", simkl_id="400")
@@ -305,6 +378,15 @@ class TestTitleMatch(Base):
         self.assertEqual(await self.check(mal_id="200"), "100")
         self.assertIsNone(await self.check(mal_id="555"))
         self.assertEqual(self.outside_requests(), 0)
+
+    async def test_show_saved_as_another_one_is_rejected(self):
+        db_ids.cache_ids("100", "200", "300")
+        with (
+            patch.object(resolvers, "_try_arm", AsyncMock(return_value=(None, None))),
+            patch.object(resolvers, "_try_anizp", AsyncMock(return_value=(None, None, {}))),
+        ):
+            self.assertIsNone(await self.check(mal_id="209"))
+            self.assertEqual(self.saved(), [(100, "200", "300")])
 
     async def test_one_sided_fribb_entry_is_completed_before_comparing(self):
         self.fribb(anilist_id=None)
