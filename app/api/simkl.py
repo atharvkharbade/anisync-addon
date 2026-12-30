@@ -159,7 +159,7 @@ async def find_id_by_kitsu(kitsu_id: str) -> str | None:
     response = await _request("GET", "/search/id", params={"kitsu": str(kitsu_id)}, timeout=8)
     response.raise_for_status()
     found = {str(item["ids"]["simkl"]) for item in response.json() or [] if (item.get("ids") or {}).get("simkl")}
-    return found.pop() if len(found) == 1 else None
+    return found.pop() if len(found) == 1 and all(map(str.isdigit, found)) else None
 
 
 class SimklScopeError(Exception):

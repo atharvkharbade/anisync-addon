@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 
+from app.api.simkl import find_id_by_kitsu
 from app.lib.id_resolver import answers, resolvers
 from app.lib.id_resolver import fribb as fribb_module
 from app.lib.id_resolver.fribb import correct_entry
@@ -332,6 +333,12 @@ class TestSplitShows(Base):
                         ids = await progress_sync.resolve_ids(progress_sync.parse_stremio_id("kitsu:100:1"))
                         self.assertEqual((ids.kitsu_id, ids.mal_id, ids.anilist_id, ids.simkl_id), ("100", None, None, expected))
                 self.assertEqual(lookup.await_count, lookups)
+
+    async def test_simkl_match_must_be_one_number(self):
+        for listed, expected in (([400], "400"), ([400, 400], "400"), ([400, 401], None), (["unknown"], None), ([], None)):
+            reply = self.reply([{"ids": {"simkl": simkl_id}} for simkl_id in listed])
+            with self.subTest(listed), patch("app.api.simkl._request", AsyncMock(return_value=reply)):
+                self.assertEqual(await find_id_by_kitsu("100"), expected)
 
     async def test_simkl_is_never_updated_by_kitsu_id_alone(self):
         user = {"uid": "1", "simkl_access_token": "token", "simkl_enabled": True, "simkl_sync_progress": True}

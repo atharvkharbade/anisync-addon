@@ -103,7 +103,7 @@ def progress_sync_enabled(user: dict, tracker: str) -> bool:
 async def _simkl_id_by_kitsu(kitsu_id: str) -> str | None:
     """Simkl's match for a show only Kitsu's ID is known for. Its list can name another show, so Fribb has the last word."""
     from app.api.simkl import find_id_by_kitsu
-    from app.services.db.ids import attach_simkl_id, is_fallback_miss, is_listed_elsewhere, record_fallback_miss
+    from app.services.db.ids import is_fallback_miss, is_listed_elsewhere, record_fallback_miss
 
     if is_fallback_miss("kitsu_simkl", kitsu_id):
         return None
@@ -115,8 +115,7 @@ async def _simkl_id_by_kitsu(kitsu_id: str) -> str | None:
     except Exception as error:
         _logger.warning("Simkl lookup failed for kitsu_id=%s: %s", kitsu_id, type(error).__name__)
         return None
-    attach_simkl_id(kitsu_id, simkl_id)
-    return simkl_id
+    return simkl_id  # Not saved: Fribb may list it under another show later.
 
 
 async def resolve_ids(parsed: ParsedId) -> ResolvedIds:
