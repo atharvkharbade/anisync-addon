@@ -360,6 +360,7 @@ async def fetch_anime_info_by_mal_id(mal_id: str) -> dict | None:
     query ($idMal: Int) {
       Media(idMal: $idMal, type: ANIME) {
         id
+        idMal
         format
         seasonYear
         startDate {
@@ -382,6 +383,7 @@ async def fetch_anime_info_by_mal_id(mal_id: str) -> dict | None:
         data = await _gql(None, query, {"idMal": int(mal_id)})
         media = data.get("data", {}).get("Media", {})
         if media:
+            check_answered_id(media.get("idMal"), mal_id)
             anilist_id = str(media["id"])
             titles_dict = media.get("title", {}) or {}
             raw_titles = [
@@ -425,6 +427,7 @@ async def fetch_anime_info_by_mal_id(mal_id: str) -> dict | None:
             )
             if resp.status_code == 200:
                 data = resp.json()
+                check_answered_id(data.get("id"), mal_id)
                 raw_titles = [data.get("title")]
                 alt = data.get("alternative_titles") or {}
                 if alt.get("en"):
@@ -469,6 +472,7 @@ async def fetch_anime_info_by_anilist_id(anilist_id: str) -> dict | None:
     query = """
     query ($id: Int) {
       Media(id: $id, type: ANIME) {
+        id
         idMal
         format
         seasonYear
@@ -492,6 +496,7 @@ async def fetch_anime_info_by_anilist_id(anilist_id: str) -> dict | None:
         data = await _gql(None, query, {"id": int(anilist_id)})
         media = data.get("data", {}).get("Media", {})
         if media:
+            check_answered_id(media.get("id"), anilist_id)
             mal_id = str(media["idMal"]) if media.get("idMal") else None
             titles_dict = media.get("title", {}) or {}
             raw_titles = [

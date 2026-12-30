@@ -286,3 +286,40 @@ class TestSimkl(Base):
                 self.db.id_cache.delete_many({})
                 self.assertEqual(await self.lookup({**answered, "kitsu": "100", "mal": "200"}), "100")
                 self.assertEqual(self.db.id_cache.find_one()["simkl_id"], "400")
+
+
+class TestTitleLookups(unittest.IsolatedAsyncioTestCase):
+    async def look_up(self, fetch, asked, anilist, mal=None):
+        reply = MagicMock(status_code=200 if mal else 404, json=MagicMock(return_value=mal))
+        self.gql = AsyncMock(return_value={"data": {"Media": anilist}})
+        with (
+            patch("app.api.anilist._gql", self.gql),
+            patch("config.Config.MAL_CLIENT_ID", "client"),
+            patch.object(remote, "get_client", return_value=MagicMock(get=AsyncMock(return_value=reply))),
+        ):
+            return await fetch(asked)
+
+    async def test_anilist_answer_about_another_show_is_not_used(self):
+        wrong = {"id": 997, "idMal": 998, "title": {"english": "Other Show"}}
+        for fetch, asked in ((remote.fetch_anime_info_by_mal_id, "200"), (remote.fetch_anime_info_by_anilist_id, "300")):
+            with self.subTest(fetch.__name__), self.assertLogs("anisync.idmap", "WARNING") as logs:
+                self.assertIsNone(await self.look_up(fetch, asked, wrong))
+                self.assertIn("WrongIdError", logs.output[0])
+
+    async def test_mal_answer_is_checked_too(self):
+        for answered, titles in ((998, None), (200, ["Some Show"]), (None, ["Some Show"])):
+            with self.subTest(answered=answered):
+                info = await self.look_up(
+                    remote.fetch_anime_info_by_mal_id, "200", None, {"id": answered, "title": "Some Show"}
+                )
+                self.assertEqual(info and info["titles"], titles)
+
+    async def test_right_answer_is_used_and_names_the_asked_id(self):
+        right = {"id": 300, "idMal": 200, "title": {"english": "Some Show"}}
+        for fetch, asked, field in (
+            (remote.fetch_anime_info_by_mal_id, "200", "idMal"), (remote.fetch_anime_info_by_anilist_id, "300", "id"),
+        ):
+            with self.subTest(fetch.__name__):
+                info = await self.look_up(fetch, asked, right)
+                self.assertEqual((info["mal_id"], info["anilist_id"], info["titles"]), ("200", "300", ["Some Show"]))
+                self.assertIn(field, self.gql.await_args.args[1].split("{", 2)[2].split())
